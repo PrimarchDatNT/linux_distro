@@ -225,6 +225,9 @@ cargo run -p font-lab --release     # xuất ảnh so sánh vào target/font-lab
 cargo run -p font-lab --release -- --font duong/dan/font.ttf   # thêm font khác
 ```
 
+Chạy thử compositor thật ngay trên Mac (máy ảo Linux, sway không màn hình, bàn phím chuột ảo,
+chụp màn hình): xem [tools/README.md](tools/README.md).
+
 ## Bộ render chữ
 
 `font-lab` xuất cho mỗi font ba ảnh: nền tối, nền sáng, và một từ phóng to 8 lần để soi từng

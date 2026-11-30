@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/layout", "crates/shell", "crates/textrender", "crates/font-lab", "crates/compositor", "crates/ipc", "crates/bar", "crates/lock"]
+# Công cụ chạy thử trong máy ảo Linux (tools/README.md), dựng riêng.
+exclude = ["tools"]
 
 [workspace.package]
 version = "0.5.1"
