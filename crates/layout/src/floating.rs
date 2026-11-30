@@ -487,10 +487,20 @@ impl Floating {
                     r
                 }
                 None => {
+                    // Giữ trong vùng theo khung *sắp có* (app vẽ xong cỡ đang xin, mép neo đứng
+                    // yên), rồi dời cả khung nếu cần. Vị trí trả về vẫn là chỗ của ảnh hiện tại,
+                    // để mép neo không nhích trong lúc chờ app vẽ.
                     let (w, h) = e.size(geo);
-                    let g = clamp(Geo::new(geo.x, geo.y, w, h), area);
-                    e.geo = Some(Geo::new(g.x, g.y, geo.w, geo.h));
-                    g
+                    let future = Geo::new(
+                        if e.anchor.right { geo.right() - w } else { geo.x },
+                        if e.anchor.bottom { geo.bottom() - h } else { geo.y },
+                        w,
+                        h,
+                    );
+                    let c = clamp(future, area);
+                    let now = Geo::new(geo.x + c.x - future.x, geo.y + c.y - future.y, geo.w, geo.h);
+                    e.geo = Some(now);
+                    Geo::new(now.x, now.y, w, h)
                 }
             };
             out.push(Placed { id, geo: g });
@@ -679,6 +689,26 @@ mod tests {
         f.committed(1, 950, 600, AREA);
         assert_eq!(f.geo(1), Some(Geo::new(300, 200, 950, 600)));
         assert_eq!(placed(&mut f), vec![(1, Geo::new(300, 200, 950, 600))]);
+    }
+
+    #[test]
+    fn resize_from_left_at_right_screen_edge_keeps_right_edge() {
+        // Cửa sổ sát mép phải màn hình, kéo mép trái sang trái: cỡ mới với vị trí cũ thì tràn ra
+        // ngoài, nhưng không được vì thế mà dời cửa sổ (mép phải phải đứng yên ở 1600).
+        let mut f = Floating::new();
+        open(&mut f, 1, 698, 500);
+        f.move_to(1, 902, 46, AREA);
+        assert_eq!(f.geo(1).unwrap().right(), 1600);
+        for w in [800, 900, 997] {
+            f.request_size(1, w, 500, Anchor { right: true, bottom: false });
+            let p = f.visible(AREA)[0].geo;
+            assert_eq!(p.x + f.geo(1).unwrap().w, 1600, "trong lúc chờ app vẽ {w}");
+            f.committed(1, w, 500, AREA);
+            assert_eq!(f.geo(1).unwrap().right(), 1600, "sau khi app vẽ {w}");
+        }
+        f.end_resize(1);
+        f.committed(1, 997, 500, AREA);
+        assert_eq!(f.geo(1), Some(Geo::new(603, 46, 997, 500)));
     }
 
     #[test]

@@ -155,6 +155,9 @@ impl Comp {
         let top = self.deco_top(id);
         let min = (min.w.max(MIN_W.min(geo.w)), (min.h + top).max(MIN_H.min(geo.h)));
         let max = (if max.w > 0 { max.w } else { i32::MAX }, if max.h > 0 { max.h + top } else { i32::MAX });
+        // Neo các mép đối diện ngay từ lúc bấm: app có thể đổi cỡ trước cả khi chuột di (ví dụ foot
+        // làm tròn cỡ theo ô chữ khi vừa thôi xếp nửa màn hình), mép đó vẫn phải đứng yên.
+        self.desks.floating.request_size(id, geo.w, geo.h, Anchor { right: edges.left, bottom: edges.top });
         self.resizing = Some(id);
         self.grab_cursor = Some(edges.cursor());
         self.update_cursor();
