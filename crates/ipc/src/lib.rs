@@ -50,7 +50,7 @@ impl State {
     }
 }
 
-/// Phím âm lượng / độ sáng trên bàn phím.
+/// Phím âm lượng, độ sáng và phát nhạc trên bàn phím.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaKey {
@@ -60,12 +60,30 @@ pub enum MediaKey {
     MicMute,
     BrightnessUp,
     BrightnessDown,
+    /// Phát / tạm dừng (XF86AudioPlay).
+    PlayPause,
+    Pause,
+    Stop,
+    Next,
+    Previous,
+    /// Tua tới / lui (XF86AudioForward, XF86AudioRewind).
+    SeekForward,
+    SeekBackward,
 }
 
 impl MediaKey {
-    /// Giữ phím thì lặp lại (tăng giảm), bật/tắt tiếng thì không.
+    /// Giữ phím thì lặp lại: tăng giảm âm lượng, độ sáng, tua. Bật/tắt tiếng, phát/dừng, bài
+    /// tiếp/trước thì không (giữ phím bài tiếp mà nhảy liền chục bài thì khó chịu).
     pub fn repeats(self) -> bool {
-        !matches!(self, MediaKey::Mute | MediaKey::MicMute)
+        matches!(
+            self,
+            MediaKey::VolumeUp
+                | MediaKey::VolumeDown
+                | MediaKey::BrightnessUp
+                | MediaKey::BrightnessDown
+                | MediaKey::SeekForward
+                | MediaKey::SeekBackward
+        )
     }
 }
 
@@ -179,6 +197,8 @@ mod tests {
         let state = encode(&State { desk: 1, ..Default::default() });
         assert_eq!(decode::<KeyPress>(&state), None);
         assert!(MediaKey::BrightnessDown.repeats() && !MediaKey::MicMute.repeats());
+        assert!(MediaKey::SeekForward.repeats() && !MediaKey::Next.repeats() && !MediaKey::PlayPause.repeats());
+        assert_eq!(encode(&KeyPress { key: MediaKey::PlayPause, fine: false }), "{\"key\":\"play_pause\",\"fine\":false}\n");
     }
 
     #[test]

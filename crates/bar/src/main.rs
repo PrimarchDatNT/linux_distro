@@ -15,6 +15,8 @@ mod app;
 mod backend;
 mod draw;
 mod icons;
+mod mpris;
+mod mprismodel;
 mod osd;
 mod panel;
 mod system;
@@ -107,6 +109,13 @@ fn preview_osd(path: &str, scale: f32) {
         osd::Osd::Volume { level: 0.45, muted: true },
         osd::Osd::Brightness { level: 0.8 },
         osd::Osd::Mic { muted: true },
+        osd::Osd::Media {
+            icon: osd::I_PLAY,
+            title: "Nắng ấm xa dần (bản phối lại rất dài để thử cắt chữ)".into(),
+            subtitle: "Sơn Tùng M-TP · Spotify".into(),
+        },
+        osd::Osd::Media { icon: osd::I_NEXT, title: "mpv".into(), subtitle: String::new() },
+        osd::Osd::no_player(),
         osd::Osd::no_backlight(),
     ];
     let m = (16.0 * scale) as u32;

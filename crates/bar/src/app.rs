@@ -10,6 +10,8 @@
 //! - Phím âm lượng / độ sáng: compositor chuyển phím qua IPC; bar đổi mức ngay trên giao diện, gửi
 //!   việc cho backend và hiện bảng mức (OSD): bề mặt lớp Overlay ở giữa phía dưới, không nhận chuột,
 //!   tự ẩn sau một lúc.
+//! - Phím phát nhạc: gửi việc cho luồng MPRIS (mpris.rs), bảng mức hiện tên bài; bài đổi trong lúc
+//!   bảng còn hiện (bấm bài tiếp) thì bảng cập nhật theo.
 //! - Màn hình tỉ lệ cao: compositor báo tỉ lệ lẻ qua wp_fractional_scale, vẽ ảnh đúng số pixel thật
 //!   rồi dùng viewport đặt cỡ logic. Không có hai giao thức đó thì dùng tỉ lệ nguyên.
 
@@ -48,6 +50,8 @@ use smithay_client_toolkit::{delegate_registry, registry_handlers};
 
 use crate::backend::{self, Backend};
 use crate::draw::{self, Fonts, Frame, HEIGHT, Hit, Region};
+use crate::mpris::{self, Mpris};
+use crate::mprismodel::{Command as PlayerCommand, Playback, Player};
 use crate::osd::{self, Osd};
 use crate::panel::{self, PRegion, Page, PanelHit, Power};
 use crate::system::{Action, System};
@@ -66,6 +70,8 @@ const PANEL_RIGHT: i32 = 8;
 const OSD_TIMEOUT: Duration = Duration::from_millis(1800);
 /// Sau lần bấm phím cuối chừng này, mới tin lại mức đọc từ máy (đọc giữa chừng có thể là mức cũ).
 const MEDIA_HOLD: Duration = Duration::from_millis(1000);
+/// Phím tua tới/lui bao nhiêu (như KDE: 5 giây).
+const SEEK_US: i64 = 5_000_000;
 
 /// Tin từ compositor.
 enum FromCompositor {
@@ -147,6 +153,12 @@ struct Bar {
     osd_timer: bool,
     /// Vừa bấm phím âm lượng / độ sáng: tới lúc này vẫn giữ mức đã đặt, không lấy mức đọc từ máy.
     media_hold: Option<Instant>,
+
+    mpris: Mpris,
+    /// Trình phát nhạc đang chọn (luồng MPRIS báo về).
+    player: Option<Player>,
+    /// Vừa bấm phím phát nhạc này: tới lúc đó, trình phát đổi gì thì bảng mức cập nhật theo.
+    player_follow: Option<(Instant, ipc::MediaKey)>,
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -183,6 +195,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (ipc, channel) = connect_ipc();
     let (backend, system_channel) = backend::spawn();
     let (tray, tray_channel) = tray::spawn();
+    let (mpris, mpris_channel) = mpris::spawn();
 
     let mut bar = Bar {
         registry_state: RegistryState::new(&globals),
@@ -222,6 +235,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         osd: None,
         osd_timer: false,
         media_hold: None,
+        mpris,
+        player: None,
+        player_follow: None,
     };
 
     if let Some(channel) = channel {
@@ -255,6 +271,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| e.error)?;
     event_loop
         .handle()
+        .insert_source(mpris_channel, |event, _, bar| {
+            if let channel::Event::Msg(player) = event {
+                bar.player_changed(player);
+            }
+        })
+        .map_err(|e| e.error)?;
+    event_loop
+        .handle()
         .insert_source(Timer::from_duration(Duration::from_secs(1)), |_, _, bar| {
             let now = crate::clock();
             if now != bar.clock {
@@ -270,6 +294,29 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         event_loop.dispatch(None, &mut bar)?;
     }
     Ok(())
+}
+
+/// Bảng mức cho phím phát nhạc `key`: phát/dừng thì biểu tượng theo trạng thái của trình phát, phím
+/// khác thì biểu tượng của việc vừa làm; tên bài, rồi "ca sĩ · app".
+fn player_osd(key: ipc::MediaKey, p: &Player) -> Osd {
+    use ipc::MediaKey;
+    let icon = match key {
+        MediaKey::Next => osd::I_NEXT,
+        MediaKey::Previous => osd::I_PREV,
+        MediaKey::SeekForward => osd::I_FORWARD,
+        MediaKey::SeekBackward => osd::I_BACKWARD,
+        _ => match p.status {
+            Playback::Playing => osd::I_PLAY,
+            Playback::Paused => osd::I_PAUSE,
+            Playback::Stopped => osd::I_STOP,
+        },
+    };
+    let name = p.display_name();
+    if p.title.is_empty() {
+        return Osd::Media { icon, title: name, subtitle: p.artist.clone() };
+    }
+    let subtitle = [p.artist.as_str(), name.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    Osd::Media { icon, title: p.title.clone(), subtitle }
 }
 
 /// Kết nối tới compositor. Một luồng riêng đọc từng dòng trạng thái và chuyển vào vòng lặp chính.
@@ -492,10 +539,70 @@ impl Bar {
         }
     }
 
+    /// Phím phát nhạc: gửi việc cho trình phát đang chọn, hiện bảng mức với trạng thái đoán trước
+    /// (trình phát báo lại trạng thái thật ngay sau đó).
+    fn player_key(&mut self, key: ipc::MediaKey) {
+        use ipc::MediaKey;
+        let Some(p) = self.player.as_mut() else {
+            self.show_osd(Osd::no_player());
+            return;
+        };
+        let cmd = match key {
+            MediaKey::PlayPause => PlayerCommand::PlayPause,
+            MediaKey::Pause => PlayerCommand::Pause,
+            MediaKey::Stop => PlayerCommand::Stop,
+            MediaKey::Next => PlayerCommand::Next,
+            MediaKey::Previous => PlayerCommand::Previous,
+            MediaKey::SeekForward => PlayerCommand::Seek(SEEK_US),
+            MediaKey::SeekBackward => PlayerCommand::Seek(-SEEK_US),
+            _ => return,
+        };
+        if let Some((method, _)) = crate::mprismodel::method_for(cmd, p) {
+            p.status = match method {
+                "Play" => Playback::Playing,
+                "Pause" => Playback::Paused,
+                "Stop" => Playback::Stopped,
+                _ => p.status,
+            };
+        }
+        self.mpris.send(cmd);
+        self.player_follow = Some((Instant::now() + OSD_TIMEOUT, key));
+        let shown = player_osd(key, p);
+        self.show_osd(shown);
+    }
+
+    /// Luồng MPRIS báo trình phát đang chọn (hoặc thông tin của nó) đổi.
+    fn player_changed(&mut self, player: Option<Player>) {
+        self.player = player;
+        let Some((until, key)) = self.player_follow else { return };
+        if Instant::now() > until || !self.osd.as_ref().is_some_and(|v| matches!(v.shown, Osd::Media { .. })) {
+            self.player_follow = None;
+            return;
+        }
+        let shown = match &self.player {
+            Some(p) => player_osd(key, p),
+            None => Osd::no_player(),
+        };
+        self.show_osd(shown);
+    }
+
     /// Phím âm lượng / độ sáng (compositor chuyển qua IPC): đổi mức ngay trên giao diện, gửi việc
     /// cho backend, hiện bảng mức.
     fn media_key(&mut self, press: ipc::KeyPress) {
         use ipc::MediaKey;
+        if matches!(
+            press.key,
+            MediaKey::PlayPause
+                | MediaKey::Pause
+                | MediaKey::Stop
+                | MediaKey::Next
+                | MediaKey::Previous
+                | MediaKey::SeekForward
+                | MediaKey::SeekBackward
+        ) {
+            self.player_key(press.key);
+            return;
+        }
         let sys = &mut self.system;
         let shown = match press.key {
             MediaKey::VolumeUp | MediaKey::VolumeDown | MediaKey::Mute => match sys.audio.as_mut() {
@@ -528,6 +635,13 @@ impl Bar {
                     Osd::Mic { muted: !m }
                 }
             },
+            MediaKey::PlayPause
+            | MediaKey::Pause
+            | MediaKey::Stop
+            | MediaKey::Next
+            | MediaKey::Previous
+            | MediaKey::SeekForward
+            | MediaKey::SeekBackward => return,
             MediaKey::BrightnessUp | MediaKey::BrightnessDown => match sys.brightness {
                 None => Osd::no_backlight(),
                 Some(b) => {

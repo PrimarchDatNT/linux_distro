@@ -7,6 +7,7 @@ bàn phím và chuột ảo, rồi chụp màn hình để xem.
 ```
 vm-test/setup.sh   Dựng máy ảo Lima (Ubuntu LTS ARM), cài thư viện, Rust, font, rồi dựng code.
 vm-test/t.sh       Chạy trong máy ảo: bật sway + compositor, mở app, gõ phím, kéo chuột, chụp.
+vm-test/fake-mpris.py  Trình phát nhạc giả (MPRIS) in ra mọi lệnh nhận được, để thử phím phát nhạc.
 vkbd/              Bàn phím và chuột ảo (zwp_virtual_keyboard_v1, zwlr_virtual_pointer_v1).
 ```
 
@@ -30,6 +31,7 @@ limactl shell ld -- $T app foot           # mở foot bên trong compositor
 limactl shell ld -- $T key alt+3          # phím chính là Alt khi chạy lồng
 limactl shell ld -- $T drag 700 270 900 400   # kéo chuột trái
 limactl shell ld -- $T keydown XF86AudioRaiseVolume   # giữ phím (keyup để thả)
+limactl shell ld -- python3 ~/Desktop/linux_distro/tools/vm-test/fake-mpris.py Thu Playing   # trình phát nhạc giả (MPRIS)
 limactl shell ld -- $T shot thu           # chụp → ~/ld-test/thu.png trong máy ảo
 limactl copy ld:/home/$USER.guest/ld-test/thu.png /tmp/thu.png
 limactl shell ld -- $T log                # nhật ký của compositor

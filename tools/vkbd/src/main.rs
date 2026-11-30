@@ -86,13 +86,20 @@ fn code(name: &str) -> Option<(u32, bool)> {
         "Down" => 108,
         "equal" => 13,
         "minus" => 12,
-        // Phím âm lượng / độ sáng (mã evdev trong linux/input-event-codes.h).
+        // Phím âm lượng, độ sáng, phát nhạc (mã evdev trong linux/input-event-codes.h).
         "XF86AudioMute" => 113,
         "XF86AudioLowerVolume" => 114,
         "XF86AudioRaiseVolume" => 115,
         "XF86MonBrightnessDown" => 224,
         "XF86MonBrightnessUp" => 225,
         "XF86AudioMicMute" => 248,
+        "XF86AudioNext" => 163,
+        "XF86AudioPlay" => 164,
+        "XF86AudioPrev" => 165,
+        "XF86AudioStop" => 166,
+        "XF86AudioRewind" => 168,
+        "XF86AudioPause" => 201,
+        "XF86AudioForward" => 208,
         _ => return None,
     };
     Some((code, false))

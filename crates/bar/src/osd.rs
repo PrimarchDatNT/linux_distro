@@ -18,6 +18,14 @@ pub const MARGIN_BOTTOM: i32 = 300;
 const I_SUN: &str = "\u{f05a8}";
 const I_MIC: &str = "\u{f130}";
 const I_MIC_OFF: &str = "\u{f131}";
+pub const I_PLAY: &str = "\u{f04b}";
+pub const I_PAUSE: &str = "\u{f04c}";
+pub const I_STOP: &str = "\u{f04d}";
+pub const I_NEXT: &str = "\u{f051}";
+pub const I_PREV: &str = "\u{f048}";
+pub const I_FORWARD: &str = "\u{f04e}";
+pub const I_BACKWARD: &str = "\u{f04a}";
+const I_MUSIC: &str = "\u{f001}";
 
 /// Âm lượng: bước mỗi lần bấm, theo phần trăm (KDE plasma-pa: VolumeStep mặc định 5, Shift 1).
 pub const VOLUME_STEP: i32 = 5;
@@ -31,6 +39,8 @@ pub enum Osd {
     Volume { level: f32, muted: bool },
     Mic { muted: bool },
     Brightness { level: f32 },
+    /// Phím phát nhạc: biểu tượng việc vừa làm (hoặc trạng thái phát/dừng), tên bài, ca sĩ · app.
+    Media { icon: &'static str, title: String, subtitle: String },
     /// Máy không có thứ để chỉnh (không có loa, màn hình không chỉnh được độ sáng).
     Unavailable { icon: &'static str, text: &'static str },
 }
@@ -46,6 +56,10 @@ impl Osd {
 
     pub fn no_backlight() -> Self {
         Osd::Unavailable { icon: I_SUN, text: "Không chỉnh được độ sáng" }
+    }
+
+    pub fn no_player() -> Self {
+        Osd::Unavailable { icon: I_MUSIC, text: "Không có trình phát nhạc" }
     }
 }
 
@@ -92,6 +106,19 @@ pub fn draw(fonts: &mut Fonts, osd: &Osd, k: f32) -> Canvas {
     let mut c = Canvas::new((WIDTH * k).round() as u32, (HEIGHT * k).round() as u32, BG);
     let r = &mut fonts.regular;
     let cy = HEIGHT / 2.0;
+    if let Osd::Media { icon, title, subtitle } = osd {
+        centered(&mut c, r, icon, 18.0, 30.0, cy, FG, k);
+        let max = WIDTH - 54.0 - 20.0;
+        let lines = [(title.as_str(), 14.0, FG), (subtitle.as_str(), 12.0, MUTED)];
+        let lines: Vec<_> = lines.into_iter().filter(|(t, ..)| !t.is_empty()).collect();
+        let centers: &[f32] = if lines.len() == 2 { &[cy - 8.5, cy + 9.5] } else { &[cy] };
+        for ((text, size, color), y) in lines.into_iter().zip(centers) {
+            let text = fit(r, text, size, max, k);
+            let base = baseline(r, size, *y, k);
+            c.draw_text_with(r, &text, size * k, (54.0 * k).round(), (base * k).round(), color);
+        }
+        return c;
+    }
     let (icon, level, muted, text): (&str, Option<f32>, bool, Option<String>) = match osd {
         // Tắt tiếng: chỉ chữ, không có thanh mức (như KDE).
         Osd::Volume { level, muted: true } => (volume_icon(*level, true), None, true, Some("Đã tắt tiếng".into())),
@@ -100,6 +127,7 @@ pub fn draw(fonts: &mut Fonts, osd: &Osd, k: f32) -> Canvas {
         Osd::Mic { muted: true } => (I_MIC_OFF, None, true, Some("Đã tắt micro".into())),
         Osd::Mic { muted: false } => (I_MIC, None, false, Some("Đã bật micro".into())),
         Osd::Unavailable { icon, text } => (icon, None, true, Some((*text).into())),
+        Osd::Media { .. } => unreachable!("vẽ ở trên"),
     };
     centered(&mut c, r, icon, 20.0, 30.0, cy, if muted { MUTED } else { FG }, k);
     match (level, text) {
@@ -131,6 +159,21 @@ pub fn draw(fonts: &mut Fonts, osd: &Osd, k: f32) -> Canvas {
         (None, None) => {}
     }
     c
+}
+
+/// Cắt bớt chữ cho vừa `max` (pixel logic), thêm "…".
+fn fit(r: &mut Renderer, text: &str, size: f32, max: f32, k: f32) -> String {
+    if r.measure(text, size * k) / k <= max {
+        return text.to_string();
+    }
+    let mut s: String = text.to_string();
+    while s.pop().is_some() {
+        let t = format!("{}…", s.trim_end());
+        if r.measure(&t, size * k) / k <= max {
+            return t;
+        }
+    }
+    "…".into()
 }
 
 /// Đường chân chữ để chữ cỡ `size` nằm giữa quanh `cy` (pixel logic).

@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
-//! Phím âm lượng và độ sáng trên bàn phím.
+//! Phím âm lượng, độ sáng và phát nhạc trên bàn phím.
 //!
 //! Compositor chỉ nhận phím rồi chuyển cho thanh bar qua IPC; bar lo đổi âm lượng (wpctl), độ sáng
-//! (logind) và hiện bảng mức (OSD), vì bar đã có sẵn những việc đó cho trung tâm điều khiển.
+//! (logind), điều khiển trình phát nhạc (MPRIS) và hiện bảng mức (OSD), vì bar đã có sẵn những việc
+//! đó cho trung tâm điều khiển.
 //!
 //! - Không cần giữ phím chính; giữ Shift thì bước nhỏ.
 //! - Dùng được cả khi đang khoá màn hình (như niri với `allow-when-locked`, và KDE).
@@ -30,6 +31,13 @@ pub fn media_key(sym: u32) -> Option<MediaKey> {
         keysyms::KEY_XF86AudioMicMute => MediaKey::MicMute,
         keysyms::KEY_XF86MonBrightnessUp => MediaKey::BrightnessUp,
         keysyms::KEY_XF86MonBrightnessDown => MediaKey::BrightnessDown,
+        keysyms::KEY_XF86AudioPlay => MediaKey::PlayPause,
+        keysyms::KEY_XF86AudioPause => MediaKey::Pause,
+        keysyms::KEY_XF86AudioStop => MediaKey::Stop,
+        keysyms::KEY_XF86AudioNext => MediaKey::Next,
+        keysyms::KEY_XF86AudioPrev => MediaKey::Previous,
+        keysyms::KEY_XF86AudioForward => MediaKey::SeekForward,
+        keysyms::KEY_XF86AudioRewind => MediaKey::SeekBackward,
         _ => return None,
     })
 }

@@ -153,6 +153,13 @@ Cách tính theo KDE (plasma-pa, PowerDevil), giữ phím thì lặp như niri:
 - giữ phím tăng/giảm thì lặp lại theo nhịp lặp phím; máy không có loa hay màn hình không chỉnh được
   độ sáng thì bảng mức báo như vậy.
 
+**Phím phát nhạc.** Phát/tạm dừng, dừng, bài tiếp, bài trước, tua tới/lui 5 giây điều khiển trình
+phát nhạc đang mở (Spotify, Firefox, Chromium, mpv có mpv-mpris, VLC… mọi app có MPRIS), kể cả lúc
+khoá màn hình. Bảng mức hiện tên bài, ca sĩ và tên app; bấm bài tiếp thì bảng đổi theo tên bài mới.
+Có nhiều trình phát thì chọn như KDE: trình đang phát giữ quyền; trình đó dừng thì chuyển sang trình
+khác đang phát; không ai phát thì giữ trình vừa dùng. Giữ phím tua thì tua liên tục; giữ phím bài
+tiếp không nhảy liền nhiều bài.
+
 **Cấu hình** (không bắt buộc), file `~/.config/linux-distro/config`, đọc lúc vào phiên:
 
 ```text
@@ -177,8 +184,9 @@ thì màn hình vẫn che, bấm một phím bất kỳ để mở lại nó.
 Hạn chế hiện tại: chỉ dùng GPU chính; màn hình thứ hai đặt bên phải nhưng desktop chỉ nằm trên màn
 hình đầu; chưa tự khoá trước khi máy ngủ (gập máy); chưa có chia sẻ màn hình. Khay: chưa hiện chú
 thích khi rê chuột lên biểu tượng, chưa vẽ biểu tượng nhỏ cạnh mục menu, không hỗ trợ khay kiểu X11
-cũ (XEmbed). Phím bàn phím: chưa có phím phát/dừng nhạc, đèn bàn phím; chỉnh độ sáng một màn hình
-(đèn nền laptop), chưa chỉnh màn hình rời qua DDC.
+cũ (XEmbed). Phím bàn phím: chưa có đèn bàn phím; chỉnh độ sáng một màn hình (đèn nền laptop), chưa
+chỉnh màn hình rời qua DDC. Nhạc: chưa có ô "đang phát" (nút bấm, ảnh bìa) trong trung tâm điều
+khiển.
 
 ## Compositor
 
@@ -326,7 +334,7 @@ Kéo khe giữa hai ô để đổi tỉ lệ, bấm đúp vào khe để chia �
 ## Việc tiếp theo
 
 1. **Compositor tự viết**: xem các mốc ở mục Compositor phía trên.
-2. **Thanh bar**: thông báo (notification), phím phát/dừng nhạc (MPRIS).
+2. **Thanh bar**: thông báo (notification), ô "đang phát" trong trung tâm điều khiển.
 3. **Cho app GTK/Qt khớp kiểu chữ.** Shell đã dùng kiểu 5; app ngoài vẫn dùng FreeType, cần một
    gói cấu hình fontconfig (hintslight, khử răng cưa xám, làm đậm nét) để trông gần giống.
 4. **Đóng gói**: PKGBUILD cho shell và cấu hình, repo pacman riêng, ISO dựa trên CachyOS.
