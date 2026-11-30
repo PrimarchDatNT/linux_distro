@@ -9,13 +9,16 @@
 //! bar --preview bar.png [--width 1280] [--scale 2] [--desk 3]   # xuất ảnh xem trước, chạy cả trên macOS
 //! bar --preview-panel bang.png [--page main|wifi|bt|tray] [--scale 2]   # xem trước trung tâm điều khiển
 //! bar --preview-osd muc.png [--scale 2]   # xem trước bảng mức âm lượng / độ sáng
+//! bar --preview-launcher menu.png [--scale 2]   # xem trước menu ứng dụng
 //! ```
 
 mod app;
 mod art;
 mod backend;
+mod desktop;
 mod draw;
 mod icons;
+mod launcher;
 mod mpris;
 mod mprismodel;
 mod osd;
@@ -132,6 +135,40 @@ fn preview_osd(path: &str, scale: f32) {
     println!("{path}");
 }
 
+/// Ảnh xem trước menu ứng dụng: chưa gõ gì (app hay mở trước), và đang tìm "trinh".
+fn preview_launcher(path: &str, scale: f32) {
+    let Some(mut fonts) = draw::Fonts::load() else {
+        eprintln!("Không tìm thấy font để vẽ.");
+        std::process::exit(1);
+    };
+    let mut apps = desktop::sample_apps();
+    apps.sort_by_key(|a| desktop::fold(&a.name));
+    let counts = std::collections::HashMap::from([("org.kde.konsole.desktop".to_string(), 9), ("firefox.desktop".to_string(), 4)]);
+    // Một biểu tượng mẫu (dải màu) cho Konsole, các app khác hiện chữ cái đầu.
+    let size = 64u32;
+    let rgba = (0..size * size).flat_map(|i| [0x41, 0xc7 - (i / size) as u8, 0x7c, 255]).collect();
+    let icons = std::collections::HashMap::from([("utilities-terminal".to_string(), Some(traymodel::Icon { w: size, h: size, rgba }))]);
+    let mut states = Vec::new();
+    let mut l = launcher::Launcher::default();
+    l.refresh(&apps, &counts);
+    l.hover = Some(2);
+    states.push(l);
+    let mut l = launcher::Launcher { query: "trinh".into(), ..Default::default() };
+    l.refresh(&apps, &counts);
+    l.move_by(1);
+    states.push(l);
+    let m = (16.0 * scale) as u32;
+    let (w, h) = ((launcher::WIDTH * scale).round() as u32, (launcher::HEIGHT * scale).round() as u32);
+    let mut out = textrender::Canvas::new(w + 2 * m, (h + m) * states.len() as u32 + m, [0x1b, 0x1c, 0x1b]);
+    for (i, l) in states.iter().enumerate() {
+        let canvas = launcher::draw(&mut fonts, &apps, l, &icons, scale);
+        let argb = panel::to_argb_rounded_r(&canvas, scale, launcher::RADIUS);
+        blend(&mut out, &argb, canvas.width, m, m + i as u32 * (h + m));
+    }
+    write_png(path, &out);
+    println!("{path}");
+}
+
 /// Đặt ảnh ARGB (đã nhân alpha, thứ tự byte B G R A) rộng `w` lên `out` tại (x0, y0).
 fn blend(out: &mut textrender::Canvas, argb: &[u8], w: u32, x0: u32, y0: u32) {
     for (i, px) in argb.chunks_exact(4).enumerate() {
@@ -157,6 +194,7 @@ fn main() {
     let mut preview_path = None;
     let mut panel_path = None;
     let mut osd_path = None;
+    let mut launcher_path = None;
     let mut page = String::from("main");
     let (mut width, mut scale, mut desk) = (1280u32, 1.0f32, 2u8);
     while let Some(a) = args.next() {
@@ -164,6 +202,7 @@ fn main() {
             "--preview" => preview_path = args.next(),
             "--preview-panel" => panel_path = args.next(),
             "--preview-osd" => osd_path = args.next(),
+            "--preview-launcher" => launcher_path = args.next(),
             "--page" => page = args.next().unwrap_or_default(),
             "--width" => width = args.next().and_then(|v| v.parse().ok()).expect("--width cần một số"),
             "--scale" => scale = args.next().and_then(|v| v.parse().ok()).expect("--scale cần một số"),
@@ -184,6 +223,10 @@ fn main() {
     }
     if let Some(path) = osd_path {
         preview_osd(&path, scale);
+        return;
+    }
+    if let Some(path) = launcher_path {
+        preview_launcher(&path, scale);
         return;
     }
     run();

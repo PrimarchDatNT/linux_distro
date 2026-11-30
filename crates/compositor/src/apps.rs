@@ -1,4 +1,4 @@
-//! Chọn chương trình cho phiên: terminal mở bằng Super+Enter / nút + trên thanh bar, và các app tự
+//! Chọn chương trình cho phiên: terminal mở bằng Super+Enter / Ctrl+Alt+T, và các app tự
 //! khởi động theo chuẩn freedesktop (XDG Autostart: `~/.config/autostart`, `/etc/xdg/autostart`).
 //!
 //! Module này không phụ thuộc Smithay nên test chạy được trên mọi máy (`cargo test -p compositor`).
@@ -11,9 +11,25 @@ use std::path::{Path, PathBuf};
 /// Tên desktop của phiên trong `XDG_CURRENT_DESKTOP`, dùng cho `OnlyShowIn` / `NotShowIn`.
 pub const DESKTOP: &str = "linux-distro";
 
-/// Terminal thử theo thứ tự khi người dùng chưa chọn. konsole đứng trước alacritty: trên máy dựa
-/// trên KDE (như CachyOS bản KDE) konsole là terminal đã được chỉnh theme, font sẵn.
-const TERMINALS: [&str; 6] = ["ghostty", "konsole", "foot", "alacritty", "kitty", "weston-terminal"];
+/// Terminal thử theo thứ tự khi người dùng chưa chọn. konsole là terminal chính của distro (gói phụ
+/// thuộc), dùng chung profile, theme, font đã chỉnh trong KDE.
+const TERMINALS: [&str; 6] = ["konsole", "ghostty", "foot", "alacritty", "kitty", "weston-terminal"];
+
+/// Tách lệnh terminal thành chương trình và tham số. konsole thì ẩn thanh menu và thanh công cụ trên
+/// đầu (cho gọn như một terminal thuần), trừ khi lệnh đã tự chọn hiện/ẩn chúng.
+pub fn terminal_command(cand: &str) -> Option<(String, Vec<String>)> {
+    let mut parts = cand.split_whitespace().map(String::from);
+    let prog = parts.next()?;
+    let mut args: Vec<String> = parts.collect();
+    if prog.rsplit('/').next() == Some("konsole") {
+        for bar in ["menubar", "toolbars"] {
+            if !args.iter().any(|a| a == &format!("--show-{bar}") || a == &format!("--hide-{bar}")) {
+                args.push(format!("--hide-{bar}"));
+            }
+        }
+    }
+    Some((prog, args))
+}
 
 /// Terminal mặc định chọn trong KDE (`TerminalApplication` ở mục `[General]` của kdeglobals).
 pub fn kde_terminal(kdeglobals: &str) -> Option<String> {
@@ -174,15 +190,26 @@ mod tests {
 
     #[test]
     fn terminal_order_prefers_user_choice_then_kde_default() {
-        let c = terminal_candidates(Some("kitty"), None, Some("konsole"));
-        assert_eq!(&c[..3], ["kitty", "konsole", "ghostty"]);
-        assert_eq!(c.iter().filter(|t| *t == "konsole").count(), 1, "không trùng");
+        let c = terminal_candidates(Some("kitty"), None, Some("foot"));
+        assert_eq!(&c[..3], ["kitty", "foot", "konsole"]);
+        assert_eq!(c.iter().filter(|t| *t == "foot").count(), 1, "không trùng");
         let c = terminal_candidates(None, None, None);
-        assert_eq!(&c[..4], ["ghostty", "konsole", "foot", "alacritty"], "konsole trước alacritty");
+        assert_eq!(&c[..4], ["konsole", "ghostty", "foot", "alacritty"], "konsole là terminal chính");
         assert_eq!(terminal_candidates(Some("  "), Some("foot"), None)[0], "foot");
         let kde = "[General]\nfixed=Hack\nTerminalApplication=konsole --profile datnt\n[KDE]\nTerminalApplication=sai";
         assert_eq!(kde_terminal(kde).as_deref(), Some("konsole --profile datnt"));
         assert_eq!(kde_terminal("[KDE]\nTerminalApplication=x\n"), None);
+    }
+
+    #[test]
+    fn konsole_hides_its_menubar_and_toolbars() {
+        let (p, a) = terminal_command("konsole").unwrap();
+        assert_eq!((p.as_str(), a), ("konsole", vec!["--hide-menubar".to_string(), "--hide-toolbars".to_string()]));
+        let (_, a) = terminal_command("/usr/bin/konsole --profile datnt --show-toolbars").unwrap();
+        assert_eq!(a, ["--profile", "datnt", "--show-toolbars", "--hide-menubar"], "tự chọn hiện thanh công cụ thì giữ");
+        let (p, a) = terminal_command("foot -e htop").unwrap();
+        assert_eq!((p.as_str(), a), ("foot", vec!["-e".to_string(), "htop".to_string()]));
+        assert!(terminal_command("   ").is_none());
     }
 
     #[test]

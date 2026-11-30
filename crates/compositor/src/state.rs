@@ -124,6 +124,10 @@ pub struct Comp {
     pub swallow_release: bool,
     /// Phím âm lượng / độ sáng đang giữ và lặp lại.
     pub media_repeat: Option<crate::media::Repeat>,
+    /// Đang giữ phím Super mà chưa bấm phím, nút chuột nào khác.
+    pub super_alone: bool,
+    /// Vừa thả phím Super bấm một mình: báo bar mở menu ứng dụng.
+    pub launcher_request: bool,
     /// Hình con trỏ trong lúc kéo cửa sổ tự do (ưu tiên hơn hình theo khe).
     pub grab_cursor: Option<CursorShape>,
     /// Cửa sổ tự do đang được kéo đổi cỡ.
@@ -211,6 +215,8 @@ impl Comp {
             last_divider_click: None,
             swallow_release: false,
             media_repeat: None,
+            super_alone: false,
+            launcher_request: false,
             grab_cursor: None,
             resizing: None,
             snap_preview: None,

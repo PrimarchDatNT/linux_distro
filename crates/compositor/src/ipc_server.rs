@@ -127,6 +127,12 @@ impl Comp {
         State { desk: self.desks.desk.number(), windows, focused: self.desks.focused() }
     }
 
+    /// Báo mọi bar: mở/đóng một phần giao diện (menu ứng dụng).
+    pub fn send_toggle(&mut self, surface: ipc::BarSurface) {
+        let line = ipc::encode(&ipc::Toggle { toggle: surface });
+        self.ipc.clients.retain_mut(|(_, s)| s.write_all(line.as_bytes()).is_ok());
+    }
+
     /// Báo mọi bar: vừa bấm (hoặc đang giữ) một phím âm lượng / độ sáng.
     pub fn send_key(&mut self, press: ipc::KeyPress) {
         let line = ipc::encode(&press);
@@ -158,6 +164,20 @@ impl Comp {
                 }
             }
             Command::Terminal => crate::input::spawn_terminal(self.config.terminal.as_deref()),
+            Command::Launch { command, terminal } => {
+                if terminal {
+                    crate::input::spawn_terminal_with(self.config.terminal.as_deref(), &["-e", "sh", "-c", &command]);
+                } else {
+                    let mut cmd = std::process::Command::new("sh");
+                    cmd.args(["-c", &command]);
+                    if let Some(home) = std::env::var_os("HOME") {
+                        cmd.current_dir(home);
+                    }
+                    if let Err(e) = crate::children::spawn(&mut cmd) {
+                        eprintln!("Không chạy được {command}: {e}");
+                    }
+                }
+            }
             Command::Lock => {
                 self.spawn_locker();
                 return;

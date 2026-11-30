@@ -93,6 +93,7 @@ fn code(name: &str) -> Option<(u32, bool)> {
         "XF86MonBrightnessDown" => 224,
         "XF86MonBrightnessUp" => 225,
         "XF86AudioMicMute" => 248,
+        "Super_L" => 125,
         "XF86AudioNext" => 163,
         "XF86AudioPlay" => 164,
         "XF86AudioPrev" => 165,

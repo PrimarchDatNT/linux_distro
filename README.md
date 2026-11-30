@@ -75,7 +75,8 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 
 | Phím | Việc |
 |---|---|
-| `Super+Enter` | Mở terminal (`terminal =` trong cấu hình, không có thì terminal mặc định của KDE, rồi ghostty, konsole, foot, alacritty…) |
+| `Super` (bấm một mình) | Mở / đóng menu ứng dụng (như nút `+` trên thanh bar) |
+| `Super+Enter` hoặc `Ctrl+Alt+T` | Mở terminal: konsole, gọn không thanh menu và thanh công cụ (`terminal =` trong cấu hình để chọn khác) |
 | `Super+1` / `Super+2` / `Super+3` | Desktop 1 / 2 / 3 |
 | `Super+Shift+1` / `2` / `3` | Chuyển cửa sổ đang chọn sang Desktop 1 / 2 / 3 |
 | `Super+M` | Chuyển cửa sổ sang desktop kế tiếp (1 → 2 → 3 → 1) |
@@ -119,6 +120,12 @@ và gõ tiếng Việt qua fcitx5-qt.
 - mép cửa sổ dính vào mép màn hình và mép cửa sổ khác khi kéo tới gần (trong vòng 10 px).
 
 Chuyển cửa sổ sang desktop khác rồi quay lại thì nó về đúng chỗ cũ.
+
+**Menu ứng dụng.** Bấm nút `+` trên thanh bar hoặc phím Super (bấm một mình): ô tìm kiếm và danh sách
+app của máy (file .desktop trong `/usr/share/applications`, `~/.local/share/applications`; app ẩn hay
+dành riêng cho desktop khác thì không hiện). Gõ để tìm (tên, loại app, từ khoá, tên chương trình; không
+cần dấu: "trinh duyet" ra Trình duyệt), mũi tên hoặc chuột để chọn, Enter hoặc bấm để mở, Esc hoặc bấm
+ra ngoài để đóng. App hay mở đứng trước. App dòng lệnh (htop…) mở trong terminal.
 
 **Trung tâm điều khiển.** Bấm nhóm biểu tượng trạng thái hoặc đồng hồ ở góc phải thanh bar:
 
@@ -178,7 +185,7 @@ scale = 1.5              # tỉ lệ cho mọi màn hình; "auto" (mặc định
 scale.HDMI-A-1 = 1       # riêng một màn hình (tên màn hình có trong session.log)
 lock-after = 10          # khoá sau chừng này phút không dùng; 0 = không tự khoá
 lock-command = swaylock  # dùng chương trình khoá khác thay cho linux-distro-lock
-terminal = konsole       # terminal mở bằng Super+Enter / nút +, có thể kèm tham số
+terminal = foot          # terminal mở bằng Super+Enter / Ctrl+Alt+T (mặc định konsole), kèm tham số được
 ```
 
 **Màn hình tỉ lệ cao (HiDPI).** Lúc cắm màn hình, compositor tính mật độ điểm ảnh từ cỡ (mm) và độ

@@ -3,9 +3,10 @@
 //! Compositor mở một Unix socket, đặt đường dẫn vào biến môi trường [`ENV`] cho các chương trình
 //! nó khởi chạy. Mỗi tin là một dòng JSON:
 //!
-//! - compositor → bar: [`State`], gửi ngay khi bar kết nối và mỗi khi có thay đổi; và [`KeyPress`]
-//!   khi bấm phím âm lượng / độ sáng (bar lo việc đổi âm lượng, độ sáng và hiện bảng mức). Hai loại
-//!   tin không lẫn được với nhau, bar cũ chỉ hiểu `State` thì bỏ qua `KeyPress`.
+//! - compositor → bar: [`State`], gửi ngay khi bar kết nối và mỗi khi có thay đổi; [`KeyPress`]
+//!   khi bấm phím âm lượng / độ sáng / phát nhạc (bar lo việc đổi mức và hiện bảng mức); [`Toggle`]
+//!   khi bấm phím Super một mình (bar mở/đóng menu ứng dụng). Các loại tin không lẫn được với
+//!   nhau; bar cũ không hiểu loại mới thì bỏ qua.
 //! - bar → compositor: [`Command`].
 
 use std::path::PathBuf;
@@ -96,6 +97,20 @@ pub struct KeyPress {
     pub fine: bool,
 }
 
+/// Phần giao diện của bar mà compositor bảo mở/đóng.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BarSurface {
+    /// Menu ứng dụng.
+    Launcher,
+}
+
+/// Compositor báo bar: mở (hoặc đóng, nếu đang mở) một phần giao diện.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Toggle {
+    pub toggle: BarSurface,
+}
+
 /// Lệnh thanh bar gửi cho compositor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -112,6 +127,8 @@ pub enum Command {
     Lock,
     /// Thoát phiên (đăng xuất).
     Quit,
+    /// Chạy một app (từ menu ứng dụng): lệnh chạy qua `sh -c`; `terminal`: chạy trong terminal.
+    Launch { command: String, terminal: bool },
 }
 
 /// Đường dẫn socket cho một phiên Wayland, ví dụ `$XDG_RUNTIME_DIR/linux-distro-wayland-1.sock`.
@@ -199,6 +216,18 @@ mod tests {
         assert!(MediaKey::BrightnessDown.repeats() && !MediaKey::MicMute.repeats());
         assert!(MediaKey::SeekForward.repeats() && !MediaKey::Next.repeats() && !MediaKey::PlayPause.repeats());
         assert_eq!(encode(&KeyPress { key: MediaKey::PlayPause, fine: false }), "{\"key\":\"play_pause\",\"fine\":false}\n");
+    }
+
+    #[test]
+    fn toggle_and_launch_messages() {
+        let t = Toggle { toggle: BarSurface::Launcher };
+        assert_eq!(encode(&t), "{\"toggle\":\"launcher\"}\n");
+        assert_eq!(decode::<Toggle>(&encode(&t)), Some(t));
+        assert_eq!(decode::<KeyPress>(&encode(&t)), None);
+        assert_eq!(decode::<State>(&encode(&t)), None);
+        let l = Command::Launch { command: "konsole".into(), terminal: false };
+        assert_eq!(encode(&l), "{\"cmd\":\"launch\",\"command\":\"konsole\",\"terminal\":false}\n");
+        assert_eq!(decode::<Command>(&encode(&l)), Some(l));
     }
 
     #[test]

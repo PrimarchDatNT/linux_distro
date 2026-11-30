@@ -3,7 +3,7 @@
 # Sau khi cài: đăng xuất, chọn phiên "linux-distro" ở màn hình đăng nhập.
 
 pkgname=linux-distro-desktop
-pkgver=0.11.0
+pkgver=0.12.0
 pkgrel=1
 pkgdesc="Desktop thử nghiệm: compositor Wayland tự viết, ba desktop, thanh bar, màn khoá"
 arch=('x86_64' 'aarch64')
@@ -20,10 +20,12 @@ depends=(
   'wayland'
   'pam'
   'ttf-roboto-mono-nerd'
+  # Terminal chính của distro (Super+Enter, Ctrl+Alt+T, app dòng lệnh mở từ menu ứng dụng).
+  'konsole'
 )
 makedepends=('rust' 'pkgconf')
 optdepends=(
-  'foot: terminal mở bằng Super+Enter hoặc nút + trên thanh bar'
+  'foot: terminal nhẹ thay cho konsole (đặt terminal = foot trong cấu hình)'
   'xwayland-satellite: chạy app X11'
   'fcitx5: gõ tiếng Việt (cùng fcitx5-unikey hoặc fcitx5-bamboo)'
   'adwaita-cursors: hình con trỏ'

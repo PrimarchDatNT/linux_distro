@@ -43,7 +43,8 @@ pub enum Hit {
     Desk(u8),
     Tab(u64),
     Close(u64),
-    Terminal,
+    /// Nút `+`: mở menu ứng dụng.
+    Apps,
     Lock,
     /// Nhóm biểu tượng trạng thái hoặc đồng hồ: mở / đóng trung tâm điều khiển.
     Controls,
@@ -271,12 +272,12 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
     regions.push(Region { x0: lock_x, x1: lock_x + lock_w, hit: Hit::Lock });
     let plus_w = 26.0;
     let plus_x = lock_x - 2.0 - plus_w;
-    if f.hover == Some(Hit::Terminal) {
+    if f.hover == Some(Hit::Apps) {
         p.pill(plus_x, PILL_Y, plus_w, PILL_H, 5.0, HOVER);
     }
     let plus_text_w = p.measure(regular, "+", 16.0);
     p.text(regular, "+", 16.0, plus_x + (plus_w - plus_text_w) / 2.0, FG);
-    regions.push(Region { x0: plus_x, x1: plus_x + plus_w, hit: Hit::Terminal });
+    regions.push(Region { x0: plus_x, x1: plus_x + plus_w, hit: Hit::Apps });
 
     // Khay ứng dụng chạy nền: app đang hoạt động (app chỉ chạy nền im lặng thì xem trong bảng).
     let mut tx_end = plus_x - 6.0;

@@ -6,7 +6,7 @@
 //! scale.HDMI-A-1 = 1       # riêng một màn hình (tên màn hình có trong session.log)
 //! lock-after = 10          # khoá màn hình sau chừng này phút không dùng; 0 = không tự khoá
 //! lock-command = swaylock  # dùng chương trình khoá khác thay cho linux-distro-lock
-//! terminal = konsole       # terminal mở bằng Super+Enter / nút +, có thể kèm tham số
+//! terminal = konsole       # terminal mở bằng Super+Enter / Ctrl+Alt+T, có thể kèm tham số
 //! ```
 //!
 //! Module này không phụ thuộc Smithay nên test chạy được trên mọi máy (`cargo test -p compositor`).
@@ -32,7 +32,7 @@ pub struct Config {
     pub lock_after_secs: u64,
     /// Lệnh khoá màn hình thay cho linux-distro-lock (chạy qua `sh -c`).
     pub lock_command: Option<String>,
-    /// Terminal mở bằng Super+Enter / nút + trên thanh bar; `None` = tự chọn (xem apps.rs).
+    /// Terminal mở bằng Super+Enter / Ctrl+Alt+T; `None` = tự chọn (xem apps.rs).
     pub terminal: Option<String>,
 }
 

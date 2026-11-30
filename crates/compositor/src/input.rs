@@ -63,8 +63,8 @@ pub enum Action {
 /// | `Ctrl+=` `Ctrl+-` `Ctrl+0` | Phóng to / thu nhỏ / về tỉ lệ mặc định (màn hình có con trỏ) |
 /// | `Shift+E` | Thoát compositor |
 ///
-/// Phím âm lượng / độ sáng trên bàn phím không cần phím chính và chạy cả khi khoá màn hình: xem
-/// media.rs.
+/// `Ctrl+Alt+T` mở terminal, không cần phím chính. Phím âm lượng / độ sáng trên bàn phím không cần
+/// phím chính và chạy cả khi khoá màn hình: xem media.rs.
 fn binding(sym: Option<Keysym>, shift: bool, ctrl: bool) -> Option<Action> {
     let sym = sym?.raw();
     if ctrl {
@@ -102,24 +102,30 @@ fn binding(sym: Option<Keysym>, shift: bool, ctrl: bool) -> Option<Action> {
 }
 
 /// Mở terminal: `terminal =` trong cấu hình (`configured`), biến `TERMINAL`, terminal mặc định của
-/// KDE, rồi ghostty, konsole, foot, alacritty… (xem apps.rs). Lệnh có thể kèm tham số.
+/// KDE, rồi konsole, ghostty, foot, alacritty… (xem apps.rs). Lệnh có thể kèm tham số.
 pub fn spawn_terminal(configured: Option<&str>) {
+    spawn_terminal_with(configured, &[]);
+}
+
+/// Mở terminal (như `spawn_terminal`) với thêm tham số `extra`, ví dụ `-e sh -c lệnh` để chạy một
+/// app dòng lệnh. Trả về `false` nếu không mở được terminal nào.
+pub fn spawn_terminal_with(configured: Option<&str>, extra: &[&str]) -> bool {
     let kde = crate::config::dir()
         .and_then(|d| d.parent().map(|c| c.join("kdeglobals")))
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| crate::apps::kde_terminal(&t));
     let env = std::env::var("TERMINAL").ok();
     for cand in crate::apps::terminal_candidates(configured, env.as_deref(), kde.as_deref()) {
-        let mut parts = cand.split_whitespace();
-        let Some(prog) = parts.next() else { continue };
-        if !crate::apps::program_exists(prog) {
+        let Some((prog, args)) = crate::apps::terminal_command(&cand) else { continue };
+        if !crate::apps::program_exists(&prog) {
             continue;
         }
-        if crate::children::spawn(std::process::Command::new(prog).args(parts)).is_ok() {
-            return;
+        if crate::children::spawn(std::process::Command::new(&prog).args(&args).args(extra)).is_ok() {
+            return true;
         }
     }
-    eprintln!("Không mở được terminal nào. Đặt `terminal = …` trong cấu hình hoặc cài konsole/foot.");
+    eprintln!("Không mở được terminal nào. Đặt `terminal = …` trong cấu hình hoặc cài konsole.");
+    false
 }
 
 /// Nút chuột trái và phải (BTN_LEFT, BTN_RIGHT trong linux/input-event-codes.h).
@@ -319,11 +325,19 @@ impl Comp {
                     event.state(),
                     serial,
                     time,
-                    |_, mods, handle| {
+                    |state, mods, handle| {
+                        // Phím Super bấm rồi thả mà không kèm phím nào: mở menu ứng dụng (như KDE,
+                        // GNOME). Phím vẫn gửi cho app bình thường.
+                        let sym = handle.modified_sym().raw();
+                        let is_super = sym == keysyms::KEY_Super_L || sym == keysyms::KEY_Super_R;
+                        if pressed {
+                            state.super_alone = is_super;
+                        } else if is_super && std::mem::take(&mut state.super_alone) && !locked {
+                            state.launcher_request = true;
+                        }
                         if !pressed {
                             return FilterResult::Forward;
                         }
-                        let sym = handle.modified_sym().raw();
                         // Ctrl+Alt+F1…F12 cho ra các keysym XF86Switch_VT_1…12.
                         if (keysyms::KEY_XF86Switch_VT_1..=keysyms::KEY_XF86Switch_VT_12).contains(&sym) {
                             return FilterResult::Intercept(Action::VtSwitch(
@@ -342,6 +356,11 @@ impl Comp {
                         if mods.ctrl && mods.alt && sym == keysyms::KEY_BackSpace {
                             return FilterResult::Intercept(Action::Quit);
                         }
+                        // Ctrl+Alt+T: mở terminal như Ubuntu, KDE (không cần phím chính).
+                        let latin = handle.raw_latin_sym_or_raw_current_sym().map(|s| s.raw());
+                        if mods.ctrl && mods.alt && !mods.shift && latin == Some(keysyms::KEY_t) {
+                            return FilterResult::Intercept(Action::Terminal);
+                        }
                         let held = match mod_key {
                             Mod::Alt => mods.alt,
                             Mod::Super => mods.logo,
@@ -355,6 +374,9 @@ impl Comp {
                         }
                     },
                 );
+                if std::mem::take(&mut self.launcher_request) {
+                    self.send_toggle(ipc::BarSurface::Launcher);
+                }
                 if let Some(Action::Media(press)) = action {
                     self.media_key_pressed(press);
                 } else if let Some(a) = action {
@@ -376,6 +398,8 @@ impl Comp {
                 self.pointer_moved(pos, event.time_msec());
             }
             InputEvent::PointerButton { event, .. } => {
+                // Super + chuột (kéo cửa sổ ở Desktop 3) thì thả Super không mở menu ứng dụng.
+                self.super_alone = false;
                 let pointer = self.seat.get_pointer().expect("chuột");
                 let serial = SERIAL_COUNTER.next_serial();
                 let state = event.state();

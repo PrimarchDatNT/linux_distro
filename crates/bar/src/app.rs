@@ -12,9 +12,13 @@
 //!   tự ẩn sau một lúc.
 //! - Phím phát nhạc: gửi việc cho luồng MPRIS (mpris.rs), bảng mức hiện tên bài; bài đổi trong lúc
 //!   bảng còn hiện (bấm bài tiếp) thì bảng cập nhật theo.
+//! - Menu ứng dụng (nút `+`, hoặc phím Super bấm một mình — compositor báo qua IPC): bề mặt lớp
+//!   Overlay giữ bàn phím, kèm bề mặt trong suốt phủ màn hình để bấm ra ngoài là đóng. App được
+//!   compositor chạy (lệnh IPC `Launch`), để nó là con của compositor như mọi app khác.
 //! - Màn hình tỉ lệ cao: compositor báo tỉ lệ lẻ qua wp_fractional_scale, vẽ ảnh đúng số pixel thật
 //!   rồi dùng viewport đặt cỡ logic. Không có hai giao thức đó thì dùng tỉ lệ nguyên.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
@@ -49,14 +53,17 @@ use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_registry, registry_handlers};
 
 use crate::backend::{self, Backend};
+use crate::desktop::{self, App};
 use crate::draw::{self, Fonts, Frame, HEIGHT, Hit, Region};
+use crate::icons::IconFinder;
+use crate::launcher::{self, Launcher};
 use crate::mpris::{self, Mpris};
 use crate::mprismodel::{Command as PlayerCommand, Playback, Player};
 use crate::osd::{self, Osd};
 use crate::panel::{self, PRegion, Page, PanelHit, Power};
 use crate::system::{Action, System};
 use crate::tray::{self, Tray};
-use crate::traymodel::{axis_amount, MenuItem, ScrollAcc, TrayAction, TrayItem, TrayUpdate};
+use crate::traymodel::{axis_amount, Icon, MenuItem, ScrollAcc, TrayAction, TrayItem, TrayUpdate};
 
 /// Nút chuột trái, phải, giữa (BTN_LEFT… trong linux/input-event-codes.h).
 const BTN_LEFT: u32 = 0x110;
@@ -77,6 +84,17 @@ const SEEK_US: i64 = 5_000_000;
 enum FromCompositor {
     State(ipc::State),
     Key(ipc::KeyPress),
+    Toggle(ipc::Toggle),
+}
+
+/// Menu ứng dụng đang mở.
+struct LauncherView {
+    layer: LayerSurface,
+    viewport: Option<WpViewport>,
+    configured: bool,
+    /// Bề mặt trong suốt phủ màn hình: bấm vào là đóng menu.
+    catcher: LayerSurface,
+    catcher_viewport: Option<WpViewport>,
 }
 
 /// Bảng mức (OSD) đang hiện.
@@ -159,6 +177,17 @@ struct Bar {
     player: Option<Player>,
     /// Vừa bấm phím phát nhạc này: tới lúc đó, trình phát đổi gì thì bảng mức cập nhật theo.
     player_follow: Option<(Instant, ipc::MediaKey)>,
+
+    launcher: Option<LauncherView>,
+    menu: Launcher,
+    /// Các app (đọc lại mỗi lần mở menu) và số lần mở từng app.
+    apps: Vec<App>,
+    app_counts: HashMap<String, u32>,
+    /// Biểu tượng app đã đọc theo tên (`None`: không tìm thấy), và bộ tìm biểu tượng trong theme.
+    app_icons: HashMap<String, Option<Icon>>,
+    icon_finder: Option<IconFinder>,
+    /// Phần lẻ của lần cuộn bàn di chuột trên menu.
+    menu_scroll: f64,
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -238,6 +267,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         mpris,
         player: None,
         player_follow: None,
+        launcher: None,
+        menu: Launcher::default(),
+        apps: Vec::new(),
+        app_counts: HashMap::new(),
+        app_icons: HashMap::new(),
+        icon_finder: None,
+        menu_scroll: 0.0,
     };
 
     if let Some(channel) = channel {
@@ -249,6 +285,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     bar.draw();
                 }
                 channel::Event::Msg(FromCompositor::Key(press)) => bar.media_key(press),
+                channel::Event::Msg(FromCompositor::Toggle(t)) => match t.toggle {
+                    ipc::BarSurface::Launcher => bar.toggle_launcher(),
+                },
                 channel::Event::Closed => {}
             })
             .map_err(|e| e.error)?;
@@ -309,6 +348,24 @@ fn predict(p: &mut Player, cmd: PlayerCommand) {
     }
 }
 
+/// Vẽ bề mặt trong suốt (bấm ra ngoài bảng/menu là đóng): một điểm ảnh trong suốt giãn ra cả màn
+/// hình nếu có viewport, không thì ảnh trong suốt đúng cỡ.
+fn fill_transparent(pool: &mut SlotPool, layer: &LayerSurface, viewport: Option<&WpViewport>, size: (u32, u32)) {
+    let (w, h) = (size.0.max(1) as i32, size.1.max(1) as i32);
+    let (bw, bh) = if viewport.is_some() { (1, 1) } else { (w, h) };
+    if let Ok((buffer, data)) = pool.create_buffer(bw, bh, bw * 4, wl_shm::Format::Argb8888) {
+        data.fill(0);
+        let surface = layer.wl_surface();
+        if let Some(vp) = viewport {
+            vp.set_destination(w, h);
+        }
+        surface.damage_buffer(0, 0, bw, bh);
+        if buffer.attach_to(surface).is_ok() {
+            layer.commit();
+        }
+    }
+}
+
 /// Bảng mức cho phím phát nhạc `key`: phát/dừng thì biểu tượng theo trạng thái của trình phát, phím
 /// khác thì biểu tượng của việc vừa làm; tên bài, rồi "ca sĩ · app".
 fn player_osd(key: ipc::MediaKey, p: &Player) -> Osd {
@@ -352,12 +409,14 @@ fn connect_ipc() -> (Option<UnixStream>, Option<Channel<FromCompositor>>) {
     let (tx, rx) = channel::channel();
     std::thread::spawn(move || {
         for line in BufReader::new(reader).lines().map_while(Result::ok) {
-            let msg = match ipc::decode::<ipc::KeyPress>(&line) {
-                Some(press) => FromCompositor::Key(press),
-                None => match ipc::decode::<ipc::State>(&line) {
-                    Some(state) => FromCompositor::State(state),
-                    None => continue,
-                },
+            let msg = if let Some(press) = ipc::decode::<ipc::KeyPress>(&line) {
+                FromCompositor::Key(press)
+            } else if let Some(t) = ipc::decode::<ipc::Toggle>(&line) {
+                FromCompositor::Toggle(t)
+            } else if let Some(state) = ipc::decode::<ipc::State>(&line) {
+                FromCompositor::State(state)
+            } else {
+                continue;
             };
             if tx.send(msg).is_err() {
                 break;
@@ -457,6 +516,7 @@ impl Bar {
         if self.panel.is_some() {
             return;
         }
+        self.close_launcher();
         let catcher_surface = self.compositor.create_surface(qh);
         let catcher_viewport = self.viewporter.as_ref().map(|vp| vp.get_viewport(&catcher_surface, qh, ScaleData));
         let catcher = self.layer_shell.create_layer_surface(qh, catcher_surface, Layer::Top, Some("bar-catcher"), None);
@@ -668,6 +728,146 @@ impl Bar {
         self.draw_panel();
     }
 
+    fn toggle_launcher(&mut self) {
+        if self.launcher.is_some() {
+            self.close_launcher();
+        } else {
+            self.open_launcher();
+        }
+    }
+
+    /// Mở menu ứng dụng: đọc lại danh sách app (app vừa cài cũng có), đóng trung tâm điều khiển.
+    fn open_launcher(&mut self) {
+        if self.launcher.is_some() {
+            return;
+        }
+        self.close_panel();
+        self.apps = desktop::load_all();
+        self.app_counts = desktop::load_counts();
+        self.menu = Launcher::default();
+        self.menu.refresh(&self.apps, &self.app_counts);
+        let qh = self.qh.clone();
+        let catcher_surface = self.compositor.create_surface(&qh);
+        let catcher_viewport = self.viewporter.as_ref().map(|vp| vp.get_viewport(&catcher_surface, &qh, ScaleData));
+        let catcher = self.layer_shell.create_layer_surface(&qh, catcher_surface, Layer::Top, Some("bar-launcher-catcher"), None);
+        catcher.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        catcher.set_exclusive_zone(-1);
+        catcher.set_keyboard_interactivity(KeyboardInteractivity::None);
+        catcher.commit();
+        let surface = self.compositor.create_surface(&qh);
+        let viewport = self.viewporter.as_ref().map(|vp| vp.get_viewport(&surface, &qh, ScaleData));
+        let layer = self.layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some("bar-launcher"), None);
+        layer.set_anchor(Anchor::TOP);
+        layer.set_margin(self.launcher_margin(), 0, 0, 0);
+        layer.set_size(launcher::WIDTH as u32, launcher::HEIGHT as u32);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+        layer.commit();
+        self.launcher = Some(LauncherView { layer, viewport, configured: false, catcher, catcher_viewport });
+    }
+
+    /// Khoảng cách từ mép trên màn hình tới menu: ở khoảng một phần sáu chiều cao (như KRunner,
+    /// Spotlight: ô tìm kiếm ngang tầm mắt, danh sách thả xuống dưới).
+    fn launcher_margin(&self) -> i32 {
+        let height = self.output_state.outputs().next().and_then(|o| self.output_state.info(&o)).and_then(|i| i.logical_size);
+        match height {
+            Some((_, h)) if h > 0 => (h / 6).max(HEIGHT as i32 + 8).min((h - launcher::HEIGHT as i32).max(0)),
+            _ => 120,
+        }
+    }
+
+    fn close_launcher(&mut self) {
+        if let Some(view) = self.launcher.take() {
+            if let Some(vp) = view.viewport {
+                vp.destroy();
+            }
+            if let Some(vp) = view.catcher_viewport {
+                vp.destroy();
+            }
+        }
+    }
+
+    fn draw_launcher(&mut self) {
+        let scale = if self.viewport.is_some() { self.scale } else { self.scale.round().max(1.0) };
+        let Some(view) = self.launcher.as_ref() else { return };
+        if !view.configured {
+            return;
+        }
+        // Biểu tượng của các dòng đang thấy: lần đầu phải duyệt theme, sau đó nhớ lại.
+        let want = (launcher::ICON * scale).round() as u32;
+        let finder = self.icon_finder.get_or_insert_with(IconFinder::new);
+        for i in self.menu.visible() {
+            let app = &self.apps[self.menu.results[i]];
+            if !self.app_icons.contains_key(&app.icon) {
+                let icon = if app.icon.is_empty() { None } else { finder.load(&app.icon, None, want) };
+                self.app_icons.insert(app.icon.clone(), icon);
+            }
+        }
+        let canvas = launcher::draw(&mut self.fonts, &self.apps, &self.menu, &self.app_icons, scale);
+        let argb = panel::to_argb_rounded_r(&canvas, scale, launcher::RADIUS);
+        let (w, h) = (canvas.width as i32, canvas.height as i32);
+        let Ok((buffer, data)) = self.pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else { return };
+        data[..argb.len()].copy_from_slice(&argb);
+        let surface = view.layer.wl_surface();
+        match &view.viewport {
+            Some(vp) => {
+                surface.set_buffer_scale(1);
+                vp.set_destination(launcher::WIDTH as i32, launcher::HEIGHT as i32);
+            }
+            None => surface.set_buffer_scale(scale as i32),
+        }
+        surface.damage_buffer(0, 0, w, h);
+        if buffer.attach_to(surface).is_ok() {
+            view.layer.commit();
+        }
+    }
+
+    /// Mở app ở vị trí `pos` của danh sách đang hiện: compositor chạy nó, menu đóng lại.
+    fn launch(&mut self, pos: usize) {
+        let Some(&i) = self.menu.results.get(pos) else { return };
+        let app = &self.apps[i];
+        *self.app_counts.entry(app.id.clone()).or_insert(0) += 1;
+        desktop::save_counts(&self.app_counts);
+        let (command, terminal) = (desktop::command(&app.exec), app.terminal);
+        self.close_launcher();
+        if self.ipc.is_some() {
+            self.send(ipc::Command::Launch { command, terminal });
+        } else if let Err(e) = std::process::Command::new("sh").args(["-c", &command]).spawn() {
+            eprintln!("Không chạy được {command}: {e}");
+        }
+    }
+
+    /// Phím khi menu ứng dụng đang mở: gõ để tìm, mũi tên chọn, Enter mở, Esc đóng.
+    fn launcher_key(&mut self, event: &KeyEvent) {
+        let k = event.keysym;
+        if k == Keysym::Escape {
+            self.close_launcher();
+            return;
+        } else if k == Keysym::Return || k == Keysym::KP_Enter {
+            let pos = self.menu.selected;
+            self.launch(pos);
+            return;
+        } else if k == Keysym::Up {
+            self.menu.move_by(-1);
+        } else if k == Keysym::Down || k == Keysym::Tab {
+            self.menu.move_by(1);
+        } else if k == Keysym::Page_Up {
+            self.menu.move_by(-(launcher::ROWS as i32));
+        } else if k == Keysym::Page_Down {
+            self.menu.move_by(launcher::ROWS as i32);
+        } else if k == Keysym::BackSpace {
+            if self.menu.query.pop().is_none() {
+                return;
+            }
+            self.menu.refresh(&self.apps, &self.app_counts);
+        } else if let Some(text) = event.utf8.as_deref().filter(|t| !t.is_empty() && !t.chars().any(char::is_control)) {
+            self.menu.query.push_str(text);
+            self.menu.refresh(&self.apps, &self.app_counts);
+        } else {
+            return;
+        }
+        self.draw_launcher();
+    }
+
     /// Hiện (hoặc cập nhật) bảng mức, hẹn giờ ẩn.
     fn show_osd(&mut self, shown: Osd) {
         let until = Instant::now() + OSD_TIMEOUT;
@@ -790,7 +990,10 @@ impl Bar {
             Hit::Desk(d) => ipc::Command::Desk { desk: d },
             Hit::Tab(id) => ipc::Command::Activate { id },
             Hit::Close(id) => ipc::Command::Close { id },
-            Hit::Terminal => ipc::Command::Terminal,
+            Hit::Apps => {
+                self.toggle_launcher();
+                return;
+            }
             Hit::Lock => ipc::Command::Lock,
             Hit::Tray(_) => return,
             Hit::Controls => {
@@ -1023,6 +1226,7 @@ impl CompositorHandler for Bar {
             self.draw();
             self.draw_panel();
             self.draw_osd();
+            self.draw_launcher();
         }
     }
 
@@ -1050,6 +1254,8 @@ impl LayerShellHandler for Bar {
             self.exit = true;
         } else if self.osd.as_ref().is_some_and(|v| &v.layer == layer) {
             self.close_osd();
+        } else if self.launcher.as_ref().is_some_and(|v| &v.layer == layer || &v.catcher == layer) {
+            self.close_launcher();
         } else {
             self.close_panel();
         }
@@ -1074,25 +1280,21 @@ impl LayerShellHandler for Bar {
             self.draw_osd();
             return;
         }
+        if let Some(view) = self.launcher.as_mut().filter(|v| &v.layer == layer) {
+            view.configured = true;
+            self.draw_launcher();
+            return;
+        }
+        if let Some(view) = self.launcher.as_ref().filter(|v| &v.catcher == layer) {
+            fill_transparent(&mut self.pool, &view.catcher, view.catcher_viewport.as_ref(), configure.new_size);
+            return;
+        }
         let Some(view) = self.panel.as_mut() else { return };
         if layer == &view.layer {
             view.configured = true;
             self.draw_panel();
         } else if layer == &view.catcher {
-            // Bề mặt trong suốt: một điểm ảnh trong suốt, giãn ra cả màn hình.
-            let (w, h) = (configure.new_size.0.max(1) as i32, configure.new_size.1.max(1) as i32);
-            let (bw, bh) = if view.catcher_viewport.is_some() { (1, 1) } else { (w, h) };
-            if let Ok((buffer, data)) = self.pool.create_buffer(bw, bh, bw * 4, wl_shm::Format::Argb8888) {
-                data.fill(0);
-                let surface = view.catcher.wl_surface();
-                if let Some(vp) = &view.catcher_viewport {
-                    vp.set_destination(w, h);
-                }
-                surface.damage_buffer(0, 0, bw, bh);
-                if buffer.attach_to(surface).is_ok() {
-                    view.catcher.commit();
-                }
-            }
+            fill_transparent(&mut self.pool, &view.catcher, view.catcher_viewport.as_ref(), configure.new_size);
         }
     }
 }
@@ -1146,10 +1348,18 @@ impl KeyboardHandler for Bar {
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32) {}
 
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
+        if self.launcher.is_some() {
+            self.launcher_key(&event);
+            return;
+        }
         self.panel_key(&event);
     }
 
     fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
+        if self.launcher.is_some() {
+            self.launcher_key(&event);
+            return;
+        }
         self.panel_key(&event);
     }
 
@@ -1205,6 +1415,51 @@ impl PointerHandler for Bar {
                     _ => {}
                 }
                 continue;
+            }
+            if let Some(view) = self.launcher.as_ref() {
+                if &event.surface == view.catcher.wl_surface() {
+                    // Bấm ra ngoài menu: đóng.
+                    if matches!(event.kind, PointerEventKind::Press { .. }) {
+                        self.close_launcher();
+                        return;
+                    }
+                    continue;
+                }
+                if &event.surface == view.layer.wl_surface() {
+                    match event.kind {
+                        PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                            let hover = self.menu.row_at(y);
+                            if hover != self.menu.hover {
+                                self.menu.hover = hover;
+                                self.draw_launcher();
+                            }
+                        }
+                        PointerEventKind::Leave { .. } => {
+                            if self.menu.hover.take().is_some() {
+                                self.draw_launcher();
+                            }
+                        }
+                        PointerEventKind::Press { button: BTN_LEFT, .. } => {
+                            if let Some(pos) = self.menu.row_at(y) {
+                                self.launch(pos);
+                                return;
+                            }
+                        }
+                        PointerEventKind::Axis { vertical, .. } => {
+                            // Một nấc bánh xe (hoặc khoảng 15 đơn vị bàn di chuột) là một dòng.
+                            self.menu_scroll += axis_amount(vertical.value120, vertical.discrete, vertical.absolute) / 120.0;
+                            let rows = self.menu_scroll.trunc();
+                            if rows != 0.0 {
+                                self.menu_scroll -= rows;
+                                self.menu.scroll_by(rows as i32);
+                                self.menu.hover = self.menu.row_at(y);
+                                self.draw_launcher();
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
             }
             let Some(view) = self.panel.as_mut() else { continue };
             if &event.surface == view.catcher.wl_surface() {
@@ -1287,6 +1542,7 @@ impl Dispatch2<WpFractionalScaleV1, Bar> for ScaleData {
                 bar.draw();
                 bar.draw_panel();
                 bar.draw_osd();
+                bar.draw_launcher();
             }
         }
     }
