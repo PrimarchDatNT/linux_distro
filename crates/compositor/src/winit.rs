@@ -65,6 +65,9 @@ pub fn init_winit(event_loop: &mut EventLoop<LoopData>, data: &mut LoopData) -> 
                         CursorShape::Default => CursorIcon::Default,
                         CursorShape::ResizeH => CursorIcon::ColResize,
                         CursorShape::ResizeV => CursorIcon::RowResize,
+                        CursorShape::Move => CursorIcon::Move,
+                        CursorShape::ResizeNwse => CursorIcon::NwseResize,
+                        CursorShape::ResizeNesw => CursorIcon::NeswResize,
                     });
                     applied_cursor = state.cursor;
                 }

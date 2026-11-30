@@ -2,8 +2,8 @@
 //!
 //! - Hai backend: chạy lồng trong một cửa sổ (winit, để phát triển) hoặc chạy thẳng trên phần
 //!   cứng (udev: DRM/KMS, libinput, libseat) như một desktop thật.
-//! - Hai desktop xếp cửa sổ bằng crate `layout`: Desktop 1 mỗi cửa sổ toàn màn hình (tab),
-//!   Desktop 2 tự chia ô, kéo khe để đổi tỉ lệ.
+//! - Ba desktop xếp cửa sổ bằng crate `layout`: Desktop 1 mỗi cửa sổ toàn màn hình (tab),
+//!   Desktop 2 tự chia ô, kéo khe để đổi tỉ lệ, Desktop 3 cửa sổ tự do kéo thả chồng lên nhau.
 //! - Layer-shell cho thanh bar (crate `bar`), IPC cho bar (crate `ipc`), menu của app,
 //!   gõ tiếng Việt qua input-method (fcitx5), app X11 qua xwayland-satellite.
 //! - Màn hình tỉ lệ cao (HiDPI, cả tỉ lệ lẻ), khoá màn hình (crate `lock`, giao thức
@@ -20,6 +20,7 @@
 mod config;
 mod cursor;
 mod desks;
+mod grabs;
 mod handlers;
 mod input;
 mod ipc_server;

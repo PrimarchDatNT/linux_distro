@@ -46,7 +46,11 @@ use smithay::{
     delegate_compositor, delegate_data_device, delegate_output, delegate_seat, delegate_shm, delegate_xdg_shell,
 };
 
+use crate::desks::{Desk, float_area};
+use crate::grabs::Edges;
 use crate::state::{ClientState, Comp};
+use layout::WinId;
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 
 // ----- wl_compositor, wl_shm -----
 
@@ -179,34 +183,113 @@ impl XdgShellHandler for Comp {
         }
     }
 
-    // Không xử lý move_request/resize_request: cửa sổ do compositor xếp, app không tự kéo được.
+    /// Người dùng kéo thanh tiêu đề do app vẽ. Chỉ cửa sổ tự do (Desktop 3) mới di chuyển được;
+    /// ở Desktop 1 và 2 compositor xếp cửa sổ nên bỏ qua.
+    fn move_request(&mut self, surface: ToplevelSurface, _seat: wl_seat::WlSeat, serial: Serial) {
+        let Some(id) = self.floating_id(&surface) else { return };
+        let Some(start) = self.client_grab_start(&surface, serial) else { return };
+        self.start_move(id, start, serial);
+    }
+
+    /// Người dùng kéo mép cửa sổ do app vẽ (chỉ cửa sổ tự do).
+    fn resize_request(&mut self, surface: ToplevelSurface, _seat: wl_seat::WlSeat, serial: Serial, edges: xdg_toplevel::ResizeEdge) {
+        let Some(id) = self.floating_id(&surface) else { return };
+        let Some(start) = self.client_grab_start(&surface, serial) else { return };
+        self.start_resize(id, Edges::from_xdg(edges), start, serial);
+    }
+
+    /// Nút phóng to hoặc bấm đúp thanh tiêu đề của app.
+    fn maximize_request(&mut self, surface: ToplevelSurface) {
+        self.set_maximized(&surface, true);
+    }
+
+    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        self.set_maximized(&surface, false);
+    }
+
+    /// Nút thu nhỏ của app: cửa sổ ẩn, bấm tab trên thanh bar để hiện lại (chỉ cửa sổ tự do).
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        let Some(id) = self.desks.id_of(surface.wl_surface()) else { return };
+        if self.desks.floating.contains(id) {
+            self.desks.floating.minimize(id);
+            self.arrange();
+        }
+    }
+}
+
+impl Comp {
+    /// Cửa sổ tự do đang hiện ứng với `surface` (để kéo thả), khi không khoá màn hình.
+    fn floating_id(&self, surface: &ToplevelSurface) -> Option<WinId> {
+        if self.lock.active() {
+            return None;
+        }
+        self.desks.id_of(surface.wl_surface()).filter(|&id| self.desks.is_floating(id))
+    }
+
+    fn set_maximized(&mut self, surface: &ToplevelSurface, on: bool) {
+        if let Some(id) = self.desks.id_of(surface.wl_surface()).filter(|&id| self.desks.floating.contains(id)) {
+            let area = float_area(self.usable_rect());
+            self.desks.floating.set_maximized(id, on, area);
+            self.arrange();
+        }
+        // Giao thức đòi một configure trả lời, kể cả khi không đổi gì (Desktop 1, 2).
+        if surface.is_initial_configure_sent() {
+            surface.send_configure();
+        }
+    }
+
+    /// Chuyển cửa sổ sang desktop `to`, đổi chế độ viền cho hợp desktop mới.
+    pub fn move_window(&mut self, id: WinId, to: Desk) {
+        let usable = self.usable_rect();
+        if !self.desks.move_to(id, to, usable) {
+            return;
+        }
+        let Some(toplevel) = self.desks.window(id).and_then(|w| w.toplevel()).cloned() else { return };
+        // Chỉ app đã nói chuyện về viền (xdg-decoration) mới được báo đổi.
+        if toplevel.with_pending_state(|s| s.decoration_mode.is_some()) {
+            self.apply_decoration_mode(&toplevel);
+        }
+    }
+
+    /// Desktop 1, 2: xin app bỏ thanh tiêu đề (cửa sổ xếp sát nhau, đóng cửa sổ đã có trên bar).
+    /// Desktop 3: để app tự vẽ thanh tiêu đề và viền, để có chỗ nắm kéo.
+    fn decoration_mode(&self, toplevel: &ToplevelSurface) -> DecorationMode {
+        let desk = self
+            .desks
+            .id_of(toplevel.wl_surface())
+            .and_then(|id| self.desks.desk_of(id))
+            .unwrap_or(self.desks.desk);
+        if desk == Desk::Three { DecorationMode::ClientSide } else { DecorationMode::ServerSide }
+    }
+
+    fn apply_decoration_mode(&self, toplevel: &ToplevelSurface) {
+        let mode = self.decoration_mode(toplevel);
+        toplevel.with_pending_state(|state| state.decoration_mode = Some(mode));
+        if toplevel.is_initial_configure_sent() {
+            toplevel.send_pending_configure();
+        }
+    }
 }
 
 delegate_xdg_shell!(Comp);
 
 // ----- xdg-decoration -----
 
-/// Cửa sổ được xếp sát nhau và việc đóng cửa sổ đã có trên thanh bar, nên compositor luôn xin
-/// app đừng tự vẽ thanh tiêu đề và viền (chế độ "server-side"; compositor cũng không vẽ viền).
-/// Một số app (GTK) vẫn tự vẽ, nhưng nhờ trạng thái "tiled" chúng bỏ bóng đổ và bo góc.
-fn prefer_no_decorations(toplevel: &ToplevelSurface) {
-    toplevel.with_pending_state(|state| state.decoration_mode = Some(DecorationMode::ServerSide));
-    if toplevel.is_initial_configure_sent() {
-        toplevel.send_pending_configure();
-    }
-}
-
+/// Ở Desktop 1 và 2, cửa sổ được xếp sát nhau và việc đóng cửa sổ đã có trên thanh bar, nên
+/// compositor xin app đừng tự vẽ thanh tiêu đề và viền (chế độ "server-side"; compositor cũng không
+/// vẽ viền). Một số app (GTK) vẫn tự vẽ, nhưng nhờ trạng thái "tiled" chúng bỏ bóng đổ và bo góc.
+/// Ở Desktop 3 (cửa sổ tự do) thì để app tự vẽ ("client-side"). Xem `Comp::decoration_mode`.
 impl XdgDecorationHandler for Comp {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
-        prefer_no_decorations(&toplevel);
+        self.apply_decoration_mode(&toplevel);
     }
 
     fn request_mode(&mut self, toplevel: ToplevelSurface, _mode: DecorationMode) {
-        prefer_no_decorations(&toplevel);
+        self.apply_decoration_mode(&toplevel);
     }
 
     fn unset_mode(&mut self, toplevel: ToplevelSurface) {
-        prefer_no_decorations(&toplevel);
+        self.apply_decoration_mode(&toplevel);
     }
 }
 

@@ -118,10 +118,12 @@ impl Comp {
                     })
                 })
                 .unwrap_or_default();
-            WindowInfo { id, title, app_id, desk }
+            let minimized = self.desks.floating.is_minimized(id);
+            WindowInfo { id, title, app_id, desk, minimized }
         };
         let mut windows: Vec<WindowInfo> = self.desks.tabs.list().iter().map(|&id| info(id, 1)).collect();
         windows.extend(self.desks.tree.windows().into_iter().map(|id| info(id, 2)));
+        windows.extend(self.desks.floating.list().into_iter().map(|id| info(id, 3)));
         State { desk: self.desks.desk.number(), windows, focused: self.desks.focused() }
     }
 
@@ -142,7 +144,7 @@ impl Comp {
             return;
         }
         match cmd {
-            Command::Desk { desk } => self.desks.desk = if desk == 1 { Desk::One } else { Desk::Two },
+            Command::Desk { desk } => self.desks.desk = Desk::from_number(desk).unwrap_or(self.desks.desk),
             Command::Activate { id } => self.desks.focus(id),
             Command::Close { id } => {
                 if let Some(t) = self.desks.window(id).and_then(|w| w.toplevel()) {

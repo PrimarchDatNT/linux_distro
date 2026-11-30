@@ -6,7 +6,7 @@
 //!
 //! ```sh
 //! bar                              # chạy thật (compositor thường tự mở bar)
-//! bar --preview bar.png [--width 1280] [--scale 2]   # xuất ảnh xem trước, chạy được cả trên macOS
+//! bar --preview bar.png [--width 1280] [--scale 2] [--desk 3]   # xuất ảnh xem trước, chạy cả trên macOS
 //! ```
 
 mod app;
@@ -16,12 +16,14 @@ fn clock() -> String {
     chrono::Local::now().format("%H:%M").to_string()
 }
 
-fn preview(path: &str, width: u32, scale: f32) {
+fn preview(path: &str, width: u32, scale: f32, desk: u8) {
     let Some(mut fonts) = draw::Fonts::load() else {
         eprintln!("Không tìm thấy font để vẽ.");
         std::process::exit(1);
     };
-    let state = draw::sample_state();
+    let mut state = draw::sample_state();
+    state.desk = desk;
+    state.focused = state.current().last().map(|w| w.id);
     let frame = draw::Frame { state: &state, clock: &clock(), hover: Some(draw::Hit::Tab(3)) };
     let (canvas, _) = draw::draw(&mut fonts, &frame, width, scale);
     let file = std::io::BufWriter::new(std::fs::File::create(path).expect("tạo file ảnh"));
@@ -35,12 +37,13 @@ fn preview(path: &str, width: u32, scale: f32) {
 fn main() {
     let mut args = std::env::args().skip(1);
     let mut preview_path = None;
-    let (mut width, mut scale) = (1280u32, 1.0f32);
+    let (mut width, mut scale, mut desk) = (1280u32, 1.0f32, 2u8);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--preview" => preview_path = args.next(),
             "--width" => width = args.next().and_then(|v| v.parse().ok()).expect("--width cần một số"),
             "--scale" => scale = args.next().and_then(|v| v.parse().ok()).expect("--scale cần một số"),
+            "--desk" => desk = args.next().and_then(|v| v.parse().ok()).expect("--desk cần 1, 2 hoặc 3"),
             other => {
                 eprintln!("Không hiểu tham số: {other}");
                 std::process::exit(2);
@@ -48,7 +51,7 @@ fn main() {
         }
     }
     if let Some(path) = preview_path {
-        preview(&path, width, scale);
+        preview(&path, width, scale, desk);
         return;
     }
     run();

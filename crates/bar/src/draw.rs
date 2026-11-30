@@ -20,9 +20,12 @@ const BLUE: Rgb = [0x47, 0x85, 0xeb];
 const PURPLE: Rgb = [0x90, 0x59, 0xc8];
 const YELLOW: Rgb = [0xf9, 0xa5, 0x5b];
 const RED: Rgb = [0xe6, 0x4e, 0x42];
+/// Chữ của tab cửa sổ đang thu nhỏ.
+const DIM: Rgb = [0x6a, 0x72, 0x73];
 
 const ICON_FULL: &str = "\u{f2d0}";
 const ICON_SPLIT: &str = "\u{f0db}";
+const ICON_FLOAT: &str = "\u{f24d}";
 const ICON_CLOSE: &str = "\u{f00d}";
 const ICON_LOCK: &str = "\u{f023}";
 
@@ -162,12 +165,16 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
     let Fonts { regular, bold } = fonts;
     let mut regions = Vec::new();
 
-    // Nút Desktop 1 và 2.
+    // Nút Desktop 1, 2, 3.
     let mut x = 8.0;
-    for d in [1u8, 2] {
+    for d in [1u8, 2, 3] {
         let active = f.state.desk == d;
         let hovered = f.hover == Some(Hit::Desk(d));
-        let icon = if d == 1 { ICON_FULL } else { ICON_SPLIT };
+        let icon = match d {
+            1 => ICON_FULL,
+            2 => ICON_SPLIT,
+            _ => ICON_FLOAT,
+        };
         let label = d.to_string();
         let count = f.state.count(d).to_string();
         let w = 9.0 + p.measure(regular, icon, 12.0) + 6.0 + p.measure(bold, &label, 12.0) + 6.0
@@ -218,6 +225,7 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         let on = f.state.focused == Some(win.id);
         let hovered = matches!(f.hover, Some(Hit::Tab(id)) | Some(Hit::Close(id)) if id == win.id);
         let (glyph, glyph_color) = app_glyph(&win.app_id);
+        let glyph_color = if win.minimized { DIM } else { glyph_color };
         let title = truncate(&p, regular, display_title(win), 12.0, TITLE_MAX);
         let glyph_w = p.measure(regular, glyph, 13.0);
         let title_w = p.measure(regular, &title, 12.0);
@@ -236,7 +244,12 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         }
         let mut tx = x + 9.0;
         tx += p.text(regular, glyph, 13.0, tx, glyph_color) + 7.0;
-        tx += p.text(regular, &title, 12.0, tx, if on || hovered { FG } else { MUTED }) + 9.0;
+        let title_color = match (on || hovered, win.minimized) {
+            (true, _) => FG,
+            (false, true) => DIM,
+            (false, false) => MUTED,
+        };
+        tx += p.text(regular, &title, 12.0, tx, title_color) + 9.0;
         let close_hover = f.hover == Some(Hit::Close(win.id));
         p.text(regular, ICON_CLOSE, 10.0, tx, if close_hover { FG } else { MUTED });
         // Vùng nút đóng đứng trước để được bắt trước vùng tab.
@@ -250,7 +263,7 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
 
 /// Trạng thái mẫu cho bản xem trước.
 pub fn sample_state() -> State {
-    let w = |id, title: &str, app_id: &str, desk| WindowInfo { id, title: title.into(), app_id: app_id.into(), desk };
+    let w = |id, title: &str, app_id: &str, desk| WindowInfo { id, title: title.into(), app_id: app_id.into(), desk, minimized: false };
     State {
         desk: 2,
         windows: vec![
@@ -259,6 +272,9 @@ pub fn sample_state() -> State {
             w(3, "layout.rs — linux_distro", "code", 2),
             w(4, "~/dev/shell", "foot", 2),
             w(5, "Tệp", "org.gnome.Nautilus", 2),
+            w(6, "Wayland – ArchWiki — Mozilla Firefox", "firefox", 3),
+            WindowInfo { minimized: true, ..w(7, "Nhạc", "spotify", 3) },
+            w(8, "~", "foot", 3),
         ],
         focused: Some(4),
     }

@@ -1,9 +1,10 @@
 # linux_distro
 
-Distro nhẹ dựa trên CachyOS, phần riêng là giao diện: một thanh bar và hai desktop.
+Distro nhẹ dựa trên CachyOS, phần riêng là giao diện: một thanh bar và ba desktop.
 
 - **Desktop 1**: mọi cửa sổ toàn màn hình, chuyển qua lại bằng tab trên thanh bar.
 - **Desktop 2**: một vùng cố định tự chia ô cho cửa sổ mới, kéo khe giữa hai ô để chỉnh tỉ lệ.
+- **Desktop 3**: cửa sổ tự do, kéo thả chồng lên nhau như KDE.
 
 Giao diện dùng bảng màu "Materia Manjaro" (giống Ghostty) và font RobotoMono Nerd Font.
 
@@ -11,7 +12,8 @@ Giao diện dùng bảng màu "Materia Manjaro" (giống Ghostty) và font Robot
 
 ```
 crates/
-  layout/   Thư viện thuần Rust: Desktop 1 (Tabs) và cây chia ô Desktop 2 (TileTree).
+  layout/   Thư viện thuần Rust: Desktop 1 (Tabs), cây chia ô Desktop 2 (TileTree), cửa sổ tự do
+            Desktop 3 (Floating).
             Không phụ thuộc giao diện hay compositor, có test. Sau này bản fork niri
             có thể dùng thẳng crate này để xếp cửa sổ thật.
   shell/    App iced 0.14: thanh bar + hai desktop. Hiện chạy ở chế độ xem trước
@@ -71,10 +73,13 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 | Phím | Việc |
 |---|---|
 | `Super+Enter` | Mở terminal |
-| `Super+1` / `Super+2` | Desktop 1 / Desktop 2 |
+| `Super+1` / `Super+2` / `Super+3` | Desktop 1 / 2 / 3 |
+| `Super+Shift+1` / `2` / `3` | Chuyển cửa sổ đang chọn sang Desktop 1 / 2 / 3 |
+| `Super+M` | Chuyển cửa sổ sang desktop kế tiếp (1 → 2 → 3 → 1) |
 | `Super+W` | Đóng cửa sổ |
-| `Super+M` | Chuyển cửa sổ sang desktop kia |
-| `Super+mũi tên` | Chuyển tab (Desktop 1) hoặc chuyển ô (Desktop 2) |
+| `Super+mũi tên` | Chuyển tab (Desktop 1), chuyển ô (Desktop 2), cửa sổ trước/sau (Desktop 3) |
+| `Super+kéo chuột trái` | Desktop 3: di chuyển cửa sổ (nắm ở đâu cũng được) |
+| `Super+kéo chuột phải` | Desktop 3: đổi cỡ từ góc/mép gần con trỏ nhất |
 | `Super+L` | Khoá màn hình |
 | `Super+Ctrl+=` / `Super+Ctrl+-` / `Super+Ctrl+0` | Phóng to / thu nhỏ / về tỉ lệ mặc định |
 | `Super+Shift+E` hoặc `Ctrl+Alt+Backspace` | Thoát phiên (không dùng được khi đang khoá) |
@@ -83,6 +88,13 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 Log của phiên nằm ở `~/.local/state/linux-distro/session.log` (lần trước: `session.log.old`).
 Tự khởi động app: mỗi dòng một lệnh trong `~/.config/linux-distro/autostart`; không có file này
 thì phiên tự mở `fcitx5` nếu máy có cài.
+
+**Desktop 3 (cửa sổ tự do).** App mới mở ở cỡ nó tự chọn, đặt giữa màn hình (trùng chỗ thì lệch
+xuống). Bấm vào cửa sổ nào thì nó lên trên cùng. Kéo thanh tiêu đề và mép cửa sổ (app tự vẽ: GTK,
+Firefox, Chromium, foot, alacritty…), hoặc `Super+kéo` ở bất kỳ đâu. Nút phóng to / thu nhỏ của app
+dùng được; cửa sổ thu nhỏ vẫn có tab mờ trên bar, bấm vào để hiện lại. Chuyển cửa sổ sang desktop
+khác rồi quay lại thì nó về đúng chỗ cũ. Chưa có (bước sau): thanh tiêu đề do compositor vẽ cho
+mọi app, kéo chạm mép để chiếm nửa màn hình, đặt chỗ thông minh.
 
 **Cấu hình** (không bắt buộc), file `~/.config/linux-distro/config`, đọc lúc vào phiên:
 
@@ -121,6 +133,10 @@ code của niri.
 - Gõ tiếng Việt qua input-method/text-input (fcitx5); app X11 qua xwayland-satellite; app vẽ bằng
   GPU qua dmabuf.
 - Desktop 1 và Desktop 2 xếp cửa sổ bằng `layout::Tabs` và `layout::TileTree`, cùng luật với shell.
+- Desktop 3 xếp bằng `layout::Floating`: cửa sổ chồng lên nhau, bấm để đưa lên trên, kéo di chuyển
+  và đổi cỡ (theo yêu cầu của app hoặc phím chính + chuột), kéo mép trái/trên thì mép đối diện đứng
+  yên, phóng to / thu nhỏ, nhớ chỗ khi chuyển đi rồi quay lại. Ở đây compositor để app tự vẽ thanh
+  tiêu đề (xdg-decoration client-side) và bỏ trạng thái tiled.
 - Báo app biết nó đang được xếp sát cạnh (tiled) để app bỏ bóng đổ, bo góc.
 - Bấm chuột vào cửa sổ để chọn.
 - Kéo khe giữa hai ô ở Desktop 2 để đổi tỉ lệ: con trỏ đổi thành mũi tên co giãn, khe hiện vạch
@@ -152,11 +168,12 @@ cargo run -p compositor -- -c foot              # mở sẵn một app
 cargo run -p compositor -- --no-bar             # không mở thanh bar
 ```
 
-Thanh bar: bấm nút 1/2 để chuyển desktop, bấm tab để chọn cửa sổ, bấm biểu tượng đóng trên tab,
+Thanh bar: bấm nút 1/2/3 để chuyển desktop, bấm tab để chọn cửa sổ, bấm biểu tượng đóng trên tab,
 bấm `+` để mở terminal.
 
-Phím tắt (giữ phím chính): `1`/`2` chuyển desktop, `Enter` mở terminal, `W`/`Q` đóng cửa sổ,
-`M` chuyển cửa sổ sang desktop kia, mũi tên chuyển tab hoặc chuyển ô, `R` chia đều, `P` đổi kiểu
+Phím tắt (giữ phím chính): `1`/`2`/`3` chuyển desktop, `Shift+1/2/3` chuyển cửa sổ sang desktop
+đó, `Enter` mở terminal, `W`/`Q` đóng cửa sổ, `M` chuyển cửa sổ sang desktop kế tiếp, kéo chuột
+trái/phải để di chuyển/đổi cỡ cửa sổ ở Desktop 3, mũi tên chuyển tab hoặc chuyển ô, `R` chia đều, `P` đổi kiểu
 chia, `L` khoá màn hình, `Ctrl+=`/`Ctrl+-`/`Ctrl+0` đổi tỉ lệ, `Shift+E` thoát.
 
 Kiểm tra biên dịch cho Linux ngay trên Mac:
@@ -174,7 +191,9 @@ Các mốc tiếp theo:
 2. ~~Kéo khe chỉnh tỉ lệ, popup grab, xdg-decoration~~: đã làm.
 3. ~~Chạy thẳng trên phần cứng, gõ tiếng Việt, app X11, đóng gói~~: đã làm (chưa thử trên máy thật).
 4. ~~HiDPI, khoá màn hình~~: đã làm (chưa thử trên máy thật).
-5. **Tiếp theo**: khoá trước khi máy ngủ (logind), chia sẻ màn hình (portal), desktop trên nhiều
+5. Desktop 3 (cửa sổ tự do): ~~bước 1, kéo thả cơ bản~~ đã làm; bước 2 thanh tiêu đề do compositor
+   vẽ; bước 3 kéo chạm mép để chiếm nửa/một phần tư màn hình, đặt chỗ thông minh.
+6. **Sau đó**: khoá trước khi máy ngủ (logind), chia sẻ màn hình (portal), desktop trên nhiều
    màn hình.
 
 ## Chạy

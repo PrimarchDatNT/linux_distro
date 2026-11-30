@@ -1,14 +1,15 @@
 #![cfg(target_os = "linux")]
-//! Hai desktop: Desktop 1 dùng `layout::Tabs` (mỗi cửa sổ toàn màn hình, chỉ hiện một),
-//! Desktop 2 dùng `layout::TileTree` (tự chia ô). File này chỉ giữ mô hình; việc đặt cửa sổ
-//! lên màn hình và báo kích thước cho app nằm ở `Comp::arrange`.
+//! Ba desktop: Desktop 1 dùng `layout::Tabs` (mỗi cửa sổ toàn màn hình, chỉ hiện một),
+//! Desktop 2 dùng `layout::TileTree` (tự chia ô), Desktop 3 dùng `layout::Floating` (cửa sổ tự
+//! do, chồng lên nhau). File này chỉ giữ mô hình; việc đặt cửa sổ lên màn hình và báo kích thước
+//! cho app nằm ở `Comp::arrange`.
 //!
 //! Mọi hàm nhận `usable`: vùng màn hình còn lại sau khi trừ chỗ thanh bar (và các bề mặt
 //! layer-shell khác) giữ riêng.
 
 use std::collections::HashMap;
 
-use layout::{Direction, Policy, Rect, Tabs, TileTree, WinId};
+use layout::{Direction, Floating, Geo, Policy, Rect, Tabs, TileTree, WinId};
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Rectangle};
@@ -22,6 +23,7 @@ pub type Rectangle32 = Rectangle<i32, Logical>;
 pub enum Desk {
     One,
     Two,
+    Three,
 }
 
 impl Desk {
@@ -29,6 +31,25 @@ impl Desk {
         match self {
             Desk::One => 1,
             Desk::Two => 2,
+            Desk::Three => 3,
+        }
+    }
+
+    pub fn from_number(n: u8) -> Option<Self> {
+        match n {
+            1 => Some(Desk::One),
+            2 => Some(Desk::Two),
+            3 => Some(Desk::Three),
+            _ => None,
+        }
+    }
+
+    /// Desktop kế tiếp, xoay vòng 1 → 2 → 3 → 1.
+    pub fn next(self) -> Self {
+        match self {
+            Desk::One => Desk::Two,
+            Desk::Two => Desk::Three,
+            Desk::Three => Desk::One,
         }
     }
 }
@@ -37,6 +58,7 @@ pub struct Desks {
     pub desk: Desk,
     pub tabs: Tabs,
     pub tree: TileTree,
+    pub floating: Floating,
     pub policy: Policy,
     windows: HashMap<WinId, Window>,
     /// Vị trí đã giao cho từng cửa sổ đang hiện, để đặt lại khi app đổi viền của nó.
@@ -50,6 +72,7 @@ impl Desks {
             desk: Desk::Two,
             tabs: Tabs::new(),
             tree: TileTree::default(),
+            floating: Floating::new(),
             policy: Policy::Smart,
             windows: HashMap::new(),
             targets: HashMap::new(),
@@ -81,46 +104,97 @@ impl Desks {
         let id = self.next;
         self.next += 1;
         self.windows.insert(id, window);
-        match self.desk {
+        self.insert(id, self.desk, usable, true);
+        id
+    }
+
+    /// Đưa cửa sổ vào một desktop. `new`: cửa sổ vừa mở (ở Desktop 3 thì để app tự chọn cỡ).
+    fn insert(&mut self, id: WinId, desk: Desk, usable: Rectangle32, new: bool) {
+        match desk {
             Desk::One => self.tabs.add(id),
             Desk::Two => {
                 self.tree.insert(id, self.policy, tile_area(usable));
             }
+            Desk::Three if new => self.floating.add_new(id),
+            Desk::Three => self.floating.add_moved(id, float_area(usable)),
         }
-        id
+    }
+
+    /// Bỏ cửa sổ khỏi desktop đang chứa nó; trả về desktop đó.
+    fn take(&mut self, id: WinId) -> Option<Desk> {
+        if self.tabs.remove(id) {
+            Some(Desk::One)
+        } else if self.tree.remove(id) {
+            Some(Desk::Two)
+        } else if self.floating.remove(id) {
+            Some(Desk::Three)
+        } else {
+            None
+        }
     }
 
     pub fn remove(&mut self, id: WinId) -> Option<Window> {
-        if !self.tabs.remove(id) {
-            self.tree.remove(id);
-        }
+        self.take(id);
+        self.floating.forget(id);
         self.targets.remove(&id);
         self.windows.remove(&id)
+    }
+
+    /// Desktop đang chứa cửa sổ.
+    pub fn desk_of(&self, id: WinId) -> Option<Desk> {
+        if self.tabs.contains(id) {
+            Some(Desk::One)
+        } else if self.tree.contains(id) {
+            Some(Desk::Two)
+        } else if self.floating.contains(id) {
+            Some(Desk::Three)
+        } else {
+            None
+        }
+    }
+
+    /// Cửa sổ là cửa sổ tự do đang hiện trên Desktop 3 (đang xem).
+    pub fn is_floating(&self, id: WinId) -> bool {
+        self.desk == Desk::Three && self.floating.contains(id)
     }
 
     pub fn focused(&self) -> Option<WinId> {
         match self.desk {
             Desk::One => self.tabs.active(),
             Desk::Two => self.tree.focused_window(),
+            Desk::Three => self.floating.focused(),
         }
     }
 
+    /// Chọn cửa sổ. Ở Desktop 3: đưa lên trên cùng, hiện lại nếu đang thu nhỏ.
     pub fn focus(&mut self, id: WinId) {
-        if !self.tabs.activate(id) {
-            self.tree.focus_window(id);
+        match self.desk_of(id) {
+            Some(Desk::One) => {
+                self.tabs.activate(id);
+            }
+            Some(Desk::Two) => {
+                self.tree.focus_window(id);
+            }
+            Some(Desk::Three) => {
+                self.floating.raise(id);
+            }
+            None => {}
         }
     }
 
-    /// Chuyển cửa sổ sang desktop kia.
-    pub fn move_to_other(&mut self, id: WinId, usable: Rectangle32) {
-        if self.tabs.remove(id) {
-            self.tree.insert(id, self.policy, tile_area(usable));
-        } else if self.tree.remove(id) {
-            self.tabs.add(id);
+    /// Chuyển cửa sổ sang desktop `to`. Trả về `false` nếu nó đã ở đó.
+    pub fn move_to(&mut self, id: WinId, to: Desk, usable: Rectangle32) -> bool {
+        match self.desk_of(id) {
+            Some(from) if from != to => {
+                self.take(id);
+                self.insert(id, to, usable, false);
+                true
+            }
+            _ => false,
         }
     }
 
-    /// Phím mũi tên: Desktop 1 chuyển tab, Desktop 2 chuyển ô.
+    /// Phím mũi tên: Desktop 1 chuyển tab, Desktop 2 chuyển ô, Desktop 3 chọn cửa sổ trước/sau.
     pub fn arrow(&mut self, dir: Direction, usable: Rectangle32) {
         match (self.desk, dir) {
             (Desk::One, Direction::Left) => self.tabs.cycle(-1),
@@ -129,6 +203,8 @@ impl Desks {
             (Desk::Two, _) => {
                 self.tree.focus_dir(dir, tile_area(usable));
             }
+            (Desk::Three, Direction::Left | Direction::Up) => self.floating.cycle(-1),
+            (Desk::Three, Direction::Right | Direction::Down) => self.floating.cycle(1),
         }
     }
 
@@ -146,6 +222,9 @@ impl Desks {
                         Some((leaf.active, to_rect(t.rect)))
                     })
                     .collect()
+            }
+            Desk::Three => {
+                self.floating.visible(float_area(usable)).into_iter().map(|p| (p.id, from_geo(p.geo))).collect()
             }
         };
         self.targets = list.iter().copied().collect();
@@ -165,6 +244,15 @@ pub fn tile_area(usable: Rectangle32) -> Rect {
         (usable.size.w - 2 * OUT).max(1) as f32,
         (usable.size.h - 2 * OUT).max(1) as f32,
     )
+}
+
+/// Vùng cho cửa sổ tự do ở Desktop 3: cả vùng còn trống, không chừa lề.
+pub fn float_area(usable: Rectangle32) -> Geo {
+    Geo::new(usable.loc.x, usable.loc.y, usable.size.w.max(1), usable.size.h.max(1))
+}
+
+fn from_geo(g: Geo) -> Rectangle32 {
+    Rectangle::new((g.x, g.y).into(), (g.w.max(1), g.h.max(1)).into())
 }
 
 fn to_rect(r: Rect) -> Rectangle32 {

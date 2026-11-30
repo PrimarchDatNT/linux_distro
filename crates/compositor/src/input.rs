@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
-//! Bàn phím và chuột: phím tắt của compositor, bấm chuột để chọn cửa sổ, còn lại gửi cho app.
+//! Bàn phím và chuột: phím tắt của compositor, bấm chuột để chọn cửa sổ, kéo cửa sổ tự do ở
+//! Desktop 3, còn lại gửi cho app.
 
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,7 @@ use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 
 use crate::desks::{Desk, tile_area};
+use crate::grabs::Edges;
 use crate::output::ScaleStep;
 use crate::state::{Comp, Mod};
 
@@ -23,7 +25,10 @@ pub enum Action {
     Desk(Desk),
     Terminal,
     Close,
+    /// Chuyển cửa sổ đang chọn sang desktop kế tiếp (1 → 2 → 3 → 1).
     Move,
+    /// Chuyển cửa sổ đang chọn sang một desktop.
+    MoveTo(Desk),
     Arrow(Direction),
     Equalize,
     TogglePolicy,
@@ -40,11 +45,12 @@ pub enum Action {
 ///
 /// | Phím | Việc |
 /// |---|---|
-/// | `1` `2` | Chuyển Desktop 1 / 2 |
+/// | `1` `2` `3` | Chuyển Desktop 1 / 2 / 3 |
+/// | `Shift+1` `Shift+2` `Shift+3` | Chuyển cửa sổ đang chọn sang Desktop 1 / 2 / 3 |
 /// | `Enter` | Mở terminal |
 /// | `W` hoặc `Q` | Đóng cửa sổ đang chọn |
-/// | `M` | Chuyển cửa sổ sang desktop kia |
-/// | Mũi tên | Desktop 1: tab trước/sau. Desktop 2: chuyển ô |
+/// | `M` | Chuyển cửa sổ sang desktop kế tiếp (1 → 2 → 3 → 1) |
+/// | Mũi tên | Desktop 1: tab trước/sau. Desktop 2: chuyển ô. Desktop 3: cửa sổ trước/sau |
 /// | `R` | Chia đều các ô |
 /// | `P` | Đổi kiểu chia: thông minh / cột chính + phụ |
 /// | `L` | Khoá màn hình |
@@ -61,8 +67,12 @@ fn binding(sym: Option<Keysym>, shift: bool, ctrl: bool) -> Option<Action> {
         });
     }
     Some(match sym {
+        keysyms::KEY_1 if shift => Action::MoveTo(Desk::One),
+        keysyms::KEY_2 if shift => Action::MoveTo(Desk::Two),
+        keysyms::KEY_3 if shift => Action::MoveTo(Desk::Three),
         keysyms::KEY_1 => Action::Desk(Desk::One),
         keysyms::KEY_2 => Action::Desk(Desk::Two),
+        keysyms::KEY_3 => Action::Desk(Desk::Three),
         keysyms::KEY_Return => Action::Terminal,
         keysyms::KEY_w | keysyms::KEY_q => Action::Close,
         keysyms::KEY_m => Action::Move,
@@ -91,8 +101,9 @@ pub fn spawn_terminal() {
     eprintln!("Không mở được terminal nào. Đặt biến TERMINAL hoặc cài foot/alacritty.");
 }
 
-/// Nút chuột trái (BTN_LEFT trong linux/input-event-codes.h).
+/// Nút chuột trái và phải (BTN_LEFT, BTN_RIGHT trong linux/input-event-codes.h).
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
 /// Hai lần bấm khe cách nhau dưới chừng này thì tính là bấm đúp.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
@@ -182,7 +193,13 @@ impl Comp {
             }
             Action::Move => {
                 if let Some(id) = self.desks.focused() {
-                    self.desks.move_to_other(id, out);
+                    let next = self.desks.desk_of(id).unwrap_or(self.desks.desk).next();
+                    self.move_window(id, next);
+                }
+            }
+            Action::MoveTo(desk) => {
+                if let Some(id) = self.desks.focused() {
+                    self.move_window(id, desk);
                 }
             }
             Action::Arrow(dir) => self.desks.arrow(dir, out),
@@ -212,6 +229,38 @@ impl Comp {
             }
         }
         self.arrange();
+    }
+
+    /// Đang giữ phím chính (Alt hoặc Super).
+    fn mod_held(&self) -> bool {
+        let Some(keyboard) = self.seat.get_keyboard() else { return false };
+        let mods = keyboard.modifier_state();
+        match self.mod_key {
+            Mod::Alt => mods.alt,
+            Mod::Super => mods.logo,
+        }
+    }
+
+    /// Desktop 3: phím chính + chuột trái để di chuyển, + chuột phải để đổi cỡ từ góc/mép gần
+    /// nhất. Trả về `true` nếu đã bắt đầu kéo.
+    fn start_mod_drag(&mut self, button: u32, serial: smithay::utils::Serial) -> bool {
+        if !(button == BTN_LEFT || button == BTN_RIGHT) || self.desks.desk != Desk::Three || !self.mod_held() {
+            return false;
+        }
+        let Some(pointer) = self.seat.get_pointer() else { return false };
+        let Some(id) = self.window_id_under(pointer.current_location()) else { return false };
+        let Some(start) = self.own_grab_start(button) else { return false };
+        if button == BTN_LEFT {
+            self.start_move(id, start, serial);
+        } else {
+            let Some(geo) = self.desks.floating.geo(id) else { return false };
+            if self.desks.floating.is_maximized(id) {
+                return false;
+            }
+            let edges = Edges::nearest(geo, start.location);
+            self.start_resize(id, edges, start, serial);
+        }
+        pointer.is_grabbed()
     }
 
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
@@ -286,6 +335,17 @@ impl Comp {
                 let state = event.state();
                 if event.button_code() == BTN_LEFT && self.divider_button(state) {
                     return; // cú bấm dành cho khe, không gửi cho app
+                }
+                // Phím chính + kéo ở Desktop 3. Cú bấm vẫn đi qua thao tác kéo vừa bắt đầu (không
+                // app nào nhận); thả nút thì thao tác kéo tự kết thúc.
+                if state == ButtonState::Pressed
+                    && !pointer.is_grabbed()
+                    && !self.lock.active()
+                    && self.start_mod_drag(event.button_code(), serial)
+                {
+                    pointer.button(self, &ButtonEvent { button: event.button_code(), state, serial, time: event.time_msec() });
+                    pointer.frame(self);
+                    return;
                 }
                 if state == ButtonState::Pressed && !pointer.is_grabbed() && !self.lock.active() {
                     // Bấm vào cửa sổ nào thì chọn cửa sổ đó (đổi ô đang chọn, chuyển bàn phím).

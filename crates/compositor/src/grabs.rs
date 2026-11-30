@@ -1,0 +1,296 @@
+#![cfg(target_os = "linux")]
+//! Kéo thả cửa sổ tự do ở Desktop 3: di chuyển và đổi cỡ. Bắt đầu theo hai đường:
+//!
+//! - Giữ phím chính rồi kéo chuột trái (di chuyển) hoặc chuột phải (đổi cỡ từ góc/mép gần nhất),
+//!   ở bất kỳ đâu trong cửa sổ.
+//! - App tự xin khi người dùng kéo thanh tiêu đề hay mép cửa sổ do app vẽ (GTK, Firefox, foot…).
+//!
+//! Trong lúc kéo, chuột không đi vào app nào; vị trí và cỡ ghi vào `layout::Floating`, rồi
+//! `Comp::arrange` (hẹn ở cuối vòng sự kiện) đặt cửa sổ và báo cỡ cho app. Làm theo khuôn của
+//! smallvil (Smithay).
+
+use layout::{Anchor, Geo, WinId};
+use smithay::input::pointer::{
+    AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
+    GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
+    GestureSwipeUpdateEvent, GrabStartData, MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
+};
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+use smithay::reexports::wayland_server::Resource;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::{Logical, Point, Serial};
+use smithay::wayland::compositor::with_states;
+use smithay::wayland::shell::xdg::{SurfaceCachedState, ToplevelSurface};
+
+use crate::desks::float_area;
+use crate::state::{Comp, CursorShape};
+
+/// Cửa sổ không nhỏ hơn chừng này khi kéo đổi cỡ (trừ khi app cho phép nhỏ hơn nữa thì vẫn giữ).
+const MIN_W: i32 = 160;
+const MIN_H: i32 = 100;
+
+/// Các mép đang kéo khi đổi cỡ.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Edges {
+    pub top: bool,
+    pub bottom: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
+impl Edges {
+    /// Mép theo yêu cầu của app (xdg_toplevel.resize).
+    pub fn from_xdg(edge: xdg_toplevel::ResizeEdge) -> Self {
+        let bits = edge as u32;
+        Self { top: bits & 1 != 0, bottom: bits & 2 != 0, left: bits & 4 != 0, right: bits & 8 != 0 }
+    }
+
+    /// Mép gần con trỏ nhất khi đổi cỡ bằng phím chính + chuột phải: chia cửa sổ làm 3×3, ô giữa
+    /// tính là góc dưới phải.
+    pub fn nearest(geo: Geo, pos: Point<f64, Logical>) -> Self {
+        let fx = (pos.x - geo.x as f64) / geo.w.max(1) as f64;
+        let fy = (pos.y - geo.y as f64) / geo.h.max(1) as f64;
+        let mut e = Self { left: fx < 1.0 / 3.0, right: fx > 2.0 / 3.0, top: fy < 1.0 / 3.0, bottom: fy > 2.0 / 3.0 };
+        if e == Self::default() {
+            e.right = true;
+            e.bottom = true;
+        }
+        e
+    }
+
+    fn cursor(self) -> CursorShape {
+        match (self.left || self.right, self.top || self.bottom) {
+            (true, true) if self.left == self.top => CursorShape::ResizeNwse,
+            (true, true) => CursorShape::ResizeNesw,
+            (true, false) => CursorShape::ResizeH,
+            _ => CursorShape::ResizeV,
+        }
+    }
+}
+
+pub struct MoveGrab {
+    start: GrabStartData<Comp>,
+    id: WinId,
+    initial: (i32, i32),
+}
+
+pub struct ResizeGrab {
+    start: GrabStartData<Comp>,
+    id: WinId,
+    edges: Edges,
+    initial: Geo,
+    min: (i32, i32),
+    max: (i32, i32),
+}
+
+impl Comp {
+    /// Dữ liệu bắt đầu kéo khi app xin: chỉ hợp lệ nếu người dùng đang giữ chuột trên chính app đó.
+    pub fn client_grab_start(&self, surface: &ToplevelSurface, serial: Serial) -> Option<GrabStartData<Comp>> {
+        let pointer = self.seat.get_pointer()?;
+        if !pointer.has_grab(serial) {
+            return None;
+        }
+        let start = pointer.grab_start_data()?;
+        let (focus, _) = start.focus.as_ref()?;
+        focus.id().same_client_as(&surface.wl_surface().id()).then_some(start)
+    }
+
+    /// Dữ liệu bắt đầu kéo khi compositor tự bắt đầu (phím chính + chuột).
+    pub fn own_grab_start(&self, button: u32) -> Option<GrabStartData<Comp>> {
+        let pointer = self.seat.get_pointer()?;
+        Some(GrabStartData { focus: None, button, location: pointer.current_location() })
+    }
+
+    /// Bắt đầu kéo di chuyển cửa sổ `id`. Cửa sổ đang phóng to thì thu về cỡ cũ, đặt dưới con trỏ.
+    pub fn start_move(&mut self, id: WinId, start: GrabStartData<Comp>, serial: Serial) {
+        let area = float_area(self.usable_rect());
+        let floating = &mut self.desks.floating;
+        if floating.is_maximized(id) {
+            let before = floating.geo(id);
+            floating.set_maximized(id, false, area);
+            if let (Some(before), Some(after)) = (before, floating.geo(id)) {
+                // Giữ con trỏ ở cùng tỉ lệ ngang trên cửa sổ, thanh tiêu đề vẫn dưới con trỏ.
+                let target = floating.visible(area).into_iter().find(|p| p.id == id).map_or(after, |p| p.geo);
+                let fx = (start.location.x - before.x as f64) / before.w.max(1) as f64;
+                let x = start.location.x - fx * target.w as f64;
+                let y = start.location.y - (start.location.y - before.y as f64).min(24.0);
+                floating.move_to(id, x.round() as i32, y.round() as i32, area);
+            }
+        }
+        floating.raise(id);
+        let Some(geo) = self.desks.floating.geo(id) else { return };
+        self.grab_cursor = Some(CursorShape::Move);
+        self.update_cursor();
+        self.arrange();
+        let grab = MoveGrab { start, id, initial: (geo.x, geo.y) };
+        if let Some(pointer) = self.seat.get_pointer() {
+            pointer.set_grab(self, grab, serial, Focus::Clear);
+        }
+    }
+
+    /// Bắt đầu kéo đổi cỡ cửa sổ `id` theo các mép `edges`.
+    pub fn start_resize(&mut self, id: WinId, edges: Edges, start: GrabStartData<Comp>, serial: Serial) {
+        let floating = &mut self.desks.floating;
+        if floating.is_maximized(id) {
+            return; // đang phóng to thì không kéo mép
+        }
+        floating.raise(id);
+        let Some(geo) = floating.geo(id) else { return };
+        let (min, max) = self
+            .desks
+            .window(id)
+            .and_then(|w| w.toplevel())
+            .map(|t| {
+                with_states(t.wl_surface(), |states| {
+                    let mut guard = states.cached_state.get::<SurfaceCachedState>();
+                    let data = guard.current();
+                    (data.min_size, data.max_size)
+                })
+            })
+            .unwrap_or_default();
+        let min = (min.w.max(MIN_W.min(geo.w)), min.h.max(MIN_H.min(geo.h)));
+        let max = (if max.w > 0 { max.w } else { i32::MAX }, if max.h > 0 { max.h } else { i32::MAX });
+        self.resizing = Some(id);
+        self.grab_cursor = Some(edges.cursor());
+        self.update_cursor();
+        self.arrange();
+        let grab = ResizeGrab { start, id, edges, initial: geo, min, max };
+        if let Some(pointer) = self.seat.get_pointer() {
+            pointer.set_grab(self, grab, serial, Focus::Clear);
+        }
+    }
+
+    /// Kết thúc kéo (thả chuột, hoặc bị huỷ khi khoá màn hình). Chạy trong lúc Smithay giữ khoá
+    /// của chuột, nên chỉ hẹn xếp lại.
+    fn end_grab(&mut self) {
+        if let Some(id) = self.resizing.take() {
+            self.desks.floating.end_resize(id);
+        }
+        self.grab_cursor = None;
+        self.update_cursor();
+        self.arrange_soon();
+    }
+}
+
+/// Các thao tác chuột khác trong lúc kéo: chuyển tiếp như bình thường (không có app nào nhận).
+macro_rules! forward_rest {
+    () => {
+        fn relative_motion(
+            &mut self,
+            data: &mut Comp,
+            handle: &mut PointerInnerHandle<'_, Comp>,
+            focus: Option<(WlSurface, Point<f64, Logical>)>,
+            event: &RelativeMotionEvent,
+        ) {
+            handle.relative_motion(data, focus, event);
+        }
+
+        fn button(&mut self, data: &mut Comp, handle: &mut PointerInnerHandle<'_, Comp>, event: &ButtonEvent) {
+            handle.button(data, event);
+            if handle.current_pressed().is_empty() {
+                handle.unset_grab(self, data, event.serial, event.time, true);
+            }
+        }
+
+        fn axis(&mut self, data: &mut Comp, handle: &mut PointerInnerHandle<'_, Comp>, details: AxisFrame) {
+            handle.axis(data, details)
+        }
+
+        fn frame(&mut self, data: &mut Comp, handle: &mut PointerInnerHandle<'_, Comp>) {
+            handle.frame(data);
+        }
+
+        fn gesture_swipe_begin(&mut self, data: &mut Comp, handle: &mut PointerInnerHandle<'_, Comp>, event: &GestureSwipeBeginEvent) {
+            handle.gesture_swipe_begin(data, event)
+        }
+
+        fn gesture_swipe_update(&mut self, data: &mut Comp, handle: &mut PointerInnerHandle<'_, Comp>, event: &GestureSwipeUpdateEvent) {
+            handle.gesture_swipe_update(data, event)
+        }
+
+        fn gesture_swipe_end(&mut self, data: &mut Comp, handle: &mut PointerInnerHandle<'_, Comp>, event: &GestureSwipeEndEvent) {
+            handle.gesture_swipe_end(data, event)
+        }
+
+        fn gesture_pinch_begin(&mut self, data: &mut Comp, handle: &mut PointerInnerHandle<'_, Comp>, event: &GesturePinchBeginEvent) {
+            handle.gesture_pinch_begin(data, event)
+        }
+
+        fn gesture_pinch_update(&mut self, data: &mut Comp, handle: &mut PointerInnerHandle<'_, Comp>, event: &GesturePinchUpdateEvent) {
+            handle.gesture_pinch_update(data, event)
+        }
+
+        fn gesture_pinch_end(&mut self, data: &mut Comp, handle: &mut PointerInnerHandle<'_, Comp>, event: &GesturePinchEndEvent) {
+            handle.gesture_pinch_end(data, event)
+        }
+
+        fn gesture_hold_begin(&mut self, data: &mut Comp, handle: &mut PointerInnerHandle<'_, Comp>, event: &GestureHoldBeginEvent) {
+            handle.gesture_hold_begin(data, event)
+        }
+
+        fn gesture_hold_end(&mut self, data: &mut Comp, handle: &mut PointerInnerHandle<'_, Comp>, event: &GestureHoldEndEvent) {
+            handle.gesture_hold_end(data, event)
+        }
+
+        fn start_data(&self) -> &GrabStartData<Comp> {
+            &self.start
+        }
+
+        fn unset(&mut self, data: &mut Comp) {
+            data.end_grab();
+        }
+    };
+}
+
+impl PointerGrab<Comp> for MoveGrab {
+    fn motion(
+        &mut self,
+        data: &mut Comp,
+        handle: &mut PointerInnerHandle<'_, Comp>,
+        _focus: Option<(WlSurface, Point<f64, Logical>)>,
+        event: &MotionEvent,
+    ) {
+        handle.motion(data, None, event);
+        let delta = event.location - self.start.location;
+        let x = (self.initial.0 as f64 + delta.x).round() as i32;
+        let y = (self.initial.1 as f64 + delta.y).round() as i32;
+        let area = float_area(data.usable_rect());
+        data.desks.floating.move_to(self.id, x, y, area);
+        data.arrange_soon();
+    }
+
+    forward_rest!();
+}
+
+impl PointerGrab<Comp> for ResizeGrab {
+    fn motion(
+        &mut self,
+        data: &mut Comp,
+        handle: &mut PointerInnerHandle<'_, Comp>,
+        _focus: Option<(WlSurface, Point<f64, Logical>)>,
+        event: &MotionEvent,
+    ) {
+        handle.motion(data, None, event);
+        let delta = event.location - self.start.location;
+        let (dx, dy) = (delta.x.round() as i32, delta.y.round() as i32);
+        let mut w = self.initial.w;
+        let mut h = self.initial.h;
+        if self.edges.left {
+            w -= dx;
+        } else if self.edges.right {
+            w += dx;
+        }
+        if self.edges.top {
+            h -= dy;
+        } else if self.edges.bottom {
+            h += dy;
+        }
+        let w = w.clamp(self.min.0, self.max.0.max(self.min.0));
+        let h = h.clamp(self.min.1, self.max.1.max(self.min.1));
+        let anchor = Anchor { right: self.edges.left, bottom: self.edges.top };
+        data.desks.floating.request_size(self.id, w, h, anchor);
+        data.arrange_soon();
+    }
+
+    forward_rest!();
+}

@@ -17,7 +17,7 @@ pub const ENV: &str = "LINUX_DISTRO_SOCKET";
 /// Trạng thái để thanh bar vẽ.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
-    /// Desktop đang xem: 1 hoặc 2.
+    /// Desktop đang xem: 1, 2 hoặc 3.
     pub desk: u8,
     /// Mọi cửa sổ, theo thứ tự hiển thị trong từng desktop.
     pub windows: Vec<WindowInfo>,
@@ -30,8 +30,11 @@ pub struct WindowInfo {
     pub id: u64,
     pub title: String,
     pub app_id: String,
-    /// Desktop chứa cửa sổ: 1 hoặc 2.
+    /// Desktop chứa cửa sổ: 1, 2 hoặc 3.
     pub desk: u8,
+    /// Cửa sổ tự do (Desktop 3) đang thu nhỏ: bar vẽ mờ, bấm tab để hiện lại.
+    #[serde(default)]
+    pub minimized: bool,
 }
 
 impl State {
@@ -49,7 +52,7 @@ impl State {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Command {
-    /// Chuyển sang desktop 1 hoặc 2.
+    /// Chuyển sang desktop 1, 2 hoặc 3.
     Desk { desk: u8 },
     /// Chọn một cửa sổ.
     Activate { id: u64 },
@@ -106,8 +109,9 @@ mod tests {
         let s = State {
             desk: 2,
             windows: vec![
-                WindowInfo { id: 1, title: "Nguyễn – foot".into(), app_id: "foot".into(), desk: 2 },
-                WindowInfo { id: 2, title: "Ghi chú".into(), app_id: "notes".into(), desk: 1 },
+                WindowInfo { id: 1, title: "Nguyễn – foot".into(), app_id: "foot".into(), desk: 2, minimized: false },
+                WindowInfo { id: 2, title: "Ghi chú".into(), app_id: "notes".into(), desk: 1, minimized: false },
+                WindowInfo { id: 3, title: "Tệp".into(), app_id: "nautilus".into(), desk: 3, minimized: true },
             ],
             focused: Some(1),
         };
@@ -116,6 +120,10 @@ mod tests {
         assert_eq!(decode::<State>(&line), Some(s.clone()));
         assert_eq!(s.current().map(|w| w.id).collect::<Vec<_>>(), vec![1]);
         assert_eq!(s.count(1), 1);
+        assert_eq!(s.count(3), 1);
+        // Tin từ compositor cũ (chưa có trường minimized) vẫn đọc được.
+        let old: WindowInfo = decode(r#"{"id":4,"title":"t","app_id":"a","desk":2}"#).expect("đọc được");
+        assert!(!old.minimized);
     }
 
     #[test]

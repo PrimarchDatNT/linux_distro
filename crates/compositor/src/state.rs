@@ -37,7 +37,7 @@ use smithay::wayland::socket::ListeningSocketSource;
 
 use crate::LoopData;
 use crate::config::Config;
-use crate::desks::{Desk, Desks, Rectangle32, tile_area};
+use crate::desks::{Desk, Desks, Rectangle32, float_area, tile_area};
 use crate::ipc_server::Ipc;
 use crate::lock::{Lock, LockCommand};
 
@@ -56,6 +56,12 @@ pub enum CursorShape {
     ResizeH,
     /// Mũi tên co giãn trên/dưới (khe giữa hai ô xếp chồng).
     ResizeV,
+    /// Đang kéo di chuyển cửa sổ tự do.
+    Move,
+    /// Đang kéo góc trên trái hoặc dưới phải.
+    ResizeNwse,
+    /// Đang kéo góc trên phải hoặc dưới trái.
+    ResizeNesw,
 }
 
 /// Một khe kéo được: giữa ô `index` và `index + 1` của nhóm `split`.
@@ -109,6 +115,12 @@ pub struct Comp {
     pub last_divider_click: Option<(DividerRef, Instant)>,
     /// Cú bấm vừa rồi do compositor dùng (bấm vào khe), nên lần thả nút cũng không gửi cho app.
     pub swallow_release: bool,
+    /// Hình con trỏ trong lúc kéo cửa sổ tự do (ưu tiên hơn hình theo khe).
+    pub grab_cursor: Option<CursorShape>,
+    /// Cửa sổ tự do đang được kéo đổi cỡ.
+    pub resizing: Option<WinId>,
+    /// Đã hẹn xếp lại cửa sổ ở vòng sự kiện tới (xem `arrange_soon`).
+    arrange_queued: bool,
     divider_line: SolidColorBuffer,
 
     /// Hình con trỏ app đang yêu cầu (backend phần cứng tự vẽ con trỏ theo đây).
@@ -185,6 +197,9 @@ impl Comp {
             cursor: CursorShape::Default,
             last_divider_click: None,
             swallow_release: false,
+            grab_cursor: None,
+            resizing: None,
+            arrange_queued: false,
             divider_line: SolidColorBuffer::new((3, 3), ACCENT),
             cursor_status: CursorImageStatus::default_named(),
             udev: None,
@@ -228,6 +243,10 @@ impl Comp {
 
     /// Hình con trỏ theo khe đang kéo hoặc đang rê chuột.
     pub fn update_cursor(&mut self) {
+        if let Some(shape) = self.grab_cursor {
+            self.cursor = shape;
+            return;
+        }
         self.cursor = match self.drag.or(self.hover_divider).map(|d| d.dir) {
             Some(Dir::Row) => CursorShape::ResizeH,
             Some(Dir::Col) => CursorShape::ResizeV,
@@ -356,20 +375,36 @@ impl Comp {
         }
 
         let focused = self.desks.focused();
+        // Đặt theo thứ tự trả về (Desktop 3: dưới cùng trước), mỗi lần đặt là đưa lên trên cùng.
         for (id, rect) in visible {
             let Some(w) = self.desks.window(id).cloned() else { continue };
             w.set_activated(Some(id) == focused);
+            let floating = self.desks.is_floating(id);
+            let maximized = floating && self.desks.floating.is_maximized(id);
+            let resizing = self.resizing == Some(id);
             if let Some(tl) = w.toplevel() {
                 tl.with_pending_state(|s| {
                     s.size = Some(rect.size);
-                    // Báo cho app biết nó đang được xếp sát cạnh: bỏ bóng đổ, bỏ bo góc.
+                    // Báo cho app biết nó đang được xếp sát cạnh: bỏ bóng đổ, bỏ bo góc. Cửa sổ tự do
+                    // thì không (app GTK vẽ lại bóng đổ, bo góc như bình thường).
                     for st in [
                         xdg_toplevel::State::TiledLeft,
                         xdg_toplevel::State::TiledRight,
                         xdg_toplevel::State::TiledTop,
                         xdg_toplevel::State::TiledBottom,
                     ] {
-                        s.states.set(st);
+                        if floating {
+                            s.states.unset(st);
+                        } else {
+                            s.states.set(st);
+                        }
+                    }
+                    for (st, on) in [(xdg_toplevel::State::Maximized, maximized), (xdg_toplevel::State::Resizing, resizing)] {
+                        if on {
+                            s.states.set(st);
+                        } else {
+                            s.states.unset(st);
+                        }
                     }
                 });
                 // Lần configure đầu được gửi khi app commit lần đầu (xem handlers.rs).
@@ -404,10 +439,53 @@ impl Comp {
 
     /// Đặt lại vị trí một cửa sổ sau khi app commit (viền của app có thể đổi theo kích thước mới).
     pub fn reposition(&mut self, id: WinId) {
+        if self.desks.floating.contains(id) {
+            self.floating_committed(id);
+            return;
+        }
         let (Some(w), Some(rect)) = (self.desks.window(id).cloned(), self.desks.target(id)) else { return };
         if self.space.elements().any(|e| *e == w) {
             let loc = rect.loc - w.geometry().loc;
             self.space.map_element(w, loc, false);
+        }
+    }
+}
+
+impl Comp {
+    /// Hẹn xếp lại cửa sổ ở cuối vòng sự kiện này. Dùng trong lúc kéo chuột: khi đó Smithay đang
+    /// giữ khoá của chuột, mà `arrange` có thể hỏi vị trí chuột (đang khoá màn hình) và sẽ treo.
+    /// Nhiều lần hẹn trong một vòng chỉ xếp một lần.
+    pub fn arrange_soon(&mut self) {
+        if self.arrange_queued {
+            return;
+        }
+        self.arrange_queued = true;
+        self.loop_handle.insert_idle(|data| {
+            data.state.arrange_queued = false;
+            data.state.arrange();
+        });
+    }
+
+    /// Cửa sổ tự do vừa vẽ: cập nhật cỡ thật (lần đầu thì đặt vào giữa vùng). Vị trí đổi thì xếp
+    /// lại cả desktop, vì đặt riêng một cửa sổ sẽ đưa nó lên trên cùng, sai thứ tự chồng.
+    fn floating_committed(&mut self, id: WinId) {
+        let Some(w) = self.desks.window(id).cloned() else { return };
+        let geometry = w.geometry();
+        // Desktop 3 đang ẩn: chỉ ghi lần vẽ đầu (để biết cỡ app chọn). Các lần khác có thể là cỡ cũ
+        // từ desktop trước, chưa theo cỡ mới (app chưa nhận configure khi đang ẩn).
+        if self.desks.desk != Desk::Three {
+            if self.desks.floating.geo(id).is_none() {
+                let area = float_area(self.usable_rect());
+                self.desks.floating.committed(id, geometry.size.w, geometry.size.h, area);
+            }
+            return;
+        }
+        let area = float_area(self.usable_rect());
+        let changed = self.desks.floating.committed(id, geometry.size.w, geometry.size.h, area);
+        let mapped = self.space.element_location(&w);
+        let wanted = self.desks.floating.geo(id).map(|g| Point::from((g.x, g.y)) - geometry.loc);
+        if changed || (mapped.is_some() && mapped != wanted) {
+            self.arrange();
         }
     }
 }
