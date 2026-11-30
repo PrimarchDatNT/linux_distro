@@ -118,8 +118,8 @@ impl Comp {
         }
         self.lock.last_spawn = Some(now);
         let result = match &self.lock.command {
-            Some(LockCommand::Shell(cmd)) => Command::new("sh").args(["-c", cmd]).spawn(),
-            Some(LockCommand::Program(path)) => Command::new(path).spawn(),
+            Some(LockCommand::Shell(cmd)) => crate::children::spawn(Command::new("sh").args(["-c", cmd])),
+            Some(LockCommand::Program(path)) => crate::children::spawn(&mut Command::new(path)),
             None => {
                 eprintln!("Không tìm thấy linux-distro-lock (hoặc lock-command trong cấu hình): không khoá được.");
                 return;

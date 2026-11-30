@@ -204,7 +204,9 @@ code của niri.
 - IPC cho bar: compositor mở socket `$XDG_RUNTIME_DIR/linux-distro-<wayland>.sock`, đặt đường dẫn
   vào biến `LINUX_DISTRO_SOCKET`, gửi danh sách cửa sổ mỗi khi có thay đổi (mở, đóng, đổi tiêu đề,
   đổi desktop) và nhận lệnh từ bar: chuyển desktop, chọn cửa sổ, đóng cửa sổ, mở terminal.
-- Tự mở thanh bar nằm cạnh file chạy của compositor.
+- Tự mở thanh bar nằm cạnh file chạy của compositor. Thanh bar sập (hay bị tắt) thì mở lại ngay;
+  sập liên tục ngay sau khi mở thì chờ lâu dần (1, 2, 4… tối đa 30 giây). Chương trình mở từ
+  compositor (terminal, màn khoá, autostart) thoát thì được dọn, không thành tiến trình zombie.
 - HiDPI: tỉ lệ tự đoán theo cỡ màn hình hoặc đặt trong cấu hình, đổi được lúc đang chạy; báo cho app
   qua fractional-scale (tỉ lệ lẻ) và preferred_buffer_scale (tỉ lệ nguyên); con trỏ và vạch trên
   khe vẽ đúng cỡ ở mọi tỉ lệ.

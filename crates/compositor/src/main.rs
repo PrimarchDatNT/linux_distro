@@ -17,6 +17,7 @@
 //! linux-distro --no-bar -c foot     # không mở thanh bar, mở sẵn foot
 //! ```
 
+mod children;
 mod config;
 mod cursor;
 mod decor;
@@ -47,7 +48,7 @@ fn find_in_path(name: &str) -> Option<std::path::PathBuf> {
 
 #[cfg(target_os = "linux")]
 fn spawn(cmd: &std::path::Path, args: &[&str]) {
-    if let Err(e) = std::process::Command::new(cmd).args(args).spawn() {
+    if let Err(e) = children::spawn(std::process::Command::new(cmd).args(args)) {
         eprintln!("Không chạy được {}: {e}", cmd.display());
     }
 }
@@ -67,7 +68,7 @@ fn start_xwayland_satellite() {
     };
     let n = (1..64).find(free).unwrap_or(1);
     let display = format!(":{n}");
-    match std::process::Command::new(&bin).arg(&display).spawn() {
+    match children::spawn(std::process::Command::new(&bin).arg(&display)) {
         // An toàn: chương trình vẫn chỉ có một luồng.
         Ok(_) => unsafe { std::env::set_var("DISPLAY", &display) },
         Err(e) => eprintln!("Không chạy được xwayland-satellite: {e}"),
@@ -181,9 +182,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    match &bar {
-        Some(path) => spawn(path, &[]),
-        None => eprintln!("Không mở thanh bar (không tìm thấy linux-distro-bar, hoặc có --no-bar)."),
+    // Thanh bar sập thì tự mở lại; chương trình con nào thoát thì dọn (xem children.rs).
+    let mut bar = bar.map(children::Bar::start);
+    if bar.is_none() {
+        eprintln!("Không mở thanh bar (không tìm thấy linux-distro-bar, hoặc có --no-bar).");
+    }
+    {
+        use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+        let every = std::time::Duration::from_secs(1);
+        let timer = event_loop.handle().insert_source(Timer::from_duration(every), move |_, _, _| {
+            if let Some(bar) = &mut bar {
+                bar.tick(std::time::Instant::now());
+            }
+            children::reap();
+            TimeoutAction::ToDuration(every)
+        });
+        if timer.is_err() {
+            eprintln!("Không hẹn được giờ theo dõi thanh bar.");
+        }
     }
     if hardware {
         autostart();

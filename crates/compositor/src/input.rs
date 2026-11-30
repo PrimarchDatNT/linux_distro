@@ -102,7 +102,7 @@ pub fn spawn_terminal() {
         .into_iter()
         .chain(["ghostty", "foot", "alacritty", "kitty", "konsole", "weston-terminal"].map(String::from));
     for cmd in candidates {
-        if std::process::Command::new(&cmd).spawn().is_ok() {
+        if crate::children::spawn(&mut std::process::Command::new(&cmd)).is_ok() {
             return;
         }
     }
