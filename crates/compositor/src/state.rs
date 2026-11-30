@@ -6,7 +6,9 @@ use std::ffi::OsString;
 use std::sync::Arc;
 use std::time::Instant;
 
-use layout::WinId;
+use layout::{Dir, NodeId, WinId};
+use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::element::solid::{SolidColorBuffer, SolidColorRenderElement};
 use smithay::desktop::{PopupManager, Space, Window, WindowSurfaceType, layer_map_for_output};
 use smithay::input::{Seat, SeatState};
 use smithay::reexports::calloop::generic::Generic;
@@ -15,7 +17,7 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
-use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER};
+use smithay::utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
@@ -25,7 +27,7 @@ use smithay::wayland::shm::ShmState;
 use smithay::wayland::socket::ListeningSocketSource;
 
 use crate::LoopData;
-use crate::desks::{Desks, Rectangle32};
+use crate::desks::{Desk, Desks, Rectangle32, tile_area};
 use crate::ipc_server::Ipc;
 
 /// Phím chính cho phím tắt.
@@ -34,6 +36,29 @@ pub enum Mod {
     Alt,
     Super,
 }
+
+/// Hình con trỏ compositor muốn hiện. Backend winit đổi con trỏ của cửa sổ theo giá trị này.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorShape {
+    Default,
+    /// Mũi tên co giãn trái/phải (khe giữa hai ô đặt cạnh nhau).
+    ResizeH,
+    /// Mũi tên co giãn trên/dưới (khe giữa hai ô xếp chồng).
+    ResizeV,
+}
+
+/// Một khe kéo được: giữa ô `index` và `index + 1` của nhóm `split`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DividerRef {
+    pub split: NodeId,
+    pub index: usize,
+    pub dir: Dir,
+}
+
+/// Màu vạch trên khe khi rê chuột hoặc đang kéo (xanh lá #41C77C của theme).
+const ACCENT: [f32; 4] = [0x41 as f32 / 255.0, 0xc7 as f32 / 255.0, 0x7c as f32 / 255.0, 1.0];
+/// Vạch chừa ra chừng này ở mỗi đầu khe.
+const LINE_INSET: f32 = 28.0;
 
 pub struct Comp {
     pub start_time: Instant,
@@ -56,6 +81,17 @@ pub struct Comp {
     pub desks: Desks,
     pub mod_key: Mod,
     pub ipc: Ipc,
+
+    /// Khe đang được kéo.
+    pub drag: Option<DividerRef>,
+    /// Khe đang nằm dưới con trỏ.
+    pub hover_divider: Option<DividerRef>,
+    pub cursor: CursorShape,
+    /// Lần bấm khe gần nhất, để nhận ra bấm đúp.
+    pub last_divider_click: Option<(DividerRef, Instant)>,
+    /// Cú bấm vừa rồi do compositor dùng (bấm vào khe), nên lần thả nút cũng không gửi cho app.
+    pub swallow_release: bool,
+    divider_line: SolidColorBuffer,
 }
 
 impl Comp {
@@ -95,7 +131,68 @@ impl Comp {
             desks: Desks::new(),
             mod_key,
             ipc: Ipc::default(),
+            drag: None,
+            hover_divider: None,
+            cursor: CursorShape::Default,
+            last_divider_click: None,
+            swallow_release: false,
+            divider_line: SolidColorBuffer::new((3, 3), ACCENT),
         }
+    }
+
+    /// Khe dưới con trỏ, chỉ có ở Desktop 2. Vùng bắt rộng hơn khe 2 px mỗi bên cho dễ trúng.
+    pub fn divider_at(&self, pos: Point<f64, Logical>) -> Option<DividerRef> {
+        if self.desks.desk != Desk::Two {
+            return None;
+        }
+        let (px, py) = (pos.x as f32, pos.y as f32);
+        let lay = self.desks.tree.layout(tile_area(self.usable_rect()));
+        lay.dividers
+            .iter()
+            .find(|d| {
+                let (gx, gy) = match d.dir {
+                    Dir::Row => (2.0, 0.0),
+                    Dir::Col => (0.0, 2.0),
+                };
+                px >= d.rect.x - gx && px < d.rect.x + d.rect.w + gx && py >= d.rect.y - gy && py < d.rect.y + d.rect.h + gy
+            })
+            .map(|d| DividerRef { split: d.split, index: d.index, dir: d.dir })
+    }
+
+    /// Hình con trỏ theo khe đang kéo hoặc đang rê chuột.
+    pub fn update_cursor(&mut self) {
+        self.cursor = match self.drag.or(self.hover_divider).map(|d| d.dir) {
+            Some(Dir::Row) => CursorShape::ResizeH,
+            Some(Dir::Col) => CursorShape::ResizeV,
+            None => CursorShape::Default,
+        };
+    }
+
+    /// Vạch xanh trên khe đang kéo hoặc đang rê chuột, vẽ đè lên màn hình.
+    pub fn overlay_elements(&mut self) -> Vec<SolidColorRenderElement> {
+        let Some(active) = self.drag.or(self.hover_divider) else { return Vec::new() };
+        if self.desks.desk != Desk::Two {
+            return Vec::new();
+        }
+        let out = self.output_rect();
+        let lay = self.desks.tree.layout(tile_area(self.usable_rect()));
+        let Some(d) = lay.dividers.iter().find(|d| d.split == active.split && d.index == active.index) else {
+            return Vec::new();
+        };
+        let (x, y, w, h) = match d.dir {
+            Dir::Row => (d.rect.x + d.rect.w / 2.0 - 1.5, d.rect.y + LINE_INSET, 3.0, d.rect.h - 2.0 * LINE_INSET),
+            Dir::Col => (d.rect.x + LINE_INSET, d.rect.y + d.rect.h / 2.0 - 1.5, d.rect.w - 2.0 * LINE_INSET, 3.0),
+        };
+        if w < 1.0 || h < 1.0 {
+            return Vec::new();
+        }
+        self.divider_line.update((w.round() as i32, h.round() as i32), ACCENT);
+        // Toạ độ trong màn hình; backend winit có tỉ lệ 1 nên logic = vật lý.
+        let loc = Point::<i32, Physical>::from((
+            (x - out.loc.x as f32).round() as i32,
+            (y - out.loc.y as f32).round() as i32,
+        ));
+        vec![SolidColorRenderElement::from_buffer(&self.divider_line, loc, 1.0, 1.0, Kind::Unspecified)]
     }
 
     fn init_wayland_listener(display: Display<Comp>, event_loop: &mut EventLoop<'static, LoopData>) -> OsString {

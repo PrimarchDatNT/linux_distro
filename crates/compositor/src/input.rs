@@ -1,16 +1,18 @@
 #![cfg(target_os = "linux")]
 //! Bàn phím và chuột: phím tắt của compositor, bấm chuột để chọn cửa sổ, còn lại gửi cho app.
 
-use layout::{Direction, Policy};
+use std::time::{Duration, Instant};
+
+use layout::{Dir, Direction, Policy};
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent, KeyState,
     KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
 };
 use smithay::input::keyboard::{FilterResult, Keysym, keysyms};
 use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
-use smithay::utils::SERIAL_COUNTER;
+use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 
-use crate::desks::Desk;
+use crate::desks::{Desk, tile_area};
 use crate::state::{Comp, Mod};
 
 /// Việc compositor làm khi bấm phím tắt.
@@ -69,7 +71,69 @@ pub fn spawn_terminal() {
     eprintln!("Không mở được terminal nào. Đặt biến TERMINAL hoặc cài foot/alacritty.");
 }
 
+/// Nút chuột trái (BTN_LEFT trong linux/input-event-codes.h).
+const BTN_LEFT: u32 = 0x110;
+/// Hai lần bấm khe cách nhau dưới chừng này thì tính là bấm đúp.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+
 impl Comp {
+    /// Con trỏ di chuyển tới `pos`. Đang kéo khe thì đổi tỉ lệ ngay; con trỏ trên khe thì app
+    /// bên dưới không nhận chuột (để con trỏ hiện hình co giãn).
+    fn pointer_moved(&mut self, pos: Point<f64, Logical>, time: u32) {
+        let under = if let Some(drag) = self.drag {
+            let along = match drag.dir {
+                Dir::Row => pos.x,
+                Dir::Col => pos.y,
+            } as f32;
+            let area = tile_area(self.usable_rect());
+            self.desks.tree.drag_divider(drag.split, drag.index, along, area);
+            self.arrange();
+            None
+        } else {
+            self.hover_divider = self.divider_at(pos);
+            if self.hover_divider.is_some() { None } else { self.surface_under(pos) }
+        };
+        self.update_cursor();
+        let serial = SERIAL_COUNTER.next_serial();
+        let pointer = self.seat.get_pointer().expect("chuột");
+        pointer.motion(self, under, &MotionEvent { location: pos, serial, time });
+        pointer.frame(self);
+    }
+
+    /// Nút trái được bấm hoặc thả. Trả về `true` nếu compositor dùng cú bấm này cho khe:
+    /// bấm để bắt đầu kéo, bấm đúp để chia đều hai ô, thả để kết thúc kéo.
+    fn divider_button(&mut self, state: ButtonState) -> bool {
+        match state {
+            ButtonState::Pressed => {
+                let Some(divider) = self.hover_divider else { return false };
+                let now = Instant::now();
+                let double = self
+                    .last_divider_click
+                    .is_some_and(|(d, at)| d == divider && now.duration_since(at) < DOUBLE_CLICK);
+                if double {
+                    self.desks.tree.equalize_pair(divider.split, divider.index);
+                    self.last_divider_click = None;
+                    self.arrange();
+                } else {
+                    self.drag = Some(divider);
+                    self.last_divider_click = Some((divider, now));
+                }
+                self.swallow_release = true;
+                self.update_cursor();
+                true
+            }
+            ButtonState::Released => {
+                if !self.swallow_release {
+                    return false;
+                }
+                self.swallow_release = false;
+                self.drag = None;
+                self.update_cursor();
+                true
+            }
+        }
+    }
+
     pub fn run_action(&mut self, action: Action) {
         let out = self.usable_rect();
         match action {
@@ -135,16 +199,15 @@ impl Comp {
             InputEvent::PointerMotionAbsolute { event, .. } => {
                 let out = self.output_rect();
                 let pos = event.position_transformed(out.size) + out.loc.to_f64();
-                let serial = SERIAL_COUNTER.next_serial();
-                let pointer = self.seat.get_pointer().expect("chuột");
-                let under = self.surface_under(pos);
-                pointer.motion(self, under, &MotionEvent { location: pos, serial, time: event.time_msec() });
-                pointer.frame(self);
+                self.pointer_moved(pos, event.time_msec());
             }
             InputEvent::PointerButton { event, .. } => {
                 let pointer = self.seat.get_pointer().expect("chuột");
                 let serial = SERIAL_COUNTER.next_serial();
                 let state = event.state();
+                if event.button_code() == BTN_LEFT && self.divider_button(state) {
+                    return; // cú bấm dành cho khe, không gửi cho app
+                }
                 if state == ButtonState::Pressed && !pointer.is_grabbed() {
                     // Bấm vào cửa sổ nào thì chọn cửa sổ đó (đổi ô đang chọn, chuyển bàn phím).
                     if let Some(id) = self.window_id_under(pointer.current_location()) {

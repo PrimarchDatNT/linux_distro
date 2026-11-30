@@ -937,6 +937,43 @@ mod tests {
     }
 
     #[test]
+    fn dividers_sit_exactly_in_the_gaps() {
+        // Compositor dò khe dưới con trỏ bằng `Divider::rect`, nên khe phải nằm đúng giữa hai ô.
+        let mut t = TileTree::default();
+        for w in 1..=4 {
+            t.insert(w, Policy::Smart, LAPTOP);
+        }
+        let lay = t.layout(LAPTOP);
+        assert_eq!(lay.dividers.len(), 3);
+        for d in &lay.dividers {
+            let s = match t.root() {
+                Some(root) => find(root, d.split).expect("nhóm của khe"),
+                None => panic!("cây trống"),
+            };
+            let a = lay.rect(s.children[d.index].id()).unwrap();
+            let b = lay.rect(s.children[d.index + 1].id()).unwrap();
+            match d.dir {
+                Dir::Row => {
+                    assert!(approx(d.rect.x, a.x + a.w) && approx(d.rect.x + d.rect.w, b.x), "{d:?}");
+                    assert!(approx(d.rect.w, t.params.gap) && approx(d.rect.h, a.h));
+                }
+                Dir::Col => {
+                    assert!(approx(d.rect.y, a.y + a.h) && approx(d.rect.y + d.rect.h, b.y), "{d:?}");
+                    assert!(approx(d.rect.h, t.params.gap) && approx(d.rect.w, a.w));
+                }
+            }
+        }
+
+        fn find(n: &Node, id: NodeId) -> Option<&Split> {
+            match n {
+                Node::Leaf(_) => None,
+                Node::Split(s) if s.id == id => Some(s),
+                Node::Split(s) => s.children.iter().find_map(|c| find(c, id)),
+            }
+        }
+    }
+
+    #[test]
     fn dragged_ratio_survives_unrelated_close() {
         let mut t = TileTree::default();
         for w in 1..=3 {

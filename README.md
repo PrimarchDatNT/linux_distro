@@ -40,6 +40,9 @@ code của niri.
 - Desktop 1 và Desktop 2 xếp cửa sổ bằng `layout::Tabs` và `layout::TileTree`, cùng luật với shell.
 - Báo app biết nó đang được xếp sát cạnh (tiled) để app bỏ bóng đổ, bo góc.
 - Bấm chuột vào cửa sổ để chọn.
+- Kéo khe giữa hai ô ở Desktop 2 để đổi tỉ lệ: con trỏ đổi thành mũi tên co giãn, khe hiện vạch
+  xanh, cửa sổ hai bên co giãn ngay khi kéo (mỗi ô giữ tối thiểu 120 px). Bấm đúp vào khe để chia
+  đều hai ô đó.
 - Layer-shell: thanh bar giữ riêng dải trên cùng, cửa sổ xếp vào phần còn lại (tính từ vùng
   bar giữ, không cố định). Không có bar thì cửa sổ dùng cả màn hình.
 - IPC cho bar: compositor mở socket `$XDG_RUNTIME_DIR/linux-distro-<wayland>.sock`, đặt đường dẫn
@@ -74,7 +77,8 @@ cargo run -p bar -- --preview target/bar.png   # xem bar trông thế nào, khô
 Các mốc tiếp theo:
 
 1. ~~Thanh bar thật (layer-shell)~~ và ~~kênh IPC compositor ↔ bar~~: đã làm.
-2. **Kéo khe chỉnh tỉ lệ** trong compositor, popup grab, ép app không tự vẽ viền (xdg-decoration).
+2. ~~Kéo khe chỉnh tỉ lệ~~: đã làm. Còn lại: popup grab (menu đóng khi bấm ra ngoài), ép app
+   không tự vẽ viền (xdg-decoration).
 3. **Chạy thẳng trên phần cứng**: backend udev/DRM, libinput, libseat, nhiều màn hình.
 4. **Gõ tiếng Việt**: text-input-v3 và input-method-v2 cho fcitx5.
 5. **App X11** qua XWayland.

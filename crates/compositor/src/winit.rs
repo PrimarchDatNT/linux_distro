@@ -5,15 +5,16 @@
 use std::time::Duration;
 
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
+use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::{self, WinitEvent};
 use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
 use smithay::reexports::calloop::EventLoop;
+use smithay::reexports::winit::window::CursorIcon;
 use smithay::utils::{Rectangle, Transform};
 
 use crate::LoopData;
-use crate::state::Comp;
+use crate::state::{Comp, CursorShape};
 
 /// Màu nền giống hình nền của shell (#1b1c1b).
 const CLEAR: [f32; 4] = [0.106, 0.110, 0.106, 1.0];
@@ -22,7 +23,7 @@ pub fn init_winit(event_loop: &mut EventLoop<LoopData>, data: &mut LoopData) -> 
     let display_handle = &mut data.display_handle;
     let state = &mut data.state;
 
-    let (mut backend, winit) = winit::init()?;
+    let (mut backend, winit) = winit::init::<GlesRenderer>()?;
     let mode = Mode { size: backend.window_size(), refresh: 60_000 };
     let output = Output::new(
         "winit".to_string(),
@@ -35,6 +36,7 @@ pub fn init_winit(event_loop: &mut EventLoop<LoopData>, data: &mut LoopData) -> 
     state.arrange();
 
     let mut damage_tracker = OutputDamageTracker::from_output(&output);
+    let mut applied_cursor = CursorShape::Default;
 
     // App mở từ bên trong compositor sẽ kết nối vào socket của nó.
     // An toàn: lúc này chương trình mới chạy một luồng.
@@ -52,18 +54,28 @@ pub fn init_winit(event_loop: &mut EventLoop<LoopData>, data: &mut LoopData) -> 
             }
             WinitEvent::Input(event) => state.process_input_event(event),
             WinitEvent::Redraw => {
+                if state.cursor != applied_cursor {
+                    backend.window().set_cursor(match state.cursor {
+                        CursorShape::Default => CursorIcon::Default,
+                        CursorShape::ResizeH => CursorIcon::ColResize,
+                        CursorShape::ResizeV => CursorIcon::RowResize,
+                    });
+                    applied_cursor = state.cursor;
+                }
                 let size = backend.window_size();
                 let damage = Rectangle::from_size(size);
+                // Vạch xanh trên khe đang kéo hoặc đang rê chuột, vẽ đè lên cửa sổ.
+                let overlay = state.overlay_elements();
                 {
                     let (renderer, mut framebuffer) = backend.bind().expect("gắn bộ vẽ");
-                    smithay::desktop::space::render_output::<_, WaylandSurfaceRenderElement<GlesRenderer>, _, _>(
+                    smithay::desktop::space::render_output::<_, SolidColorRenderElement, _, _>(
                         &output,
                         renderer,
                         &mut framebuffer,
                         1.0,
                         0,
                         [&state.space],
-                        &[],
+                        &overlay,
                         &mut damage_tracker,
                         CLEAR,
                     )
