@@ -52,6 +52,14 @@ makepkg -si
 Nên cài thêm: `foot` (terminal), `xwayland-satellite` (app X11), `fcitx5 fcitx5-unikey` hoặc
 `fcitx5-bamboo` (gõ tiếng Việt), `adwaita-cursors` (con trỏ).
 
+**Thử an toàn trước:** đang ở desktop hiện tại (KDE…), mở terminal và chạy `linux-distro`. Compositor
+chạy lồng trong một cửa sổ (phím chính là Alt), không đụng gì tới hệ thống. Ổn rồi mới đăng xuất
+và chọn phiên linux-distro. Cũng có thể thử phiên thật từ TTY: `Ctrl+Alt+F3`, đăng nhập, gõ
+`linux-distro-session`.
+
+**Card NVIDIA (driver độc quyền):** cần bật kernel mode setting, `nvidia-drm.modeset=1` (CachyOS
+thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/modeset`, phải ra `Y`).
+
 **Khi đang trong phiên:**
 
 | Phím | Việc |
