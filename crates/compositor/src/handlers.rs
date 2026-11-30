@@ -3,9 +3,13 @@
 
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::desktop::{
-    LayerSurface, PopupKind, Window, WindowSurfaceType, find_popup_root_surface, get_popup_toplevel_coords,
-    layer_map_for_output,
+    LayerSurface, PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window, WindowSurfaceType,
+    find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output,
 };
+use smithay::input::pointer::Focus;
+use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode;
+use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
+use smithay::delegate_xdg_decoration;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_output;
 use smithay::wayland::shell::wlr_layer::{
@@ -124,14 +128,77 @@ impl XdgShellHandler for Comp {
         surface.send_repositioned(token);
     }
 
-    fn grab(&mut self, _surface: PopupSurface, _seat: wl_seat::WlSeat, _serial: Serial) {
-        // TODO: popup grab (menu đóng khi bấm ra ngoài).
+    /// App mở menu (chuột phải, menu thả xuống) và xin giữ chuột/bàn phím: bấm ra ngoài thì
+    /// menu đóng, phím đi vào menu. Làm theo anvil của Smithay.
+    fn grab(&mut self, surface: PopupSurface, seat: wl_seat::WlSeat, serial: Serial) {
+        let Some(seat) = Seat::<Self>::from_resource(&seat) else { return };
+        let kind = PopupKind::Xdg(surface);
+        let Ok(root) = find_popup_root_surface(&kind) else { return };
+        // Gốc của menu phải là cửa sổ hoặc bề mặt layer-shell (thanh bar) mà compositor biết.
+        let known = self.desks.id_of(&root).is_some()
+            || self
+                .space
+                .outputs()
+                .any(|o| layer_map_for_output(o).layer_for_surface(&root, WindowSurfaceType::TOPLEVEL).is_some());
+        if !known {
+            return;
+        }
+        let Ok(mut grab) = self.popups.grab_popup(root, kind, &seat, serial) else { return };
+
+        if let Some(keyboard) = seat.get_keyboard() {
+            if keyboard.is_grabbed()
+                && !(keyboard.has_grab(serial) || keyboard.has_grab(grab.previous_serial().unwrap_or(serial)))
+            {
+                grab.ungrab(PopupUngrabStrategy::All);
+                return;
+            }
+            keyboard.set_focus(self, grab.current_grab(), serial);
+            keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
+        }
+        if let Some(pointer) = seat.get_pointer() {
+            if pointer.is_grabbed()
+                && !(pointer.has_grab(serial)
+                    || pointer.has_grab(grab.previous_serial().unwrap_or_else(|| grab.serial())))
+            {
+                grab.ungrab(PopupUngrabStrategy::All);
+                return;
+            }
+            pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
+        }
     }
 
     // Không xử lý move_request/resize_request: cửa sổ do compositor xếp, app không tự kéo được.
 }
 
 delegate_xdg_shell!(Comp);
+
+// ----- xdg-decoration -----
+
+/// Cửa sổ được xếp sát nhau và việc đóng cửa sổ đã có trên thanh bar, nên compositor luôn xin
+/// app đừng tự vẽ thanh tiêu đề và viền (chế độ "server-side"; compositor cũng không vẽ viền).
+/// Một số app (GTK) vẫn tự vẽ, nhưng nhờ trạng thái "tiled" chúng bỏ bóng đổ và bo góc.
+fn prefer_no_decorations(toplevel: &ToplevelSurface) {
+    toplevel.with_pending_state(|state| state.decoration_mode = Some(DecorationMode::ServerSide));
+    if toplevel.is_initial_configure_sent() {
+        toplevel.send_pending_configure();
+    }
+}
+
+impl XdgDecorationHandler for Comp {
+    fn new_decoration(&mut self, toplevel: ToplevelSurface) {
+        prefer_no_decorations(&toplevel);
+    }
+
+    fn request_mode(&mut self, toplevel: ToplevelSurface, _mode: DecorationMode) {
+        prefer_no_decorations(&toplevel);
+    }
+
+    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
+        prefer_no_decorations(&toplevel);
+    }
+}
+
+delegate_xdg_decoration!(Comp);
 
 impl Comp {
     /// Gửi configure đầu tiên khi app commit lần đầu, và xử lý commit của popup.

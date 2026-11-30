@@ -90,7 +90,9 @@ impl Comp {
             self.arrange();
             None
         } else {
-            self.hover_divider = self.divider_at(pos);
+            // Menu đang mở (giữ chuột) thì khe không nhận chuột: bấm ra ngoài là để đóng menu.
+            let grabbed = self.seat.get_pointer().is_some_and(|p| p.is_grabbed());
+            self.hover_divider = if grabbed { None } else { self.divider_at(pos) };
             if self.hover_divider.is_some() { None } else { self.surface_under(pos) }
         };
         self.update_cursor();

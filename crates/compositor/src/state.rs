@@ -23,6 +23,7 @@ use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::shell::wlr_layer::{Layer, WlrLayerShellState};
 use smithay::wayland::shell::xdg::XdgShellState;
+use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::socket::ListeningSocketSource;
 
@@ -70,6 +71,7 @@ pub struct Comp {
 
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
+    pub xdg_decoration_state: XdgDecorationState,
     pub layer_shell_state: WlrLayerShellState,
     pub shm_state: ShmState,
     pub output_manager_state: OutputManagerState,
@@ -99,6 +101,7 @@ impl Comp {
         let dh = display.handle();
         let compositor_state = CompositorState::new::<Self>(&dh);
         let xdg_shell_state = XdgShellState::new::<Self>(&dh);
+        let xdg_decoration_state = XdgDecorationState::new::<Self>(&dh);
         let layer_shell_state = WlrLayerShellState::new::<Self>(&dh);
         let shm_state = ShmState::new::<Self>(&dh, vec![]);
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&dh);
@@ -121,6 +124,7 @@ impl Comp {
             loop_signal: event_loop.get_signal(),
             compositor_state,
             xdg_shell_state,
+            xdg_decoration_state,
             layer_shell_state,
             shm_state,
             output_manager_state,
@@ -309,11 +313,16 @@ impl Comp {
         }
 
         let keyboard = self.seat.get_keyboard().expect("bàn phím");
-        let target = focused
-            .and_then(|id| self.desks.window(id))
-            .and_then(|w| w.toplevel())
-            .map(|t| t.wl_surface().clone());
-        keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
+        // Menu (popup) đang giữ bàn phím thì để yên, nếu không menu sẽ mất phím và tự đóng.
+        if !keyboard.is_grabbed() {
+            let target = focused
+                .and_then(|id| self.desks.window(id))
+                .and_then(|w| w.toplevel())
+                .map(|t| t.wl_surface().clone());
+            if keyboard.current_focus() != target {
+                keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
+            }
+        }
         self.broadcast();
     }
 
