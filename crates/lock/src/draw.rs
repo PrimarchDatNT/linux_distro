@@ -49,21 +49,28 @@ pub struct View<'a> {
 pub struct Fonts {
     light: Renderer,
     regular: Renderer,
+    /// Font đơn cách (chữ số và dấu ":" rộng bằng nhau): đồng hồ cần khép dấu ":" lại.
+    mono: bool,
 }
 
 impl Fonts {
-    /// RobotoMono Nerd Font Propo (có biểu tượng), không có thì một font đơn cách thường gặp.
+    /// Google Sans (biểu tượng lấy từ RobotoMono Nerd Font Propo); chưa có thì RobotoMono Nerd
+    /// Font Propo, không có nữa thì một font đơn cách thường gặp.
     pub fn load() -> Option<Self> {
         let s = Settings::RECOMMENDED;
+        if let Some(ui) = textrender::UiFonts::find() {
+            // Google Sans mảnh nhất là 400: đồng hồ lớn dùng luôn bản đó.
+            return Some(Self { light: ui.renderer(400.0, s), regular: ui.renderer(400.0, s), mono: false });
+        }
         if let Some(regular) = Font::find("RobotoMonoNerdFontPropo-Regular.ttf") {
             let light = Font::find("RobotoMonoNerdFontPropo-Light.ttf").unwrap_or_else(|| regular.clone());
-            return Some(Self { light: Renderer::new(light, s), regular: Renderer::new(regular, s) });
+            return Some(Self { light: Renderer::new(light, s), regular: Renderer::new(regular, s), mono: true });
         }
         let fallback = ["DejaVuSansMono.ttf", "dejavu/DejaVuSansMono.ttf", "NotoSansMono-Regular.ttf", "LiberationMono-Regular.ttf"]
             .iter()
             .find_map(|f| Font::find(f))?;
         eprintln!("Không có RobotoMono Nerd Font Propo: dùng font dự phòng, biểu tượng sẽ không hiện.");
-        Some(Self { light: Renderer::new(fallback.clone(), s), regular: Renderer::new(fallback, s) })
+        Some(Self { light: Renderer::new(fallback.clone(), s), regular: Renderer::new(fallback, s), mono: true })
     }
 }
 
@@ -102,14 +109,14 @@ impl Painter<'_> {
 }
 
 /// Đồng hồ lớn. Font đơn cách cho dấu ":" rộng bằng một chữ số nên trông thưa; khép ô của nó lại
-/// còn khoảng một nửa cho hai bên cân.
-fn draw_clock(p: &mut Painter, r: &mut Renderer, time: &str, size: f32, cx: f32, baseline: f32) {
+/// còn khoảng một nửa cho hai bên cân (font tỉ lệ như Google Sans thì giữ nguyên).
+fn draw_clock(p: &mut Painter, r: &mut Renderer, time: &str, size: f32, cx: f32, baseline: f32, mono: bool) {
     let Some((hh, mm)) = time.split_once(':') else {
         p.centered(r, time, size, cx, baseline, FG);
         return;
     };
     let (hh_w, colon_w, mm_w) = (p.measure(r, hh, size), p.measure(r, ":", size), p.measure(r, mm, size));
-    let cell = colon_w * 0.55;
+    let cell = if mono { colon_w * 0.55 } else { colon_w };
     let x = cx - (hh_w + cell + mm_w) / 2.0;
     p.text(r, hh, size, x, baseline, FG);
     p.text(r, ":", size, x + hh_w - (colon_w - cell) / 2.0, baseline, FG);
@@ -122,14 +129,14 @@ pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) ->
     let h_px = (height as f32 * scale).round() as u32;
     let mut canvas = Canvas::new(w_px, h_px, PAGE);
     let mut p = Painter { c: &mut canvas, scale };
-    let Fonts { light, regular } = fonts;
+    let Fonts { light, regular, mono } = fonts;
     let (w, h) = (width as f32, height as f32);
     let cx = w / 2.0;
 
     // Khối giữa cao chừng 270 px, đặt lệch lên trên một chút cho cân mắt.
     let top = (h / 2.0 - 165.0).max(24.0);
     let clock_base = top + 64.0;
-    draw_clock(&mut p, light, v.time, 88.0, cx, clock_base);
+    draw_clock(&mut p, light, v.time, 88.0, cx, clock_base, *mono);
     let date_base = clock_base + 36.0;
     p.centered(regular, v.date, 15.0, cx, date_base, MUTED);
 
@@ -150,7 +157,7 @@ pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) ->
     let checking = matches!(v.status, Status::Checking);
     if v.typed == 0 && !checking {
         let base = p.middle(regular, 13.0, fy, FIELD_H);
-        p.centered(regular, "Mật khẩu", 13.0, cx, base, DIM);
+        p.centered(regular, "Password", 13.0, cx, base, DIM);
     } else {
         let room = ((FIELD_W - 2.0 * 44.0 + (DOT_PITCH - DOT)) / DOT_PITCH).floor() as usize;
         let n = v.typed.min(room).max(1);
@@ -175,8 +182,8 @@ pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) ->
     // Dòng trạng thái.
     let mut base = fy + FIELD_H + 28.0;
     let status = match v.status {
-        Status::Checking => Some(("Đang kiểm tra…".to_string(), MUTED)),
-        Status::Wrong { attempts, message } if *attempts > 1 => Some((format!("{message} · lần {attempts}"), RED)),
+        Status::Checking => Some(("Checking…".to_string(), MUTED)),
+        Status::Wrong { attempts, message } if *attempts > 1 => Some((format!("{message} · attempt {attempts}"), RED)),
         Status::Wrong { message, .. } => Some((message.clone(), RED)),
         _ => None,
     };
@@ -185,9 +192,9 @@ pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) ->
         base += 22.0;
     }
     if v.caps_lock {
-        p.centered(regular, "Caps Lock đang bật", 13.0, cx, base, ORANGE);
+        p.centered(regular, "Caps Lock is on", 13.0, cx, base, ORANGE);
     }
 
-    p.centered(regular, "Enter để mở khoá · Esc để xoá", 12.0, cx, h - 32.0, DIM);
+    p.centered(regular, "Enter to unlock · Esc to clear", 12.0, cx, h - 32.0, DIM);
     canvas
 }

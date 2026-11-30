@@ -41,23 +41,6 @@ impl App {
     }
 }
 
-/// Ngôn ngữ ưu tiên cho tên app, từ `LC_ALL` / `LC_MESSAGES` / `LANG`: `vi_VN.UTF-8` → `vi_VN`, `vi`.
-pub fn langs_from_env() -> Vec<String> {
-    let raw = ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .iter()
-        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty() && v != "C" && v != "POSIX"))
-        .unwrap_or_default();
-    let base = raw.split(['.', '@']).next().unwrap_or("").to_string();
-    let mut out = Vec::new();
-    if !base.is_empty() {
-        out.push(base.clone());
-        if let Some((lang, _)) = base.split_once('_') {
-            out.push(lang.to_string());
-        }
-    }
-    out
-}
-
 /// Đọc một file .desktop thành `App`; app ẩn, không phải ứng dụng, hoặc dành cho desktop khác thì
 /// `None`. `langs`: ngôn ngữ ưu tiên cho tên (`Name[vi]`…).
 pub fn parse(id: &str, text: &str, langs: &[String]) -> Option<App> {
@@ -175,9 +158,39 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
     }
 }
 
-/// Mọi app của máy.
+/// Mọi app của máy, tên tiếng Anh (giao diện DE dùng tiếng Anh).
 pub fn load_all() -> Vec<App> {
-    load_from(&app_dirs(), &langs_from_env())
+    load_from(&app_dirs(), &[])
+}
+
+/// Bảng tra tên app theo mã (mã file .desktop bỏ đuôi, ví dụ `org.kde.dolphin` → "Dolphin").
+pub fn name_map(apps: &[App]) -> HashMap<String, String> {
+    apps.iter().map(|a| (a.id.trim_end_matches(".desktop").to_string(), a.name.clone())).collect()
+}
+
+/// Tên để hiện cho cửa sổ có `app_id`: tên trong file .desktop cùng mã (không phân biệt hoa thường,
+/// hoặc cùng đoạn cuối: `dolphin` ↔ `org.kde.dolphin`); không có thì đoạn cuối của `app_id`, viết
+/// hoa chữ đầu.
+pub fn app_display_name(app_id: &str, names: &HashMap<String, String>) -> String {
+    if app_id.is_empty() {
+        return "Window".into();
+    }
+    if let Some(n) = names.get(app_id) {
+        return n.clone();
+    }
+    let lower = app_id.to_lowercase();
+    let tail = |s: &str| s.rsplit('.').next().unwrap_or(s).to_lowercase();
+    let found = names.iter().find(|(id, _)| id.to_lowercase() == lower).or_else(|| {
+        let mut same_tail: Vec<_> = names.iter().filter(|(id, _)| tail(id) == tail(&lower)).collect();
+        same_tail.sort();
+        same_tail.into_iter().next()
+    });
+    if let Some((_, n)) = found {
+        return n.clone();
+    }
+    let t = app_id.rsplit('.').next().unwrap_or(app_id);
+    let mut chars = t.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 /// Lệnh để chạy qua `sh -c`: bỏ các mã `%f %u %i %c %k…` (mở app không kèm file), `%%` thành `%`.
@@ -358,6 +371,16 @@ mod tests {
         assert_eq!(names("trinh van"), ["Kate"], "\"Trình soạn thảo văn bản\"");
         // Tên khớp được ưu tiên hơn mô tả khớp.
         assert_eq!(first("te").as_deref(), Some("Telegram"));
+    }
+
+    #[test]
+    fn window_names_come_from_desktop_files() {
+        let names = name_map(&sample_apps());
+        assert_eq!(app_display_name("org.kde.dolphin", &names), "Dolphin");
+        assert_eq!(app_display_name("dolphin", &names), "Dolphin", "cùng đoạn cuối");
+        assert_eq!(app_display_name("Firefox", &names), "Firefox", "không phân biệt hoa thường");
+        assert_eq!(app_display_name("com.example.my-app", &names), "My-app", "không có .desktop");
+        assert_eq!(app_display_name("", &names), "Window");
     }
 
     fn load_sorted(mut apps: Vec<App>) -> Vec<App> {

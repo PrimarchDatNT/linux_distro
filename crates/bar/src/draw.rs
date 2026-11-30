@@ -72,8 +72,13 @@ pub struct Fonts {
 
 impl Fonts {
     /// RobotoMono Nerd Font Propo (có biểu tượng), không có thì một font đơn cách thường gặp.
+    /// Chữ: Google Sans (thường 400, đậm 700), biểu tượng lấy từ RobotoMono Nerd Font Propo. Máy
+    /// chưa có Google Sans thì dùng RobotoMono Nerd Font Propo cho cả hai như trước.
     pub fn load() -> Option<Self> {
         let s = Settings::RECOMMENDED;
+        if let Some(ui) = textrender::UiFonts::find() {
+            return Some(Self { regular: ui.renderer(400.0, s), bold: ui.renderer(700.0, s) });
+        }
         if let Some(regular) = Font::find("RobotoMonoNerdFontPropo-Regular.ttf") {
             let bold = Font::find("RobotoMonoNerdFontPropo-Bold.ttf").unwrap_or_else(|| regular.clone());
             return Some(Self { regular: Renderer::new(regular, s), bold: Renderer::new(bold, s) });
@@ -96,6 +101,8 @@ pub struct Frame<'a> {
     pub panel_open: bool,
     /// App trong khay ứng dụng chạy nền.
     pub tray: &'a [TrayItem],
+    /// Tên app theo mã (từ file .desktop), cho chữ trên tab cửa sổ.
+    pub names: &'a std::collections::HashMap<String, String>,
 }
 
 /// Biểu tượng và màu theo app_id của cửa sổ.
@@ -117,15 +124,6 @@ fn app_glyph(app_id: &str) -> (&'static str, Rgb) {
     }
 }
 
-fn display_title(w: &WindowInfo) -> &str {
-    if !w.title.is_empty() {
-        &w.title
-    } else if !w.app_id.is_empty() {
-        &w.app_id
-    } else {
-        "Cửa sổ"
-    }
-}
 
 struct Painter<'a> {
     c: &'a mut Canvas,
@@ -317,11 +315,15 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         let hovered = matches!(f.hover, Some(Hit::Tab(id)) | Some(Hit::Close(id)) if id == win.id);
         let (glyph, glyph_color) = app_glyph(&win.app_id);
         let glyph_color = if win.minimized { DIM } else { glyph_color };
-        let title = truncate(&p, regular, display_title(win), 12.0, TITLE_MAX);
+        // Tab chỉ ghi tên app và PID (tiêu đề cửa sổ hay dài và đổi liên tục: tên thư mục, trang web…).
+        let name = crate::desktop::app_display_name(&win.app_id, f.names);
+        let title = truncate(&p, regular, &name, 12.0, TITLE_MAX);
+        let pid = win.pid.map(|p| p.to_string()).unwrap_or_default();
         let glyph_w = p.measure(regular, glyph, 13.0);
         let title_w = p.measure(regular, &title, 12.0);
+        let pid_w = if pid.is_empty() { 0.0 } else { 5.0 + p.measure(regular, &pid, 10.0) };
         let close_w = p.measure(regular, ICON_CLOSE, 10.0);
-        let w = 9.0 + glyph_w + 7.0 + title_w + 9.0 + close_w + 7.0;
+        let w = 9.0 + glyph_w + 7.0 + title_w + pid_w + 9.0 + close_w + 7.0;
         if x + w > tabs_end {
             break; // hết chỗ trên thanh bar
         }
@@ -340,7 +342,11 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
             (false, true) => DIM,
             (false, false) => MUTED,
         };
-        tx += p.text(regular, &title, 12.0, tx, title_color) + 9.0;
+        tx += p.text(regular, &title, 12.0, tx, title_color);
+        if !pid.is_empty() {
+            tx += 5.0 + p.text(regular, &pid, 10.0, tx + 5.0, DIM);
+        }
+        tx += 9.0;
         let close_hover = f.hover == Some(Hit::Close(win.id));
         p.text(regular, ICON_CLOSE, 10.0, tx, if close_hover { FG } else { MUTED });
         // Vùng nút đóng đứng trước để được bắt trước vùng tab.
@@ -354,17 +360,24 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
 
 /// Trạng thái mẫu cho bản xem trước.
 pub fn sample_state() -> State {
-    let w = |id, title: &str, app_id: &str, desk| WindowInfo { id, title: title.into(), app_id: app_id.into(), desk, minimized: false };
+    let w = |id, title: &str, app_id: &str, desk| WindowInfo {
+        id,
+        title: title.into(),
+        app_id: app_id.into(),
+        desk,
+        minimized: false,
+        pid: Some(1200 + id as u32 * 37),
+    };
     State {
         desk: 2,
         windows: vec![
             w(1, "Wayland – ArchWiki — Mozilla Firefox", "firefox", 1),
-            w(2, "Ý tưởng desktop.md", "org.gnome.TextEditor", 1),
+            w(2, "desktop-ideas.md", "org.gnome.TextEditor", 1),
             w(3, "layout.rs — linux_distro", "code", 2),
             w(4, "~/dev/shell", "foot", 2),
-            w(5, "Tệp", "org.gnome.Nautilus", 2),
+            w(5, "Files", "org.gnome.Nautilus", 2),
             w(6, "Wayland – ArchWiki — Mozilla Firefox", "firefox", 3),
-            WindowInfo { minimized: true, ..w(7, "Nhạc", "spotify", 3) },
+            WindowInfo { minimized: true, ..w(7, "Music", "spotify", 3) },
             w(8, "~", "foot", 3),
         ],
         focused: Some(4),

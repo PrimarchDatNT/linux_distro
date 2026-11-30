@@ -209,10 +209,10 @@ pub fn sample() -> System {
         wifi: Some(Wifi {
             enabled: true,
             networks: vec![
-                net("Nhà Tầng 3", 84, true, true, true),
-                net("Cafe Phố Cổ", 61, false, false, false),
+                net("Home 5G", 84, true, true, true),
+                net("Corner Cafe", 61, false, false, false),
                 net("TP-Link_5G", 47, true, false, false),
-                net("Văn phòng", 30, true, false, true),
+                net("Office", 30, true, false, true),
             ],
         }),
         bluetooth: Some(Bluetooth {

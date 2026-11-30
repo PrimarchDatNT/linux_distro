@@ -8,6 +8,9 @@ bàn phím và chuột ảo, rồi chụp màn hình để xem.
 vm-test/setup.sh   Dựng máy ảo Lima (Ubuntu LTS ARM), cài thư viện, Rust, font, rồi dựng code.
 vm-test/t.sh       Chạy trong máy ảo: bật sway + compositor, mở app, gõ phím, kéo chuột, chụp.
 vm-test/fake-mpris.py  Trình phát nhạc giả (MPRIS) in ra mọi lệnh nhận được, để thử phím phát nhạc.
+remote-build.sh    Dựng gói Arch trên một máy Arch/Manjaro trong mạng (khoảng 2 phút lần đầu, nhanh
+                   hơn GitHub CI nhiều), lấy gói về dist/, cài lên máy thử nếu muốn:
+                   tools/remote-build.sh MÁY_DỰNG [MÁY_CÀI]
 vkbd/              Bàn phím và chuột ảo (zwp_virtual_keyboard_v1, zwlr_virtual_pointer_v1).
 ```
 

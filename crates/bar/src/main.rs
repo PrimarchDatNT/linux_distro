@@ -48,6 +48,7 @@ fn preview(path: &str, width: u32, scale: f32, desk: u8) {
         system: &sys,
         panel_open: false,
         tray: &tray,
+        names: &desktop::name_map(&desktop::sample_apps()),
     };
     let (canvas, _) = draw::draw(&mut fonts, &frame, width, scale);
     let file = std::io::BufWriter::new(std::fs::File::create(path).expect("tạo file ảnh"));
@@ -71,7 +72,7 @@ fn preview_panel(path: &str, scale: f32, page: &str) {
             ui.page = panel::Page::Wifi;
             ui.password = Some(("TP-Link_5G".into(), 6));
             ui.hover = Some(panel::PanelHit::Network(1));
-            sys.busy = Some("Đang tìm mạng…".into());
+            sys.busy = Some("Scanning for networks…".into());
         }
         "tray" => {
             ui.page = panel::Page::Tray;
@@ -116,8 +117,8 @@ fn preview_osd(path: &str, scale: f32) {
         osd::Osd::Mic { muted: true },
         osd::Osd::Media {
             icon: osd::I_PLAY,
-            title: "Nắng ấm xa dần (bản phối lại rất dài để thử cắt chữ)".into(),
-            subtitle: "Sơn Tùng M-TP · Spotify".into(),
+            title: "A very long song title to test truncation (extended mix)".into(),
+            subtitle: "Some Artist · Spotify".into(),
         },
         osd::Osd::Media { icon: osd::I_NEXT, title: "mpv".into(), subtitle: String::new() },
         osd::Osd::no_player(),

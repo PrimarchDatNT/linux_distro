@@ -142,8 +142,8 @@ pub fn wipe(bytes: &mut [u8]) {
 pub fn authenticate(user: &str, password: &str) -> Result<(), String> {
     let service = if Path::new("/etc/pam.d/linux-distro-lock").exists() { "linux-distro-lock" } else { "login" };
     let service = CString::new(service).expect("tên dịch vụ không có byte 0");
-    let user = CString::new(user).map_err(|_| "Tên người dùng không hợp lệ".to_string())?;
-    let password = CString::new(password).map_err(|_| "Mật khẩu có ký tự không hợp lệ".to_string())?;
+    let user = CString::new(user).map_err(|_| "Invalid user name".to_string())?;
+    let password = CString::new(password).map_err(|_| "The password contains invalid characters".to_string())?;
     let mut conv_data = Conversation { password, messages: Vec::new() };
     let conv = PamConv { conv: converse, appdata_ptr: &mut conv_data as *mut Conversation as *mut c_void };
 
@@ -152,7 +152,7 @@ pub fn authenticate(user: &str, password: &str) -> Result<(), String> {
     let rc = unsafe { pam_start(service.as_ptr(), user.as_ptr(), &conv, &mut handle) };
     if rc != PAM_SUCCESS || handle.is_null() {
         wipe_conversation(conv_data);
-        return Err(format!("Không khởi động được PAM (mã {rc})"));
+        return Err(format!("Could not start PAM (code {rc})"));
     }
     let rc = unsafe { pam_authenticate(handle, 0) };
     let result = if rc == PAM_SUCCESS {
@@ -161,15 +161,15 @@ pub fn authenticate(user: &str, password: &str) -> Result<(), String> {
         Ok(())
     } else {
         let fallback = match rc {
-            PAM_AUTH_ERR => "Sai mật khẩu".to_string(),
-            PAM_MAXTRIES => "Sai quá nhiều lần, chờ một lúc rồi thử lại".to_string(),
-            PAM_USER_UNKNOWN => "Hệ thống không biết người dùng này".to_string(),
-            PAM_PERM_DENIED => "Không được phép mở khoá".to_string(),
-            PAM_ACCT_EXPIRED => "Tài khoản đã hết hạn".to_string(),
-            PAM_AUTHINFO_UNAVAIL => "Không đọc được thông tin mật khẩu".to_string(),
+            PAM_AUTH_ERR => "Wrong password".to_string(),
+            PAM_MAXTRIES => "Too many attempts, wait a moment and try again".to_string(),
+            PAM_USER_UNKNOWN => "Unknown user".to_string(),
+            PAM_PERM_DENIED => "Not allowed to unlock".to_string(),
+            PAM_ACCT_EXPIRED => "Account expired".to_string(),
+            PAM_AUTHINFO_UNAVAIL => "Could not read password information".to_string(),
             _ => {
                 let s = unsafe { pam_strerror(handle, rc) };
-                if s.is_null() { format!("PAM báo lỗi {rc}") } else { unsafe { CStr::from_ptr(s) }.to_string_lossy().into_owned() }
+                if s.is_null() { format!("PAM error {rc}") } else { unsafe { CStr::from_ptr(s) }.to_string_lossy().into_owned() }
             }
         };
         // Lời nhắn của PAM (nếu có, ví dụ tài khoản đang bị tạm khoá) rõ hơn mã lỗi chung chung.

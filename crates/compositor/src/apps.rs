@@ -31,6 +31,19 @@ pub fn terminal_command(cand: &str) -> Option<(String, Vec<String>)> {
     Some((prog, args))
 }
 
+/// Lệnh chạy một app từ menu ứng dụng: nếu là konsole thì thêm cờ ẩn thanh menu, thanh công cụ như
+/// `terminal_command` (lệnh khác giữ nguyên).
+pub fn launch_command(command: &str) -> String {
+    let prog = command.split_whitespace().next().unwrap_or("");
+    if prog.rsplit('/').next() != Some("konsole") {
+        return command.to_string();
+    }
+    match terminal_command(command) {
+        Some((prog, args)) => std::iter::once(prog).chain(args).collect::<Vec<_>>().join(" "),
+        None => command.to_string(),
+    }
+}
+
 /// Terminal mặc định chọn trong KDE (`TerminalApplication` ở mục `[General]` của kdeglobals).
 pub fn kde_terminal(kdeglobals: &str) -> Option<String> {
     let mut general = false;
@@ -210,6 +223,10 @@ mod tests {
         let (p, a) = terminal_command("foot -e htop").unwrap();
         assert_eq!((p.as_str(), a), ("foot", vec!["-e".to_string(), "htop".to_string()]));
         assert!(terminal_command("   ").is_none());
+        // Konsole mở từ menu ứng dụng (Exec=konsole) cũng được ẩn thanh; app khác giữ nguyên.
+        assert_eq!(launch_command("konsole"), "konsole --hide-menubar --hide-toolbars");
+        assert_eq!(launch_command("/usr/bin/konsole --workdir /tmp"), "/usr/bin/konsole --workdir /tmp --hide-menubar --hide-toolbars");
+        assert_eq!(launch_command("dolphin --new-window"), "dolphin --new-window");
     }
 
     #[test]

@@ -317,7 +317,7 @@ pub fn sample_items() -> Vec<TrayItem> {
         item(":1.20", "Telegram", [0x47, 0x85, 0xeb], Status::NeedsAttention, true),
         item(":1.21", "Steam", [0x90, 0x59, 0xc8], Status::Active, true),
         item(":1.22", "Discord", [0x58, 0x65, 0xf2], Status::Active, true),
-        item(":1.23", "Bộ gõ Fcitx", [0x41, 0xc7, 0x7c], Status::Passive, true),
+        item(":1.23", "Fcitx Input Method", [0x41, 0xc7, 0x7c], Status::Passive, true),
     ]
 }
 
@@ -325,13 +325,13 @@ pub fn sample_items() -> Vec<TrayItem> {
 pub fn sample_menu() -> Vec<MenuItem> {
     let m = |id, label: &str| MenuItem { id, label: label.into(), enabled: true, visible: true, ..Default::default() };
     vec![
-        m(1, "Mở Telegram"),
+        m(1, "Open Telegram"),
         MenuItem { id: 2, separator: true, visible: true, ..Default::default() },
-        MenuItem { toggle: Toggle::Check(true), ..m(3, "Không làm phiền") },
-        MenuItem { children: vec![m(41, "Trực tuyến"), m(42, "Vắng mặt")], ..m(4, "Trạng thái") },
-        MenuItem { enabled: false, ..m(5, "Cập nhật (không có)") },
+        MenuItem { toggle: Toggle::Check(true), ..m(3, "Do not disturb") },
+        MenuItem { children: vec![m(41, "Online"), m(42, "Away")], ..m(4, "Status") },
+        MenuItem { enabled: false, ..m(5, "Update (none)") },
         MenuItem { id: 6, separator: true, visible: true, ..Default::default() },
-        m(7, "Thoát"),
+        m(7, "Quit"),
     ]
 }
 

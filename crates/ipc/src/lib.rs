@@ -38,6 +38,9 @@ pub struct WindowInfo {
     /// Cửa sổ tự do (Desktop 3) đang thu nhỏ: bar vẽ mờ, bấm tab để hiện lại.
     #[serde(default)]
     pub minimized: bool,
+    /// Tiến trình của app (theo kết nối Wayland; app X11 thì là của xwayland-satellite).
+    #[serde(default)]
+    pub pid: Option<u32>,
 }
 
 impl State {
@@ -176,9 +179,9 @@ mod tests {
         let s = State {
             desk: 2,
             windows: vec![
-                WindowInfo { id: 1, title: "Nguyễn – foot".into(), app_id: "foot".into(), desk: 2, minimized: false },
-                WindowInfo { id: 2, title: "Ghi chú".into(), app_id: "notes".into(), desk: 1, minimized: false },
-                WindowInfo { id: 3, title: "Tệp".into(), app_id: "nautilus".into(), desk: 3, minimized: true },
+                WindowInfo { id: 1, title: "Nguyễn – foot".into(), app_id: "foot".into(), desk: 2, minimized: false, pid: Some(42) },
+                WindowInfo { id: 2, title: "Ghi chú".into(), app_id: "notes".into(), desk: 1, minimized: false, pid: None },
+                WindowInfo { id: 3, title: "Tệp".into(), app_id: "nautilus".into(), desk: 3, minimized: true, pid: None },
             ],
             focused: Some(1),
         };
@@ -191,6 +194,7 @@ mod tests {
         // Tin từ compositor cũ (chưa có trường minimized) vẫn đọc được.
         let old: WindowInfo = decode(r#"{"id":4,"title":"t","app_id":"a","desk":2}"#).expect("đọc được");
         assert!(!old.minimized);
+        assert_eq!(old.pid, None);
     }
 
     #[test]

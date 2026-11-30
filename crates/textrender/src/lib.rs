@@ -12,6 +12,10 @@
 //! - [`Canvas::draw_text`] vẽ thẳng lên ảnh có nền, dùng cho `font-lab`.
 //! - [`Renderer`] có bộ nhớ đệm, tự xuống dòng và trả về ảnh độ phủ ([`Coverage`]) để giao
 //!   diện tự tô màu và trộn trên GPU. Shell dùng cách này.
+//!
+//! Một `Renderer` có thể có font dự phòng ([`Renderer::with_fallback`]): ký tự font chính không
+//! có (ví dụ biểu tượng Nerd Font khi chữ dùng Google Sans) lấy từ font dự phòng. Font biến thiên
+//! chọn độ đậm bằng [`Font::with_variations`].
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -44,9 +48,24 @@ impl Font {
         Ok(Self::from_bytes(std::fs::read(path)?, index))
     }
 
-    /// Tìm một file font theo tên trong các thư mục font thường gặp của macOS và Linux.
+    /// Bản của font biến thiên ở toạ độ cho trước, ví dụ `[("wght", 700.0)]`. Trục font không có
+    /// thì bỏ qua; font không biến thiên thì trả về như cũ.
+    pub fn with_variations(&self, variations: &[(&str, f32)]) -> Self {
+        Self { model: self.model.instance_builder().variations(variations.iter().copied()).build() }
+    }
+
+    /// Font có glyph cho ký tự `ch`.
+    pub fn has_char(&self, ch: char) -> bool {
+        self.model.charmap().map_unicode(ch as u32).is_some()
+    }
+
+    /// Tìm một file font theo tên trong các thư mục font thường gặp của macOS và Linux (và trong
+    /// `$LINUX_DISTRO_FONT_DIR` nếu đặt, để thử font chưa cài).
     pub fn find(file_name: &str) -> Option<Self> {
         let mut dirs = Vec::new();
+        if let Some(dir) = std::env::var_os("LINUX_DISTRO_FONT_DIR") {
+            dirs.push(std::path::PathBuf::from(dir));
+        }
         if let Some(home) = std::env::var_os("HOME") {
             let home = std::path::PathBuf::from(home);
             for d in ["Library/Fonts", ".local/share/fonts", ".fonts"] {
@@ -137,10 +156,43 @@ impl Default for Settings {
 pub type Rgb = [u8; 3];
 
 // ---------------------------------------------------------------------------
+// Font giao diện của distro
+// ---------------------------------------------------------------------------
+
+/// File font chữ giao diện: Google Sans biến thiên (giấy phép OFL, gói của distro cài kèm).
+pub const UI_FONT_FILE: &str = "GoogleSans[GRAD,opsz,wght].ttf";
+/// File font biểu tượng (Nerd Font), làm font dự phòng cho chữ giao diện.
+pub const ICON_FONT_FILE: &str = "RobotoMonoNerdFontPropo-Regular.ttf";
+
+/// Font giao diện đã tìm thấy: Google Sans cho chữ, RobotoMono Nerd Font Propo cho biểu tượng.
+pub struct UiFonts {
+    sans: Font,
+    icons: Option<Font>,
+}
+
+impl UiFonts {
+    /// Tìm Google Sans (và font biểu tượng); máy chưa có Google Sans thì `None`.
+    pub fn find() -> Option<Self> {
+        Some(Self { sans: Font::find(UI_FONT_FILE)?, icons: Font::find(ICON_FONT_FILE) })
+    }
+
+    /// Bộ render chữ giao diện ở độ đậm `weight` (400 thường … 700 đậm), bản Text của Google Sans
+    /// (opsz 17), biểu tượng lấy từ font biểu tượng.
+    pub fn renderer(&self, weight: f32, settings: Settings) -> Renderer {
+        let r = Renderer::new(self.sans.with_variations(&[("wght", weight), ("opsz", 17.0)]), settings);
+        match &self.icons {
+            Some(icons) => r.with_fallback(icons.clone()),
+            None => r,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Renderer có bộ nhớ đệm
 // ---------------------------------------------------------------------------
 
-type GlyphKey = (u32, u32, u8);
+/// (font trong danh sách của `Renderer`, glyph, cỡ chữ, phần lẻ vị trí × 4).
+type GlyphKey = (u8, u32, u32, u8);
 
 /// Một glyph đã tô, kèm khoảng tiến đã nắn (nếu hinting có đổi).
 struct GlyphOut {
@@ -155,14 +207,28 @@ struct Placed {
     key: GlyphKey,
 }
 
-/// Bộ render cho một font và một bộ thiết lập, có bộ nhớ đệm nét theo cỡ chữ và glyph đã tô.
-/// Giao diện vẽ lại liên tục nên cần giữ một `Renderer` lâu dài thay vì tạo mới mỗi lần.
+/// Bộ render cho một font (kèm các font dự phòng) và một bộ thiết lập, có bộ nhớ đệm nét theo cỡ
+/// chữ và glyph đã tô. Giao diện vẽ lại liên tục nên cần giữ một `Renderer` lâu dài thay vì tạo mới
+/// mỗi lần.
 pub struct Renderer {
-    font: Font,
+    /// Font chính trước, rồi các font dự phòng.
+    slots: Vec<Slot>,
     settings: Settings,
+    glyphs: HashMap<GlyphKey, GlyphOut>,
+}
+
+/// Một font trong `Renderer`, với bộ dựng nét theo từng cỡ chữ.
+struct Slot {
+    font: Font,
     upem: f32,
     scalers: HashMap<u32, ScalerFont>,
-    glyphs: HashMap<GlyphKey, GlyphOut>,
+}
+
+impl Slot {
+    fn new(font: Font) -> Self {
+        let upem = font.model.units_per_em() as f32;
+        Self { font, upem, scalers: HashMap::new() }
+    }
 }
 
 /// Ảnh độ phủ của một hoặc nhiều dòng chữ, chưa tô màu.
@@ -192,12 +258,18 @@ impl Coverage {
 
 impl Renderer {
     pub fn new(font: Font, settings: Settings) -> Self {
-        let upem = font.model.units_per_em() as f32;
-        Self { font, settings, upem, scalers: HashMap::new(), glyphs: HashMap::new() }
+        Self { slots: vec![Slot::new(font)], settings, glyphs: HashMap::new() }
     }
 
+    /// Thêm font dự phòng: ký tự các font trước không có thì lấy từ font này.
+    pub fn with_fallback(mut self, font: Font) -> Self {
+        self.slots.push(Slot::new(font));
+        self
+    }
+
+    /// Font chính (dùng cho số đo dòng: chân chữ, chiều cao).
     pub fn font(&self) -> &Font {
-        &self.font
+        &self.slots[0].font
     }
 
     pub fn settings(&self) -> Settings {
@@ -206,26 +278,66 @@ impl Renderer {
 
     /// Xoá bộ nhớ đệm (ví dụ khi đổi tỉ lệ màn hình và các cỡ cũ không dùng nữa).
     pub fn clear_cache(&mut self) {
-        self.scalers.clear();
+        self.slots.iter_mut().for_each(|s| s.scalers.clear());
         self.glyphs.clear();
     }
 
-    fn glyph(&mut self, size: f32, glyph: u32, frac: f32) -> &GlyphOut {
-        let Renderer { font, settings, scalers, glyphs, .. } = self;
+    fn glyph(&mut self, slot: usize, size: f32, glyph: u32, frac: f32) -> &GlyphOut {
+        let Renderer { slots, settings, glyphs } = self;
         let size_key = size.to_bits();
-        let key = (glyph, size_key, (frac * 4.0).round() as u8);
+        let key = (slot as u8, glyph, size_key, (frac * 4.0).round() as u8);
         glyphs.entry(key).or_insert_with(|| {
+            let Slot { font, scalers, .. } = &mut slots[slot];
             let scaler = scalers.entry(size_key).or_insert_with(|| make_scaler(font, size, settings));
             raster_glyph(scaler, glyph, frac, settings)
         })
     }
 
+    /// Chia dòng thành các đoạn liền nhau cùng một font: mỗi ký tự lấy font đầu tiên có nó (font
+    /// chính được ưu tiên, nên chữ số sau một biểu tượng vẫn về font chính); không font nào có thì
+    /// font chính. Khoảng trắng đi theo đoạn đang có.
+    fn runs<'t>(&self, text: &'t str) -> Vec<(usize, &'t str)> {
+        if self.slots.len() == 1 {
+            return vec![(0, text)];
+        }
+        let maps: Vec<_> = self.slots.iter().map(|s| s.font.model.charmap()).collect();
+        let has = |slot: usize, ch: char| maps[slot].map_unicode(ch as u32).is_some();
+        let mut runs = Vec::new();
+        let mut cur: Option<(usize, usize)> = None; // (font, byte bắt đầu)
+        for (i, ch) in text.char_indices() {
+            if cur.is_some() && (ch.is_whitespace() || ch.is_control()) {
+                continue;
+            }
+            let slot = (0..self.slots.len()).find(|&k| has(k, ch)).unwrap_or(0);
+            match cur {
+                Some((cs, _)) if cs == slot => {}
+                Some((cs, start)) => {
+                    runs.push((cs, &text[start..i]));
+                    cur = Some((slot, i));
+                }
+                None => cur = Some((slot, i)),
+            }
+        }
+        if let Some((slot, start)) = cur {
+            runs.push((slot, &text[start..]));
+        }
+        runs
+    }
+
     /// Đặt các glyph của một dòng bắt đầu từ `x`, chân chữ tại `baseline`. Trả về bề rộng dòng.
     fn place_line(&mut self, text: &str, size: f32, x: f32, baseline: f32, out: &mut Vec<Placed>) -> f32 {
-        let s = self.settings;
-        let scale = size / self.upem;
         let mut pen = x;
-        for g in shape(&self.font, text) {
+        for (slot, run) in self.runs(text) {
+            pen = self.place_run(slot, run, size, pen, baseline, out);
+        }
+        pen - x
+    }
+
+    /// Đặt một đoạn chữ cùng font `slot` từ `pen`; trả về vị trí bút sau đoạn.
+    fn place_run(&mut self, slot: usize, text: &str, size: f32, mut pen: f32, baseline: f32, out: &mut Vec<Placed>) -> f32 {
+        let s = self.settings;
+        let scale = size / self.slots[slot].upem;
+        for g in shape(&self.slots[slot].font, text) {
             let gx = pen + g.x_offset * scale;
             let gy = baseline - g.y_offset * scale;
             let (ix, frac) = if s.subpixel_positioning {
@@ -236,10 +348,10 @@ impl Renderer {
             };
             // frac = 1.0 nghĩa là sang hẳn điểm ảnh kế tiếp.
             let (ix, frac) = if frac >= 1.0 { (ix + 1.0, 0.0) } else { (ix, frac) };
-            let out_glyph = self.glyph(size, g.glyph, frac);
+            let out_glyph = self.glyph(slot, size, g.glyph, frac);
             let hinted = out_glyph.hinted_advance;
             if out_glyph.mask.is_some() {
-                out.push(Placed { x: ix as i32, y: gy.round() as i32, key: (g.glyph, size.to_bits(), (frac * 4.0) as u8) });
+                out.push(Placed { x: ix as i32, y: gy.round() as i32, key: (slot as u8, g.glyph, size.to_bits(), (frac * 4.0) as u8) });
             }
             let adv = g.x_advance * scale;
             pen += match (s.subpixel_positioning, s.hinting) {
@@ -250,7 +362,7 @@ impl Renderer {
                 (false, _) => adv.round(),
             };
         }
-        pen - x
+        pen
     }
 
     /// Bề rộng một dòng chữ ở cỡ `size`, tính bằng điểm ảnh.
@@ -301,7 +413,7 @@ impl Renderer {
     /// Render các dòng chữ thành ảnh độ phủ. `line_height` là khoảng cách giữa hai chân chữ.
     /// Khử răng cưa luôn là xám ở đây (ảnh độ phủ chỉ có một kênh).
     pub fn render_lines(&mut self, lines: &[String], size: f32, line_height: f32) -> Coverage {
-        let lm = self.font.line_metrics(size);
+        let lm = self.font().line_metrics(size);
         let half_leading = ((line_height - (lm.ascent + lm.descent)) / 2.0).max(0.0);
         let mut placed = Vec::new();
         let mut max_w: f32 = 0.0;
@@ -747,6 +859,33 @@ mod tests {
         ]
         .iter()
         .find_map(|p| Font::from_file(p, 0).ok().flatten())
+    }
+
+    #[test]
+    fn variable_weight_and_fallback_font() {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let (Some(sans), Some(icons)) = (
+            Font::from_file("/System/Library/Fonts/SFNS.ttf", 0).ok().flatten(),
+            Font::from_file(format!("{home}/Library/Fonts/RobotoMonoNerdFont-Regular.ttf"), 0).ok().flatten(),
+        ) else {
+            return; // máy không có hai font này
+        };
+        let s = Settings::RECOMMENDED;
+        // Font biến thiên: bản đậm rộng hơn bản thường.
+        let regular = sans.with_variations(&[("wght", 400.0)]);
+        let bold = sans.with_variations(&[("wght", 700.0)]);
+        let w_regular = Renderer::new(regular.clone(), s).measure("Background apps", 14.0);
+        let w_bold = Renderer::new(bold, s).measure("Background apps", 14.0);
+        assert!(w_bold > w_regular + 1.0, "đậm {w_bold} / thường {w_regular}");
+        // Biểu tượng Nerd Font: font chữ không có, font dự phòng có.
+        let speaker = '\u{f028}';
+        assert!(!regular.has_char(speaker) && icons.has_char(speaker));
+        let mut r = Renderer::new(regular, s).with_fallback(icons);
+        assert_eq!(r.runs("Vol \u{f028} 50%").iter().map(|(slot, t)| (*slot, *t)).collect::<Vec<_>>(), [(0, "Vol "), (1, "\u{f028} "), (0, "50%")]);
+        assert_eq!(r.runs("Tiếng Việt").len(), 1, "dấu tiếng Việt đi cùng chữ gốc");
+        let mut c = Canvas::new(80, 30, [0, 0, 0]);
+        let w = c.draw_text_with(&mut r, &speaker.to_string(), 16.0, 4.0, 22.0, [255, 255, 255]);
+        assert!(w > 4.0 && c.pixels.iter().any(|&p| p > 128), "biểu tượng được vẽ từ font dự phòng");
     }
 
     #[test]

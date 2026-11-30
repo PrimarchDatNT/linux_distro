@@ -188,6 +188,8 @@ struct Bar {
     icon_finder: Option<IconFinder>,
     /// Phần lẻ của lần cuộn bàn di chuột trên menu.
     menu_scroll: f64,
+    /// Tên app theo mã, cho tab cửa sổ (đọc lúc bar mở và mỗi lần mở menu ứng dụng).
+    app_names: HashMap<String, String>,
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -274,6 +276,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         app_icons: HashMap::new(),
         icon_finder: None,
         menu_scroll: 0.0,
+        app_names: desktop::name_map(&desktop::load_all()),
     };
 
     if let Some(channel) = channel {
@@ -447,6 +450,7 @@ impl Bar {
             system: &self.system,
             panel_open: self.panel.is_some(),
             tray: &self.tray_items,
+            names: &self.app_names,
         };
         let (canvas, regions) = draw::draw(&mut self.fonts, &frame, self.width, self.scale);
         self.regions = regions;
@@ -743,6 +747,7 @@ impl Bar {
         }
         self.close_panel();
         self.apps = desktop::load_all();
+        self.app_names = desktop::name_map(&self.apps);
         self.app_counts = desktop::load_counts();
         self.menu = Launcher::default();
         self.menu.refresh(&self.apps, &self.app_counts);

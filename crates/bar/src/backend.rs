@@ -75,11 +75,11 @@ fn busy_text(a: &Action, sys: &System) -> Option<String> {
             .map_or(mac.to_string(), |d| d.name.clone())
     };
     Some(match a {
-        Action::ConnectWifi { ssid, .. } => format!("Đang kết nối tới {ssid}…"),
-        Action::ScanWifi => "Đang tìm mạng…".into(),
-        Action::ConnectBt(mac) => format!("Đang kết nối {}…", bt_name(mac)),
-        Action::PairBt(mac) => format!("Đang ghép đôi {}…", bt_name(mac)),
-        Action::DisconnectBt(mac) => format!("Đang ngắt {}…", bt_name(mac)),
+        Action::ConnectWifi { ssid, .. } => format!("Connecting to {ssid}…"),
+        Action::ScanWifi => "Scanning for networks…".into(),
+        Action::ConnectBt(mac) => format!("Connecting {}…", bt_name(mac)),
+        Action::PairBt(mac) => format!("Pairing {}…", bt_name(mac)),
+        Action::DisconnectBt(mac) => format!("Disconnecting {}…", bt_name(mac)),
         _ => return None,
     })
 }
@@ -125,11 +125,11 @@ fn output(cmd: &str, args: &[&str]) -> Option<String> {
 /// Chạy một việc; `Err` là câu báo lỗi cho người dùng.
 fn exec(cmd: &str, args: &[&str], timeout: Duration) -> Result<(), String> {
     match run(cmd, args, timeout) {
-        None => Err(format!("Không chạy được {cmd} (chưa cài, hoặc quá lâu không xong)")),
+        None => Err(format!("Could not run {cmd} (not installed, or it took too long)")),
         Some((true, ..)) => Ok(()),
         Some((false, out, err)) => {
             let text = if err.trim().is_empty() { out } else { err };
-            Err(text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Không thành công").to_string())
+            Err(text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Failed").to_string())
         }
     }
 }
@@ -260,7 +260,7 @@ impl Real {
                 };
                 result.map_err(|e| {
                     if e.contains("Secrets were required") || e.contains("802-1X") || e.contains("(7)") {
-                        "Sai mật khẩu, hoặc mạng cần mật khẩu".to_string()
+                        "Wrong password, or the network needs one".to_string()
                     } else {
                         e
                     }
@@ -352,7 +352,7 @@ fn backlight() -> Option<(String, u64, u64)> {
 }
 
 fn set_brightness(v: f32) -> Result<(), String> {
-    let Some((name, _, max)) = backlight() else { return Err("Màn hình này không chỉnh được độ sáng".into()) };
+    let Some((name, _, max)) = backlight() else { return Err("This screen's brightness can't be adjusted".into()) };
     // Ít nhất một mức thật, không bao giờ 0: có màn hình laptop tắt hẳn đèn nền ở mức 0 (như KDE
     // PowerDevil, backlightbrightness.cpp).
     let value = (v.clamp(0.0, 1.0) * max as f32).round().max(1.0) as u64;
@@ -425,7 +425,7 @@ impl Fake {
                 if let Some(w) = s.wifi.as_mut() {
                     let needs = w.networks.iter().find(|n| n.ssid == ssid).is_some_and(|n| n.secure && !n.saved);
                     if needs && password.as_deref().is_none_or(|p| p.len() < 8 || p == "sai-mat-khau") {
-                        s.message = Some(("Sai mật khẩu, hoặc mạng cần mật khẩu".into(), true));
+                        s.message = Some(("Wrong password, or the network needs one".into(), true));
                         return;
                     }
                     for n in &mut w.networks {
@@ -493,7 +493,7 @@ impl Fake {
             }
             Action::SetBrightness(v) => s.brightness = Some(v.clamp(0.0, 1.0)),
             Action::Suspend | Action::Reboot | Action::PowerOff => {
-                s.message = Some((format!("Chế độ thử: bỏ qua {a:?}"), false));
+                s.message = Some((format!("Test mode: skipped {a:?}"), false));
             }
         }
     }

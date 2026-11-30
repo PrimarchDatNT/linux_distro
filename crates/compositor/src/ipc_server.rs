@@ -10,6 +10,7 @@ use ipc::{Command, State, WindowInfo};
 use layout::WinId;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode as LoopMode, PostAction};
+use smithay::reexports::wayland_server::Resource;
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
 
@@ -101,10 +102,14 @@ impl Comp {
     /// Trạng thái gửi cho thanh bar.
     pub fn ipc_state(&self) -> State {
         let info = |id: WinId, desk: u8| {
-            let (title, app_id) = self
-                .desks
-                .window(id)
-                .and_then(|w| w.toplevel())
+            let toplevel = self.desks.window(id).and_then(|w| w.toplevel().cloned());
+            let pid = toplevel
+                .as_ref()
+                .and_then(|t| t.wl_surface().client())
+                .and_then(|c| c.get_credentials(&self.display_handle).ok())
+                .map(|c| c.pid as u32);
+            let (title, app_id) = toplevel
+                .as_ref()
                 .map(|t| {
                     with_states(t.wl_surface(), |states| {
                         states
@@ -119,7 +124,7 @@ impl Comp {
                 })
                 .unwrap_or_default();
             let minimized = self.desks.floating.is_minimized(id);
-            WindowInfo { id, title, app_id, desk, minimized }
+            WindowInfo { id, title, app_id, desk, minimized, pid }
         };
         let mut windows: Vec<WindowInfo> = self.desks.tabs.list().iter().map(|&id| info(id, 1)).collect();
         windows.extend(self.desks.tree.windows().into_iter().map(|id| info(id, 2)));
@@ -168,6 +173,8 @@ impl Comp {
                 if terminal {
                     crate::input::spawn_terminal_with(self.config.terminal.as_deref(), &["-e", "sh", "-c", &command]);
                 } else {
+                    // Konsole mở từ menu ứng dụng cũng gọn như Super+Enter: ẩn thanh menu, thanh công cụ.
+                    let command = crate::apps::launch_command(&command);
                     let mut cmd = std::process::Command::new("sh");
                     cmd.args(["-c", &command]);
                     if let Some(home) = std::env::var_os("HOME") {

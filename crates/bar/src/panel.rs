@@ -43,6 +43,9 @@ const I_REFRESH: &str = "\u{f021}";
 const I_SEARCH: &str = "\u{f002}";
 const I_SUN: &str = "\u{f05a8}";
 const I_BOLT: &str = "\u{f0e7}";
+const MONTHS: [&str; 12] = [
+    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+];
 
 /// Trang đang xem.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -85,9 +88,9 @@ impl Power {
 
     fn confirm_text(self) -> &'static str {
         match self {
-            Power::Logout => "Bấm lần nữa để đăng xuất",
-            Power::Reboot => "Bấm lần nữa để khởi động lại",
-            _ => "Bấm lần nữa để tắt máy",
+            Power::Logout => "Click again to log out",
+            Power::Reboot => "Click again to restart",
+            _ => "Click again to shut down",
         }
     }
 }
@@ -116,7 +119,7 @@ pub enum PanelHit {
     PasswordConnect,
     PasswordCancel,
     Device(usize),
-    /// Một app trong mục "Ứng dụng chạy nền" (chỉ số trong danh sách khay).
+    /// Một app trong mục "Background apps" (chỉ số trong danh sách khay).
     TrayItem(usize),
     /// Một mục trong menu của app.
     MenuItem(i32),
@@ -402,19 +405,19 @@ fn main_page(
     // Hai ô Wi-Fi và Bluetooth.
     let tw = (WIDTH - 2.0 * PAD - 10.0) / 2.0;
     let wifi_sub = match &sys.wifi {
-        None => "Không có".to_string(),
-        Some(w) if !w.enabled => "Đang tắt".into(),
-        Some(w) => w.active().map_or("Chưa kết nối".into(), |n| n.ssid.clone()),
+        None => "Unavailable".to_string(),
+        Some(w) if !w.enabled => "Off".into(),
+        Some(w) => w.active().map_or("Not connected".into(), |n| n.ssid.clone()),
     };
     let wifi_icon = sys.wifi.as_ref().and_then(|w| w.active()).map_or(I_WIFI, |n| wifi_icon(n.signal));
     let wifi_on = sys.wifi.as_ref().is_some_and(|w| w.enabled);
     tile(p, r, b, PAD, y, tw, wifi_icon, "Wi-Fi", &wifi_sub, wifi_on, sys.wifi.is_some(), PanelHit::WifiToggle, PanelHit::WifiOpen);
     let bt_sub = match &sys.bluetooth {
-        None => "Không có".to_string(),
-        Some(bt) if !bt.powered => "Đang tắt".into(),
+        None => "Unavailable".to_string(),
+        Some(bt) if !bt.powered => "Off".into(),
         Some(bt) => {
             let names: Vec<&str> = bt.connected().map(|d| d.name.as_str()).collect();
-            if names.is_empty() { "Đang bật".into() } else { names.join(", ") }
+            if names.is_empty() { "On".into() } else { names.join(", ") }
         }
     };
     let bt_on = sys.bluetooth.as_ref().is_some_and(|b| b.powered);
@@ -442,11 +445,11 @@ fn main_page(
             x += p.text(r, I_BOLT, 12.0, x, base, ACCENT) + 6.0;
         }
         let text = if bat.full {
-            "Đã sạc đầy".to_string()
+            "Fully charged".to_string()
         } else if bat.charging {
-            format!("{}% · Đang sạc", bat.percent)
+            format!("{}% · Charging", bat.percent)
         } else {
-            format!("Còn {}%", bat.percent)
+            format!("{}% remaining", bat.percent)
         };
         let base = p.mid(r, 12.0, cy);
         p.text(r, &text, 12.0, x, base, MUTED);
@@ -643,7 +646,7 @@ fn slider(p: &mut Painter, r: &mut Renderer, y: f32, icon: &str, value: f32, mut
 
 fn calendar(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, y: f32, ui: &Ui, today: NaiveDate) -> f32 {
     let (year, month) = shifted_month(today, ui.month);
-    let title = format!("Tháng {month}, {year}");
+    let title = format!("{} {year}", MONTHS[month as usize - 1]);
     let tw = p.measure(b, &title, 13.0);
     let title_color = if p.hovered(PanelHit::MonthToday) { ACCENT } else { FG };
     let base = p.mid(b, 13.0, y + 14.0);
@@ -660,7 +663,7 @@ fn calendar(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, y: f32, ui: &Ui
     }
     let y = y + 34.0;
     let cw = (WIDTH - 2.0 * PAD) / 7.0;
-    for (i, name) in ["T2", "T3", "T4", "T5", "T6", "T7", "CN"].iter().enumerate() {
+    for (i, name) in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].iter().enumerate() {
         p.centered(r, name, 11.0, PAD + cw * (i as f32 + 0.5), y + 9.0, DIM);
     }
     let y = y + 24.0;
@@ -712,10 +715,10 @@ fn header(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, title: &str, on: 
     y + 32.0 + 10.0
 }
 
-/// Mục "Ứng dụng chạy nền": lưới hai cột, mỗi ô một app (biểu tượng + tên).
+/// Mục "Background apps": lưới hai cột, mỗi ô một app (biểu tượng + tên).
 fn tray_section(p: &mut Painter, r: &mut Renderer, y: f32, tray: &[TrayItem]) -> f32 {
     let base = p.mid(r, 11.0, y + 8.0);
-    p.text(r, "Ứng dụng chạy nền", 11.0, PAD + 2.0, base, DIM);
+    p.text(r, "Background apps", 11.0, PAD + 2.0, base, DIM);
     let mut y = y + 22.0;
     let cw = (WIDTH - 2.0 * PAD - 8.0) / 2.0;
     let ch = 36.0;
@@ -744,7 +747,7 @@ fn tray_section(p: &mut Painter, r: &mut Renderer, y: f32, tray: &[TrayItem]) ->
 /// Trang menu của một app trong khay.
 fn tray_page(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, tray: &[TrayItem], menu: Option<&[MenuItem]>, ui: &Ui) -> f32 {
     let item = ui.tray_key.as_ref().and_then(|k| tray.iter().find(|t| t.key == *k));
-    let title = item.map_or("Ứng dụng", |t| t.name());
+    let title = item.map_or("App", |t| t.name());
     // Đầu trang: nút quay lại, biểu tượng và tên app.
     let y = PAD - 2.0;
     if p.hovered(PanelHit::Back) {
@@ -764,12 +767,12 @@ fn tray_page(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, tray: &[TrayIt
     let mut y = y + 42.0;
 
     let Some(menu) = menu else {
-        p.centered(r, "Đang tải menu…", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
+        p.centered(r, "Loading menu…", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
         return y + 44.0 + PAD;
     };
     let items: Vec<&MenuItem> = submenu(menu, &ui.menu_path).iter().filter(|m| m.visible).collect();
     if items.iter().all(|m| m.separator) {
-        p.centered(r, "Ứng dụng này không có menu", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
+        p.centered(r, "This app has no menu", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
         return y + 44.0 + PAD;
     }
     for m in items {
@@ -808,16 +811,16 @@ fn tray_page(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, tray: &[TrayIt
 fn wifi_page(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, sys: &System, ui: &Ui) -> f32 {
     let Some(wifi) = &sys.wifi else {
         let mut y = header(p, r, b, "Wi-Fi", false, I_REFRESH, false);
-        p.centered(r, "Máy này không có Wi-Fi (hoặc thiếu NetworkManager)", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
+        p.centered(r, "No Wi-Fi adapter (or NetworkManager is missing)", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
         y += 44.0;
         return y + PAD;
     };
     let mut y = header(p, r, b, "Wi-Fi", wifi.enabled, I_REFRESH, false);
     if !wifi.enabled {
-        p.centered(r, "Wi-Fi đang tắt", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
+        p.centered(r, "Wi-Fi is off", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
         y += 44.0;
     } else if wifi.networks.is_empty() {
-        p.centered(r, "Không tìm thấy mạng nào", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
+        p.centered(r, "No networks found", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
         y += 44.0;
     } else {
         for (i, net) in wifi.networks.iter().take(10).enumerate() {
@@ -862,7 +865,7 @@ fn network_row(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, y: f32, i: u
         p.rect(fx, y, fw, 34.0, 8.0, FIELD);
         if *typed == 0 {
             let base = p.mid(r, 12.0, y + 17.0);
-            p.text(r, "Mật khẩu", 12.0, fx + 10.0, base, DIM);
+            p.text(r, "Password", 12.0, fx + 10.0, base, DIM);
         } else {
             let n = (*typed).min(((fw - 30.0) / 11.0) as usize);
             for j in 0..n {
@@ -874,8 +877,8 @@ fn network_row(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, y: f32, i: u
         p.rect(caret_x, y + 8.0, 1.5, 18.0, 0.0, ACCENT);
         let bx = fx + fw + 6.0;
         for (hit, label, bg, fg, x) in [
-            (PanelHit::PasswordConnect, "Kết nối", ACCENT, ON_ACCENT, bx),
-            (PanelHit::PasswordCancel, "Huỷ", if p.hovered(PanelHit::PasswordCancel) { TILE_HOVER } else { [0x3a, 0x3a, 0x3a] }, FG, bx + bw + 6.0),
+            (PanelHit::PasswordConnect, "Connect", ACCENT, ON_ACCENT, bx),
+            (PanelHit::PasswordCancel, "Cancel", if p.hovered(PanelHit::PasswordCancel) { TILE_HOVER } else { [0x3a, 0x3a, 0x3a] }, FG, bx + bw + 6.0),
         ] {
             p.rect(x, y, bw, 34.0, 8.0, bg);
             p.centered(b, label, 12.0, x + bw / 2.0, y + 17.0, fg);
@@ -890,23 +893,23 @@ fn bt_page(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, sys: &System, ui
     let _ = ui;
     let Some(bt) = &sys.bluetooth else {
         let mut y = header(p, r, b, "Bluetooth", false, I_SEARCH, false);
-        p.centered(r, "Máy này không có Bluetooth", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
+        p.centered(r, "No Bluetooth adapter", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
         y += 44.0;
         return y + PAD;
     };
     let mut y = header(p, r, b, "Bluetooth", bt.powered, I_SEARCH, bt.scanning);
     if !bt.powered {
-        p.centered(r, "Bluetooth đang tắt", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
+        p.centered(r, "Bluetooth is off", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
         y += 44.0;
     } else {
         let paired: Vec<(usize, &BtDevice)> = bt.devices.iter().enumerate().filter(|(_, d)| d.paired).collect();
         let fresh: Vec<(usize, &BtDevice)> = bt.devices.iter().enumerate().filter(|(_, d)| !d.paired).collect();
         if paired.is_empty() && fresh.is_empty() {
-            let text = if bt.scanning { "Đang tìm thiết bị…" } else { "Chưa có thiết bị nào. Bấm kính lúp để tìm." };
+            let text = if bt.scanning { "Searching for devices…" } else { "No devices yet. Click the magnifier to search." };
             p.centered(r, text, 12.0, WIDTH / 2.0, y + 20.0, MUTED);
             y += 44.0;
         }
-        for (title, list) in [("Thiết bị của bạn", paired), ("Thiết bị mới", fresh)] {
+        for (title, list) in [("My devices", paired), ("New devices", fresh)] {
             if list.is_empty() {
                 continue;
             }
@@ -919,7 +922,7 @@ fn bt_page(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, sys: &System, ui
             y += 4.0;
         }
         if bt.scanning && !bt.devices.iter().all(|d| d.paired) {
-            p.centered(r, "Đang tìm thiết bị…", 11.0, WIDTH / 2.0, y + 10.0, MUTED);
+            p.centered(r, "Searching for devices…", 11.0, WIDTH / 2.0, y + 10.0, MUTED);
             y += 22.0;
         }
     }
@@ -936,9 +939,9 @@ fn device_row(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, y: f32, i: us
     let cy = y + h / 2.0;
     p.centered(r, device_icon(d), 15.0, PAD + 10.0, cy, if d.connected { ACCENT } else { FG });
     let state = match (d.paired, d.connected) {
-        (_, true) => ("Đã kết nối", ACCENT),
-        (true, false) => ("Chưa kết nối", DIM),
-        (false, false) => ("Ghép đôi", MUTED),
+        (_, true) => ("Connected", ACCENT),
+        (true, false) => ("Not connected", DIM),
+        (false, false) => ("Pair", MUTED),
     };
     let sw = p.measure(r, state.0, 11.0);
     p.right(r, state.0, 11.0, WIDTH - PAD - 2.0, cy, state.1);

@@ -22,12 +22,15 @@ fn clock() -> String {
     Local::now().format("%H:%M").to_string()
 }
 
-/// Ví dụ "Thứ Hai, 30 tháng 11".
+/// Ví dụ "Monday, November 30" (giao diện DE dùng tiếng Anh).
 fn date() -> String {
     let now = Local::now();
-    const DAYS: [&str; 7] = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"];
+    const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    const MONTHS: [&str; 12] = [
+        "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+    ];
     let day = DAYS[now.weekday().num_days_from_monday() as usize];
-    format!("{day}, {} tháng {}", now.day(), now.month())
+    format!("{day}, {} {}", MONTHS[now.month0() as usize], now.day())
 }
 
 /// Tên đăng nhập (để kiểm tra mật khẩu) và tên hiển thị (họ tên trong /etc/passwd nếu có).
@@ -60,7 +63,7 @@ fn preview(path: &str, width: u32, height: u32, scale: f32, state: &str) {
         "idle" => (draw::Status::Idle, 0),
         "typing" => (draw::Status::Typing, 9),
         "checking" => (draw::Status::Checking, 9),
-        "wrong" => (draw::Status::Wrong { attempts: 2, message: "Sai mật khẩu".into() }, 0),
+        "wrong" => (draw::Status::Wrong { attempts: 2, message: "Wrong password".into() }, 0),
         other => {
             eprintln!("--state cần idle, typing, checking hoặc wrong, nhận được {other}");
             std::process::exit(2);
@@ -149,15 +152,15 @@ fn read_hidden_line() -> String {
 #[cfg(target_os = "linux")]
 fn check_password() {
     let (login, _) = current_user();
-    eprint!("Mật khẩu của {login} (không hiện khi gõ): ");
+    eprint!("Password for {login} (hidden): ");
     let mut password = read_hidden_line();
     let result = pam::authenticate(&login, &password);
     // An toàn: ghi đè các byte hiện có bằng 0, chuỗi vẫn là UTF-8 hợp lệ.
     pam::wipe(unsafe { password.as_bytes_mut() });
     match result {
-        Ok(()) => println!("Đúng mật khẩu: màn khoá sẽ mở được."),
+        Ok(()) => println!("Correct password: the lock screen will unlock."),
         Err(e) => {
-            println!("Không mở được: {e}");
+            println!("Could not unlock: {e}");
             std::process::exit(1);
         }
     }

@@ -6,7 +6,9 @@ Distro nhẹ dựa trên CachyOS, phần riêng là giao diện: một thanh bar
 - **Desktop 2**: một vùng cố định tự chia ô cho cửa sổ mới, kéo khe giữa hai ô để chỉnh tỉ lệ.
 - **Desktop 3**: cửa sổ tự do, kéo thả chồng lên nhau như KDE.
 
-Giao diện dùng bảng màu "Materia Manjaro" (giống Ghostty) và font RobotoMono Nerd Font.
+Giao diện dùng bảng màu "Materia Manjaro" (giống Ghostty); chữ là Google Sans (giấy phép OFL, gói của
+distro cài kèm), biểu tượng lấy từ RobotoMono Nerd Font; chữ trên giao diện bằng tiếng Anh (README và
+chú thích trong code vẫn tiếng Việt).
 
 ## Cấu trúc
 
@@ -65,7 +67,7 @@ và chọn phiên linux-distro. Cũng có thể thử phiên thật từ TTY: `C
 `linux-distro-session`.
 
 **Thử khoá màn hình an toàn:** chạy `linux-distro-lock --check` trong terminal, gõ mật khẩu. Ra
-"Đúng mật khẩu" thì màn khoá chắc chắn mở được. Sau đó thử khoá trong bản chạy lồng (`Alt+L`): có
+"Correct password" thì màn khoá chắc chắn mở được. Sau đó thử khoá trong bản chạy lồng (`Alt+L`): có
 kẹt thì chỉ cần đóng cửa sổ đó.
 
 **Card NVIDIA (driver độc quyền):** cần bật kernel mode setting, `nvidia-drm.modeset=1` (CachyOS
@@ -142,10 +144,10 @@ terminal. Tìm mờ dùng thư viện nucleo-matcher (cách chấm điểm của
 - `Esc` để lùi một trang hay đóng bảng, bấm ra ngoài bảng cũng đóng.
 
 Bảng dùng công cụ có sẵn trên CachyOS: `nmcli` (NetworkManager), `bluetoothctl` (bluez-utils),
-`wpctl` (wireplumber), logind. Máy thiếu thứ gì thì ô đó ghi "Không có".
+`wpctl` (wireplumber), logind. Máy thiếu thứ gì thì ô đó ghi "Unavailable".
 
 **Khay ứng dụng chạy nền.** App chạy nền (Discord, Steam, Telegram, fcitx5, nm-applet…) hiện biểu
-tượng trên thanh bar, bên trái nút `+`, và trong mục "Ứng dụng chạy nền" của trung tâm điều khiển:
+tượng trên thanh bar, bên trái nút `+`, và trong mục "Background apps" của trung tâm điều khiển:
 
 - bấm trái: mở cửa sổ của app (app chỉ có menu thì mở menu);
 - bấm phải: menu của app hiện ngay trong trung tâm điều khiển (mục có dấu tích, nút chọn, menu con,
@@ -267,7 +269,8 @@ cargo run -p compositor -- -c foot              # mở sẵn một app
 cargo run -p compositor -- --no-bar             # không mở thanh bar
 ```
 
-Thanh bar: bấm nút 1/2/3 để chuyển desktop, bấm tab để chọn cửa sổ, bấm biểu tượng đóng trên tab,
+Thanh bar: bấm nút 1/2/3 để chuyển desktop, bấm tab để chọn cửa sổ (tab ghi tên app và PID, không
+ghi tiêu đề cửa sổ cho gọn), bấm biểu tượng đóng trên tab,
 bấm `+` để mở terminal.
 
 Phím tắt (giữ phím chính): `1`/`2`/`3` chuyển desktop, `Shift+1/2/3` chuyển cửa sổ sang desktop

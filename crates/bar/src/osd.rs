@@ -47,19 +47,19 @@ pub enum Osd {
 
 impl Osd {
     pub fn no_audio() -> Self {
-        Osd::Unavailable { icon: "\u{f075f}", text: "Không có âm thanh" }
+        Osd::Unavailable { icon: "\u{f075f}", text: "No audio device" }
     }
 
     pub fn no_mic() -> Self {
-        Osd::Unavailable { icon: I_MIC_OFF, text: "Không có micro" }
+        Osd::Unavailable { icon: I_MIC_OFF, text: "No microphone" }
     }
 
     pub fn no_backlight() -> Self {
-        Osd::Unavailable { icon: I_SUN, text: "Không chỉnh được độ sáng" }
+        Osd::Unavailable { icon: I_SUN, text: "Brightness not adjustable" }
     }
 
     pub fn no_player() -> Self {
-        Osd::Unavailable { icon: I_MUSIC, text: "Không có trình phát nhạc" }
+        Osd::Unavailable { icon: I_MUSIC, text: "No media player" }
     }
 }
 
@@ -121,11 +121,11 @@ pub fn draw(fonts: &mut Fonts, osd: &Osd, k: f32) -> Canvas {
     }
     let (icon, level, muted, text): (&str, Option<f32>, bool, Option<String>) = match osd {
         // Tắt tiếng: chỉ chữ, không có thanh mức (như KDE).
-        Osd::Volume { level, muted: true } => (volume_icon(*level, true), None, true, Some("Đã tắt tiếng".into())),
+        Osd::Volume { level, muted: true } => (volume_icon(*level, true), None, true, Some("Muted".into())),
         Osd::Volume { level, muted: false } => (volume_icon(*level, false), Some(*level), false, None),
         Osd::Brightness { level } => (I_SUN, Some(*level), false, None),
-        Osd::Mic { muted: true } => (I_MIC_OFF, None, true, Some("Đã tắt micro".into())),
-        Osd::Mic { muted: false } => (I_MIC, None, false, Some("Đã bật micro".into())),
+        Osd::Mic { muted: true } => (I_MIC_OFF, None, true, Some("Microphone muted".into())),
+        Osd::Mic { muted: false } => (I_MIC, None, false, Some("Microphone on".into())),
         Osd::Unavailable { icon, text } => (icon, None, true, Some((*text).into())),
         Osd::Media { .. } => unreachable!("vẽ ở trên"),
     };

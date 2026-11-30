@@ -126,7 +126,7 @@ pub fn draw(fonts: &mut Fonts, apps: &[App], l: &Launcher, icons: &HashMap<Strin
     let tx = fx + 44.0;
     if l.query.is_empty() {
         c.fill_round_rect(tx * k, (cy - 10.0) * k, 2.0 * k, 20.0 * k, 1.0 * k, ACCENT);
-        text(&mut c, r, "Tìm ứng dụng…", 15.0, tx + 6.0, cy, DIM, k);
+        text(&mut c, r, "Search apps…", 15.0, tx + 6.0, cy, DIM, k);
     } else {
         let shown = fit(r, &l.query, 15.0, fw - 60.0, k);
         let w = text(&mut c, r, &shown, 15.0, tx, cy, FG, k);
@@ -134,7 +134,7 @@ pub fn draw(fonts: &mut Fonts, apps: &[App], l: &Launcher, icons: &HashMap<Strin
     }
     // Danh sách.
     if l.results.is_empty() {
-        let msg = "Không tìm thấy ứng dụng nào";
+        let msg = "No apps found";
         let w = r.measure(msg, 13.0 * k) / k;
         text(&mut c, r, msg, 13.0, (WIDTH - w) / 2.0, LIST_Y + ROWS as f32 * ROW_H / 2.0, MUTED, k);
         return c;

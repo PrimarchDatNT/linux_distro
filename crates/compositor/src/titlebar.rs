@@ -65,7 +65,12 @@ pub struct Fonts {
 }
 
 impl Fonts {
+    /// Google Sans cho tên cửa sổ (biểu tượng nút lấy từ RobotoMono Nerd Font Propo); chưa có thì
+    /// RobotoMono Nerd Font Propo hoặc một font đơn cách thường gặp.
     pub fn load() -> Option<Self> {
+        if let Some(ui) = textrender::UiFonts::find() {
+            return Some(Self { regular: ui.renderer(400.0, Settings::RECOMMENDED) });
+        }
         let font = ["RobotoMonoNerdFontPropo-Regular.ttf", "DejaVuSansMono.ttf", "dejavu/DejaVuSansMono.ttf", "NotoSansMono-Regular.ttf"]
             .iter()
             .find_map(|f| Font::find(f))?;
