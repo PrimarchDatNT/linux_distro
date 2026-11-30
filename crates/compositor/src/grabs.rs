@@ -1,15 +1,17 @@
 #![cfg(target_os = "linux")]
-//! Kéo thả cửa sổ tự do ở Desktop 3: di chuyển và đổi cỡ. Bắt đầu theo hai đường:
+//! Kéo thả cửa sổ tự do ở Desktop 3: di chuyển (có mép dính, kéo chạm mép màn hình để xếp nửa /
+//! một phần tư / phóng to) và đổi cỡ. Bắt đầu theo các đường:
 //!
 //! - Giữ phím chính rồi kéo chuột trái (di chuyển) hoặc chuột phải (đổi cỡ từ góc/mép gần nhất),
 //!   ở bất kỳ đâu trong cửa sổ.
-//! - App tự xin khi người dùng kéo thanh tiêu đề hay mép cửa sổ do app vẽ (GTK, Firefox, foot…).
+//! - App tự xin khi người dùng kéo thanh tiêu đề hay mép cửa sổ do app vẽ (GTK, Firefox…).
+//! - Kéo thanh tiêu đề hay mép do compositor vẽ (decor.rs).
 //!
 //! Trong lúc kéo, chuột không đi vào app nào; vị trí và cỡ ghi vào `layout::Floating`, rồi
 //! `Comp::arrange` (hẹn ở cuối vòng sự kiện) đặt cửa sổ và báo cỡ cho app. Làm theo khuôn của
 //! smallvil (Smithay).
 
-use layout::{Anchor, Geo, WinId};
+use layout::{Anchor, Geo, Snap, WinId};
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
     GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
@@ -74,13 +76,15 @@ pub struct MoveGrab {
     /// Vị trí con trỏ ứng với góc `initial` của khung.
     origin: Point<f64, Logical>,
     initial: (i32, i32),
-    /// Cửa sổ đang phóng to: chỉ thu về khi con trỏ thật sự kéo đi, để bấm (bấm đúp) thanh tiêu đề
-    /// không làm nó giật.
-    maximized: bool,
+    /// Cửa sổ đang xếp ô (phóng to, nửa màn hình…): chỉ thôi xếp khi con trỏ thật sự kéo đi, để
+    /// bấm (bấm đúp) thanh tiêu đề không làm nó giật.
+    snapped: bool,
 }
 
-/// Kéo xa chừng này pixel thì cửa sổ đang phóng to mới thu về.
-const UNMAXIMIZE_DRAG: f64 = 8.0;
+/// Kéo xa chừng này pixel thì cửa sổ đang xếp ô mới thôi xếp.
+const UNSNAP_DRAG: f64 = 8.0;
+/// Mép cửa sổ dính vào mép màn hình hay mép cửa sổ khác khi kéo tới gần trong chừng này pixel.
+const MAGNET: i32 = 10;
 
 pub struct ResizeGrab {
     start: GrabStartData<Comp>,
@@ -109,17 +113,17 @@ impl Comp {
         Some(GrabStartData { focus: None, button, location: pointer.current_location() })
     }
 
-    /// Bắt đầu kéo di chuyển cửa sổ `id`. Cửa sổ đang phóng to thì thu về cỡ cũ khi bắt đầu kéo đi
+    /// Bắt đầu kéo di chuyển cửa sổ `id`. Cửa sổ đang xếp ô thì về cỡ cũ khi bắt đầu kéo đi
     /// (xem `MoveGrab::motion`).
     pub fn start_move(&mut self, id: WinId, start: GrabStartData<Comp>, serial: Serial) {
         let floating = &mut self.desks.floating;
         floating.raise(id);
-        let maximized = floating.is_maximized(id);
+        let snapped = floating.snap(id).is_some();
         let Some(geo) = floating.geo(id) else { return };
         self.grab_cursor = Some(CursorShape::Move);
         self.update_cursor();
         self.arrange();
-        let grab = MoveGrab { origin: start.location, start, id, initial: (geo.x, geo.y), maximized };
+        let grab = MoveGrab { origin: start.location, start, id, initial: (geo.x, geo.y), snapped };
         if let Some(pointer) = self.seat.get_pointer() {
             pointer.set_grab(self, grab, serial, Focus::Clear);
         }
@@ -131,6 +135,8 @@ impl Comp {
         if floating.is_maximized(id) {
             return; // đang phóng to thì không kéo mép
         }
+        // Đang nửa / một phần tư màn hình: thôi xếp, đổi cỡ từ đúng chỗ đang hiện.
+        floating.unsnap_in_place(id);
         floating.raise(id);
         let Some(geo) = floating.geo(id) else { return };
         let (min, max) = self
@@ -164,6 +170,11 @@ impl Comp {
     fn end_grab(&mut self) {
         if let Some(id) = self.resizing.take() {
             self.desks.floating.end_resize(id);
+        }
+        // Thả chuột khi đang chạm mép màn hình: xếp cửa sổ vào ô đang xem trước.
+        if let Some((id, snap)) = self.snap_preview.take() {
+            let area = float_area(self.usable_rect());
+            self.desks.floating.set_snap(id, Some(snap), area);
         }
         self.grab_cursor = None;
         self.update_cursor();
@@ -252,15 +263,15 @@ impl PointerGrab<Comp> for MoveGrab {
         handle.motion(data, None, event);
         let pos = event.location;
         let area = float_area(data.usable_rect());
-        if self.maximized {
+        if self.snapped {
             let d = pos - self.origin;
-            if d.x.hypot(d.y) < UNMAXIMIZE_DRAG {
+            if d.x.hypot(d.y) < UNSNAP_DRAG {
                 return;
             }
-            self.maximized = false;
+            self.snapped = false;
             let floating = &mut data.desks.floating;
             let before = floating.geo(self.id);
-            floating.set_maximized(self.id, false, area);
+            floating.set_snap(self.id, None, area);
             let target = floating.visible(area).into_iter().find(|p| p.id == self.id).map(|p| p.geo);
             if let (Some(before), Some(target)) = (before, target) {
                 // Giữ con trỏ ở cùng tỉ lệ ngang trên cửa sổ, thanh tiêu đề vẫn dưới con trỏ.
@@ -279,7 +290,11 @@ impl PointerGrab<Comp> for MoveGrab {
         let delta = pos - self.origin;
         let x = (self.initial.0 as f64 + delta.x).round() as i32;
         let y = (self.initial.1 as f64 + delta.y).round() as i32;
-        data.desks.floating.move_to(self.id, x, y, area);
+        let floating = &mut data.desks.floating;
+        let (x, y) = floating.magnet(self.id, x, y, area, MAGNET);
+        floating.move_to(self.id, x, y, area);
+        // Con trỏ chạm mép màn hình: xem trước ô sẽ xếp vào khi thả chuột.
+        data.snap_preview = Snap::at_edge(pos.x, pos.y, area).map(|s| (self.id, s));
         data.arrange_soon();
     }
 

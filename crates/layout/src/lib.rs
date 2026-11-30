@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 mod floating;
-pub use floating::{Anchor, Floating, Geo, Placed};
+pub use floating::{Anchor, Floating, Geo, Placed, Snap};
 
 pub type WinId = u64;
 pub type NodeId = u64;

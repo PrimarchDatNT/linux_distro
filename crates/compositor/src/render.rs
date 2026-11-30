@@ -81,7 +81,11 @@ pub fn scene_elements(
     };
     layer_elements(renderer, upper, &mut elements);
 
-    for window in space.elements().rev() {
+    for (i, window) in space.elements().rev().enumerate() {
+        // Khung xem trước khi kéo chạm mép: ngay dưới cửa sổ trên cùng (cửa sổ đang kéo).
+        if i == 1 {
+            elements.extend(preview_elements(decor, out.loc, scale));
+        }
         let (Some(loc), Some(bbox)) = (space.element_location(window), space.element_bbox(window)) else { continue };
         let deco = decor.frame_for(window);
         let reach = deco.map_or(bbox, |d| bbox.merge(d.frame));
@@ -97,8 +101,24 @@ pub fn scene_elements(
         }
     }
 
+    if space.elements().len() < 2 {
+        elements.extend(preview_elements(decor, out.loc, scale));
+    }
     layer_elements(renderer, lower, &mut elements);
     Ok(elements)
+}
+
+/// Khung xem trước ô sẽ xếp vào: viền xanh, nền xanh mờ.
+fn preview_elements(decor: &Decorations, out_loc: Point<i32, Logical>, scale: f64) -> Vec<OutputElement> {
+    let p = &decor.preview;
+    let Some((fill, lines)) = p.rects() else { return Vec::new() };
+    let solid = |buffer, rect: Rectangle<i32, Logical>| {
+        let at = (rect.loc - out_loc).to_physical_precise_round(scale);
+        OutputElement::Solid(SolidColorRenderElement::from_buffer(buffer, at, scale, 1.0, Kind::Unspecified))
+    };
+    let mut elements: Vec<OutputElement> = p.lines.iter().zip(lines).map(|(b, r)| solid(b, r)).collect();
+    elements.push(solid(&p.fill, fill));
+    elements
 }
 
 /// Thanh tiêu đề và viền của một cửa sổ, `out_loc` là góc màn hình.

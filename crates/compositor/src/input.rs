@@ -30,6 +30,8 @@ pub enum Action {
     Move,
     /// Chuyển cửa sổ đang chọn sang một desktop.
     MoveTo(Desk),
+    /// Desktop 3: xếp cửa sổ đang chọn vào nửa / một phần tư màn hình, phóng to, thôi xếp.
+    Snap(Direction),
     Arrow(Direction),
     Equalize,
     TogglePolicy,
@@ -52,6 +54,7 @@ pub enum Action {
 /// | `W` hoặc `Q` | Đóng cửa sổ đang chọn |
 /// | `M` | Chuyển cửa sổ sang desktop kế tiếp (1 → 2 → 3 → 1) |
 /// | Mũi tên | Desktop 1: tab trước/sau. Desktop 2: chuyển ô. Desktop 3: cửa sổ trước/sau |
+/// | `Shift+mũi tên` | Desktop 3: xếp cửa sổ nửa trái/phải, phóng to, ghép thành một phần tư |
 /// | `R` | Chia đều các ô |
 /// | `P` | Đổi kiểu chia: thông minh / cột chính + phụ |
 /// | `L` | Khoá màn hình |
@@ -81,6 +84,10 @@ fn binding(sym: Option<Keysym>, shift: bool, ctrl: bool) -> Option<Action> {
         keysyms::KEY_p => Action::TogglePolicy,
         keysyms::KEY_l => Action::Lock,
         keysyms::KEY_e if shift => Action::Quit,
+        keysyms::KEY_Left if shift => Action::Snap(Direction::Left),
+        keysyms::KEY_Right if shift => Action::Snap(Direction::Right),
+        keysyms::KEY_Up if shift => Action::Snap(Direction::Up),
+        keysyms::KEY_Down if shift => Action::Snap(Direction::Down),
         keysyms::KEY_Left => Action::Arrow(Direction::Left),
         keysyms::KEY_Right => Action::Arrow(Direction::Right),
         keysyms::KEY_Up => Action::Arrow(Direction::Up),
@@ -208,6 +215,12 @@ impl Comp {
             Action::MoveTo(desk) => {
                 if let Some(id) = self.desks.focused() {
                     self.move_window(id, desk);
+                }
+            }
+            Action::Snap(dir) => {
+                if let Some(id) = self.desks.focused().filter(|&id| self.desks.is_floating(id)) {
+                    let next = layout::Snap::step(self.desks.floating.snap(id), dir);
+                    self.desks.floating.set_snap(id, next, crate::desks::float_area(out));
                 }
             }
             Action::Arrow(dir) => self.desks.arrow(dir, out),

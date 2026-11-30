@@ -121,6 +121,8 @@ pub struct Comp {
     pub grab_cursor: Option<CursorShape>,
     /// Cửa sổ tự do đang được kéo đổi cỡ.
     pub resizing: Option<WinId>,
+    /// Đang kéo cửa sổ chạm mép màn hình: ô nó sẽ được xếp vào khi thả chuột.
+    pub snap_preview: Option<(WinId, layout::Snap)>,
     /// Đã hẹn xếp lại cửa sổ ở vòng sự kiện tới (xem `arrange_soon`).
     arrange_queued: bool,
     /// Thanh tiêu đề và viền của cửa sổ tự do (Desktop 3).
@@ -203,6 +205,7 @@ impl Comp {
             swallow_release: false,
             grab_cursor: None,
             resizing: None,
+            snap_preview: None,
             arrange_queued: false,
             decor: Decorations::default(),
             divider_line: SolidColorBuffer::new((3, 3), ACCENT),
@@ -400,7 +403,10 @@ impl Comp {
             let top = self.deco_top(id);
             let rect = Rectangle::new((rect.loc.x, rect.loc.y + top).into(), (rect.size.w, (rect.size.h - top).max(1)).into());
             let floating = self.desks.is_floating(id);
-            let maximized = floating && self.desks.floating.is_maximized(id);
+            let snap = if floating { self.desks.floating.snap(id) } else { None };
+            let maximized = snap == Some(layout::Snap::Maximized);
+            // Cửa sổ tự do xếp nửa / một phần tư màn hình cũng sát cạnh như ô ở Desktop 2.
+            let tiled = !floating || (snap.is_some() && !maximized);
             let resizing = self.resizing == Some(id);
             if let Some(tl) = w.toplevel() {
                 tl.with_pending_state(|s| {
@@ -413,10 +419,10 @@ impl Comp {
                         xdg_toplevel::State::TiledTop,
                         xdg_toplevel::State::TiledBottom,
                     ] {
-                        if floating {
-                            s.states.unset(st);
-                        } else {
+                        if tiled {
                             s.states.set(st);
+                        } else {
+                            s.states.unset(st);
                         }
                     }
                     for (st, on) in [(xdg_toplevel::State::Maximized, maximized), (xdg_toplevel::State::Resizing, resizing)] {

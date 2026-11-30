@@ -80,6 +80,7 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 | `Super+mũi tên` | Chuyển tab (Desktop 1), chuyển ô (Desktop 2), cửa sổ trước/sau (Desktop 3) |
 | `Super+kéo chuột trái` | Desktop 3: di chuyển cửa sổ (nắm ở đâu cũng được) |
 | `Super+kéo chuột phải` | Desktop 3: đổi cỡ từ góc/mép gần con trỏ nhất |
+| `Super+Shift+mũi tên` | Desktop 3: xếp cửa sổ nửa trái/phải, phóng to, ghép thành một phần tư, thôi xếp |
 | `Super+L` | Khoá màn hình |
 | `Super+Ctrl+=` / `Super+Ctrl+-` / `Super+Ctrl+0` | Phóng to / thu nhỏ / về tỉ lệ mặc định |
 | `Super+Shift+E` hoặc `Ctrl+Alt+Backspace` | Thoát phiên (không dùng được khi đang khoá) |
@@ -89,18 +90,24 @@ Log của phiên nằm ở `~/.local/state/linux-distro/session.log` (lần trư
 Tự khởi động app: mỗi dòng một lệnh trong `~/.config/linux-distro/autostart`; không có file này
 thì phiên tự mở `fcitx5` nếu máy có cài.
 
-**Desktop 3 (cửa sổ tự do).** App mới mở ở cỡ nó tự chọn, đặt giữa màn hình (trùng chỗ thì lệch
-xuống). Bấm vào cửa sổ nào thì nó lên trên cùng. Mỗi cửa sổ có thanh tiêu đề mảnh theo màu của distro
+**Desktop 3 (cửa sổ tự do).** App mới mở ở cỡ nó tự chọn, đặt vào chỗ ít đè lên cửa sổ khác nhất
+(màn hình trống thì ở giữa). Bấm vào cửa sổ nào thì nó lên trên cùng. Mỗi cửa sổ có thanh tiêu đề mảnh theo màu của distro
 (foot, alacritty, kitty, app Qt, Chromium…; app GTK và Firefox giữ thanh tiêu đề của chính chúng):
 
 - kéo thanh tiêu đề để di chuyển, bấm đúp để phóng to / thu về;
 - nút thu nhỏ, phóng to, đóng bên phải; cửa sổ thu nhỏ vẫn có tab mờ trên bar, bấm để hiện lại;
 - kéo sát ngoài mép hoặc góc cửa sổ (hay mép trên thanh tiêu đề) để đổi cỡ;
 - `Super+kéo` ở bất kỳ đâu trong cửa sổ cũng di chuyển / đổi cỡ được;
-- cửa sổ đang chọn có viền xanh mảnh; kéo một cửa sổ đang phóng to thì nó thu về dưới con trỏ.
+- cửa sổ đang chọn có viền xanh mảnh;
+- kéo cửa sổ chạm mép trái/phải màn hình: chiếm nửa màn hình; chạm gần góc: một phần tư; chạm mép
+  trên (kể cả lên tới thanh bar): phóng to. Trong lúc kéo có khung xanh mờ cho biết cửa sổ sẽ vào
+  đâu khi thả chuột;
+- kéo một cửa sổ đang phóng to / nửa màn hình đi chỗ khác thì nó về cỡ cũ ngay dưới con trỏ;
+- `Super+Shift+mũi tên` làm điều tương tự bằng bàn phím, ghép được như KDE: đang nửa trái bấm `↑`
+  thành góc trên trái, bấm `→` thành góc trên phải, đang phóng to bấm `↓` thì thu về;
+- mép cửa sổ dính vào mép màn hình và mép cửa sổ khác khi kéo tới gần (trong vòng 10 px).
 
-Chuyển cửa sổ sang desktop khác rồi quay lại thì nó về đúng chỗ cũ. Chưa có (bước 3): kéo chạm mép
-để chiếm nửa / một phần tư màn hình, đặt chỗ thông minh.
+Chuyển cửa sổ sang desktop khác rồi quay lại thì nó về đúng chỗ cũ.
 
 **Cấu hình** (không bắt buộc), file `~/.config/linux-distro/config`, đọc lúc vào phiên:
 
@@ -146,6 +153,9 @@ code của niri.
   vẽ bằng textrender đúng tỉ lệ màn hình, chỉ vẽ lại khi tên hay trạng thái đổi; chen vào đúng thứ
   tự chồng khi ghép cảnh (render.rs). Con trỏ đổi hình (co giãn, di chuyển) cả trên máy thật, lấy
   từ theme xcursor.
+- Xếp cửa sổ tự do vào ô (`layout::Snap`: phóng to, nửa, một phần tư) bằng cách kéo chạm mép hoặc
+  bằng phím, có khung xem trước; ô tính lại theo vùng màn hình mỗi lần (đổi tỉ lệ, bar đổi cỡ vẫn
+  khít); mép dính; đặt cửa sổ mới vào chỗ ít đè nhất.
 - Báo app biết nó đang được xếp sát cạnh (tiled) để app bỏ bóng đổ, bo góc.
 - Bấm chuột vào cửa sổ để chọn.
 - Kéo khe giữa hai ô ở Desktop 2 để đổi tỉ lệ: con trỏ đổi thành mũi tên co giãn, khe hiện vạch
@@ -201,8 +211,8 @@ Các mốc tiếp theo:
 2. ~~Kéo khe chỉnh tỉ lệ, popup grab, xdg-decoration~~: đã làm.
 3. ~~Chạy thẳng trên phần cứng, gõ tiếng Việt, app X11, đóng gói~~: đã làm (chưa thử trên máy thật).
 4. ~~HiDPI, khoá màn hình~~: đã làm (chưa thử trên máy thật).
-5. Desktop 3 (cửa sổ tự do): ~~bước 1 kéo thả cơ bản, bước 2 thanh tiêu đề do compositor vẽ~~ đã
-   làm; bước 3 kéo chạm mép để chiếm nửa/một phần tư màn hình, đặt chỗ thông minh.
+5. ~~Desktop 3 (cửa sổ tự do): kéo thả, thanh tiêu đề do compositor vẽ, xếp nửa / một phần tư
+   màn hình, mép dính, đặt chỗ thông minh~~: đã làm (chưa thử trên máy thật).
 6. **Sau đó**: khoá trước khi máy ngủ (logind), chia sẻ màn hình (portal), desktop trên nhiều
    màn hình.
 

@@ -42,6 +42,14 @@ const BTN_LEFT: u32 = 0x110;
 const BORDER_FOCUSED: [f32; 4] = [0x41 as f32 / 255.0, 0xc7 as f32 / 255.0, 0x7c as f32 / 255.0, 1.0];
 const BORDER: [f32; 4] = [0x3a as f32 / 255.0, 0x3a as f32 / 255.0, 0x3a as f32 / 255.0, 1.0];
 
+/// Màu xanh của theme với độ trong suốt `a` (màu đã nhân sẵn với độ trong suốt, như bộ vẽ cần).
+const fn accent(a: f32) -> [f32; 4] {
+    [0x41 as f32 / 255.0 * a, 0xc7 as f32 / 255.0 * a, 0x7c as f32 / 255.0 * a, a]
+}
+/// Khung xem trước khi kéo chạm mép: lùi vào chừng này pixel, viền dày chừng này.
+const PREVIEW_INSET: i32 = 6;
+const PREVIEW_LINE: i32 = 2;
+
 /// Phần trang trí dưới con trỏ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DecoHit {
@@ -88,11 +96,35 @@ impl DecoFrame {
     }
 }
 
+/// Khung xem trước ô cửa sổ sẽ được xếp vào khi thả chuột (kéo chạm mép màn hình).
+#[derive(Default)]
+pub struct SnapPreview {
+    pub rect: Option<Rectangle32>,
+    pub fill: SolidColorBuffer,
+    /// Viền trên, dưới, trái, phải.
+    pub lines: [SolidColorBuffer; 4],
+}
+
+impl SnapPreview {
+    /// Vị trí (pixel logic, trên cả màn hình) của nền và từng viền.
+    pub fn rects(&self) -> Option<(Rectangle32, [Rectangle32; 4])> {
+        let r = self.rect?;
+        let t = PREVIEW_LINE;
+        let (x, y, w, h) = (r.loc.x, r.loc.y, r.size.w, r.size.h);
+        let line = |x, y, w, h| Rectangle::new((x, y).into(), (w, h).into());
+        Some((
+            line(x + t, y + t, w - 2 * t, h - 2 * t),
+            [line(x, y, w, t), line(x, y + h - t, w, t), line(x, y + t, t, h - 2 * t), line(x + w - t, y + t, t, h - 2 * t)],
+        ))
+    }
+}
+
 #[derive(Default)]
 pub struct Decorations {
     /// Nạp font lần đầu cần vẽ; `Some(None)` là đã thử mà không có font.
     fonts: Option<Option<Fonts>>,
     frames: HashMap<WinId, DecoFrame>,
+    pub preview: SnapPreview,
     pub hover: Option<(WinId, DecoHit)>,
     pressed: Option<(WinId, Button)>,
     last_title_click: Option<(WinId, Instant)>,
@@ -281,6 +313,21 @@ impl Comp {
                     pressed: self.decor.pressed.filter(|(p, _)| *p == id).map(|(_, b)| b),
                 };
                 wanted.push((id, window, frame, spec));
+            }
+        }
+
+        // Khung xem trước ô sẽ xếp vào (đang kéo chạm mép màn hình).
+        let area = float_area(self.usable_rect());
+        self.decor.preview.rect = self.snap_preview.filter(|_| self.desks.desk == Desk::Three).map(|(_, snap)| {
+            let r = snap.rect(area);
+            let i = PREVIEW_INSET;
+            Rectangle::new((r.x + i, r.y + i).into(), ((r.w - 2 * i).max(1), (r.h - 2 * i).max(1)).into())
+        });
+        let preview = &mut self.decor.preview;
+        if let Some((fill, lines)) = preview.rects() {
+            preview.fill.update(fill.size, accent(0.16));
+            for (buffer, rect) in preview.lines.iter_mut().zip(lines) {
+                buffer.update(rect.size, accent(0.85));
             }
         }
 
