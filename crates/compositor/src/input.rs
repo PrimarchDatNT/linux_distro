@@ -44,6 +44,8 @@ pub enum Action {
     VtSwitch(i32),
     /// Phím âm lượng / độ sáng: chuyển cho thanh bar (xem media.rs).
     Media(ipc::KeyPress),
+    /// Mở / đóng menu ứng dụng của thanh bar.
+    Launcher,
 }
 
 /// Phím tắt, khi đang giữ phím chính (Alt hoặc Super):
@@ -52,6 +54,7 @@ pub enum Action {
 /// |---|---|
 /// | `1` `2` `3` | Chuyển Desktop 1 / 2 / 3 |
 /// | `Shift+1` `Shift+2` `Shift+3` | Chuyển cửa sổ đang chọn sang Desktop 1 / 2 / 3 |
+/// | `Space` | Mở / đóng menu ứng dụng (tìm app) |
 /// | `Enter` | Mở terminal |
 /// | `W` hoặc `Q` | Đóng cửa sổ đang chọn |
 /// | `M` | Chuyển cửa sổ sang desktop kế tiếp (1 → 2 → 3 → 1) |
@@ -83,6 +86,7 @@ fn binding(sym: Option<Keysym>, shift: bool, ctrl: bool) -> Option<Action> {
         keysyms::KEY_2 => Action::Desk(Desk::Two),
         keysyms::KEY_3 => Action::Desk(Desk::Three),
         keysyms::KEY_Return => Action::Terminal,
+        keysyms::KEY_space => Action::Launcher,
         keysyms::KEY_w | keysyms::KEY_q => Action::Close,
         keysyms::KEY_m => Action::Move,
         keysyms::KEY_r => Action::Equalize,
@@ -269,6 +273,10 @@ impl Comp {
             }
             Action::Media(press) => {
                 self.send_key(press);
+                return;
+            }
+            Action::Launcher => {
+                self.send_toggle(ipc::BarSurface::Launcher);
                 return;
             }
         }

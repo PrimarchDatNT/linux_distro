@@ -75,7 +75,7 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 
 | Phím | Việc |
 |---|---|
-| `Super` (bấm một mình) | Mở / đóng menu ứng dụng (như nút `+` trên thanh bar) |
+| `Super+Space` hoặc `Super` (bấm một mình) | Mở / đóng menu ứng dụng (như nút `+` trên thanh bar) |
 | `Super+Enter` hoặc `Ctrl+Alt+T` | Mở terminal: konsole, gọn không thanh menu và thanh công cụ (`terminal =` trong cấu hình để chọn khác) |
 | `Super+1` / `Super+2` / `Super+3` | Desktop 1 / 2 / 3 |
 | `Super+Shift+1` / `2` / `3` | Chuyển cửa sổ đang chọn sang Desktop 1 / 2 / 3 |
@@ -123,9 +123,11 @@ Chuyển cửa sổ sang desktop khác rồi quay lại thì nó về đúng ch�
 
 **Menu ứng dụng.** Bấm nút `+` trên thanh bar hoặc phím Super (bấm một mình): ô tìm kiếm và danh sách
 app của máy (file .desktop trong `/usr/share/applications`, `~/.local/share/applications`; app ẩn hay
-dành riêng cho desktop khác thì không hiện). Gõ để tìm (tên, loại app, từ khoá, tên chương trình; không
-cần dấu: "trinh duyet" ra Trình duyệt), mũi tên hoặc chuột để chọn, Enter hoặc bấm để mở, Esc hoặc bấm
-ra ngoài để đóng. App hay mở đứng trước. App dòng lệnh (htop…) mở trong terminal.
+dành riêng cho desktop khác thì không hiện). Gõ để tìm mờ như fzf (tên, loại app, từ khoá, tên chương
+trình; không cần dấu: "trinh duyet" ra Trình duyệt; gõ tắt "ffx" ra Firefox, "tlht" ra Thiết lập hệ
+thống; cú pháp của fzf: `^đầu`, `cuối$`, `'đúng-chữ`, `!loại-trừ`), mũi tên hoặc chuột để chọn, Enter
+hoặc bấm để mở, Esc hoặc bấm ra ngoài để đóng. App hay mở đứng trước. App dòng lệnh (htop…) mở trong
+terminal. Tìm mờ dùng thư viện nucleo-matcher (cách chấm điểm của fzf), chạy ngay trong thanh bar.
 
 **Trung tâm điều khiển.** Bấm nhóm biểu tượng trạng thái hoặc đồng hồ ở góc phải thanh bar:
 

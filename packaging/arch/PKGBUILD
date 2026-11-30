@@ -3,7 +3,7 @@
 # Sau khi cài: đăng xuất, chọn phiên "linux-distro" ở màn hình đăng nhập.
 
 pkgname=linux-distro-desktop
-pkgver=0.12.0
+pkgver=0.12.1
 pkgrel=1
 pkgdesc="Desktop thử nghiệm: compositor Wayland tự viết, ba desktop, thanh bar, màn khoá"
 arch=('x86_64' 'aarch64')

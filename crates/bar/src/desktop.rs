@@ -1,11 +1,18 @@
 //! Danh sách ứng dụng cho menu ứng dụng: đọc các file `.desktop` (chuẩn freedesktop) trong
-//! `~/.local/share/applications` và `/usr/share/applications`, tìm theo tên không cần dấu, xếp app
-//! hay mở lên trước.
+//! `~/.local/share/applications` và `/usr/share/applications`, tìm mờ kiểu fzf không cần dấu, xếp
+//! app hay mở lên trước.
+//!
+//! Tìm mờ bằng `nucleo-matcher` (của Helix): cùng cách chấm điểm của fzf (khớp đầu từ, chữ liền
+//! nhau được cộng điểm) và cùng cú pháp (`^đầu`, `cuối$`, `'đúng-chữ`, `!loại-trừ`, nhiều từ cách
+//! nhau bằng dấu cách thì phải khớp hết), chạy ngay trong bar, không gọi chương trình ngoài.
 
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
+use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 /// Tên desktop của phiên, cho `OnlyShowIn` / `NotShowIn`.
 const DESKTOP: &str = "linux-distro";
@@ -208,41 +215,28 @@ pub fn fold(s: &str) -> String {
         .collect()
 }
 
-/// Mức khớp của app với từ khoá đã `fold` (càng nhỏ càng khớp); không khớp thì `None`.
-fn score(app: &App, q: &str) -> Option<u32> {
-    let name = fold(&app.name);
-    if name.starts_with(q) {
-        return Some(0);
-    }
-    if name.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(q)) {
-        return Some(1);
-    }
-    if name.contains(q) {
-        return Some(2);
-    }
-    // Tên chương trình (gõ "konsole" ra Konsole dù tên hiện là "Terminal"…), loại app, từ khoá.
-    let prog = command(&app.exec).split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").to_lowercase();
-    if prog.starts_with(q) {
-        return Some(3);
-    }
-    let rest = [fold(&app.generic), fold(&app.comment), app.keywords.iter().map(|k| fold(k)).collect::<Vec<_>>().join(" ")];
-    rest.iter().any(|t| t.contains(q)).then_some(4)
-}
-
-/// Chỉ số các app khớp `query`, xếp: khớp tốt trước, rồi hay mở trước, rồi theo tên. Từ khoá rỗng
-/// thì mọi app, hay mở trước.
+/// Chỉ số các app khớp `query`, xếp: điểm khớp cao trước, rồi hay mở trước, rồi theo tên. Từ khoá
+/// rỗng thì mọi app, hay mở trước.
+///
+/// Điểm của một app là điểm cao nhất trong: tên (×3), tên chương trình (×2, gõ "konsole" ra app có
+/// tên hiện là "Terminal"…), loại app + mô tả + từ khoá (×1).
 pub fn search(apps: &[App], query: &str, counts: &HashMap<String, u32>) -> Vec<usize> {
-    let q = fold(query.trim());
+    let pattern = Pattern::parse(&fold(query.trim()), CaseMatching::Ignore, Normalization::Smart);
+    let mut matcher = Matcher::new(Config::DEFAULT);
+    let mut buf = Vec::new();
     let mut hits: Vec<(u32, u32, usize)> = apps
         .iter()
         .enumerate()
         .filter_map(|(i, a)| {
-            let s = if q.is_empty() { Some(0) } else { score(a, &q) };
-            s.map(|s| (s, counts.get(&a.id).copied().unwrap_or(0), i))
+            let mut score = |text: &str, weight: u32| pattern.score(Utf32Str::new(text, &mut buf), &mut matcher).map(|s| s * weight);
+            let prog = command(&a.exec).split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").to_lowercase();
+            let rest = [fold(&a.generic), fold(&a.comment), a.keywords.iter().map(|k| fold(k)).collect::<Vec<_>>().join(" ")].join(" ");
+            let best = [score(&fold(&a.name), 3), score(&prog, 2), score(&rest, 1)].into_iter().flatten().max()?;
+            Some((best, counts.get(&a.id).copied().unwrap_or(0), i))
         })
         .collect();
     // `apps` đã xếp theo tên, nên chỉ số nhỏ hơn là tên đứng trước.
-    hits.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+    hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
     hits.into_iter().map(|(_, _, i)| i).collect()
 }
 
@@ -345,6 +339,25 @@ mod tests {
         assert_eq!(names(search(&apps, "", &counts))[0], "VLC");
         assert_eq!(names(search(&apps, "", &none))[0], "Dolphin", "không ai mở thì theo tên");
         assert_eq!(fold("Đường Trình duyệt"), "duong trinh duyet");
+    }
+
+    #[test]
+    fn fuzzy_search_like_fzf() {
+        let apps = load_sorted(sample_apps());
+        let first = |q: &str| search(&apps, q, &HashMap::new()).first().map(|&i| apps[i].name.clone());
+        // Gõ tắt và gõ thiếu chữ vẫn ra.
+        assert_eq!(first("ffx").as_deref(), Some("Firefox"));
+        assert_eq!(first("tlht").as_deref(), Some("Thiết lập hệ thống"));
+        assert_eq!(first("kosole").as_deref(), Some("Konsole"));
+        assert_eq!(first("dlphn").as_deref(), Some("Dolphin"));
+        // Cú pháp của fzf: ^ khớp đầu, ' khớp đúng chữ, ! loại trừ, nhiều từ thì khớp hết.
+        assert_eq!(first("^spec").as_deref(), Some("Spectacle"));
+        let names = |q: &str| search(&apps, q, &HashMap::new()).into_iter().map(|i| apps[i].name.clone()).collect::<Vec<_>>();
+        assert!(names("'web").iter().all(|n| n == "Firefox"), "{:?}", names("'web"));
+        assert!(!names("trinh !web").contains(&"Firefox".to_string()));
+        assert_eq!(names("trinh van"), ["Kate"], "\"Trình soạn thảo văn bản\"");
+        // Tên khớp được ưu tiên hơn mô tả khớp.
+        assert_eq!(first("te").as_deref(), Some("Telegram"));
     }
 
     fn load_sorted(mut apps: Vec<App>) -> Vec<App> {
