@@ -62,6 +62,8 @@ pub enum Command {
     Terminal,
     /// Khoá màn hình.
     Lock,
+    /// Thoát phiên (đăng xuất).
+    Quit,
 }
 
 /// Đường dẫn socket cho một phiên Wayland, ví dụ `$XDG_RUNTIME_DIR/linux-distro-wayland-1.sock`.
@@ -131,6 +133,7 @@ mod tests {
         assert_eq!(encode(&Command::Desk { desk: 1 }), "{\"cmd\":\"desk\",\"desk\":1}\n");
         assert_eq!(encode(&Command::Terminal), "{\"cmd\":\"terminal\"}\n");
         assert_eq!(encode(&Command::Lock), "{\"cmd\":\"lock\"}\n");
+        assert_eq!(encode(&Command::Quit), "{\"cmd\":\"quit\"}\n");
         assert_eq!(decode::<Command>("{\"cmd\":\"close\",\"id\":7}"), Some(Command::Close { id: 7 }));
         assert_eq!(decode::<Command>("rác"), None);
     }

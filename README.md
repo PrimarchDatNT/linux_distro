@@ -29,6 +29,8 @@ crates/
   lock/     Màn hình khoá (`linux-distro-lock`): client ext-session-lock, kiểm tra mật khẩu qua
             PAM, tự vẽ bằng textrender. `lock --preview anh.png` chạy được cả trên macOS.
   ipc/      Giao thức compositor ↔ bar: mỗi dòng một tin JSON qua Unix socket.
+            (bar/ còn chứa trung tâm điều khiển: panel.rs vẽ, system.rs mô hình, backend.rs chạy
+            nmcli, bluetoothctl, wpctl…)
 prototype/  Bản mô phỏng HTML ban đầu, mở bằng trình duyệt.
 ```
 
@@ -109,6 +111,19 @@ thì phiên tự mở `fcitx5` nếu máy có cài.
 
 Chuyển cửa sổ sang desktop khác rồi quay lại thì nó về đúng chỗ cũ.
 
+**Trung tâm điều khiển.** Bấm nhóm biểu tượng trạng thái hoặc đồng hồ ở góc phải thanh bar:
+
+- ô Wi-Fi và Bluetooth: bấm vòng tròn để bật/tắt, bấm phần còn lại để mở danh sách. Trang Wi-Fi:
+  bấm mạng để kết nối (mạng có khoá thì gõ mật khẩu ngay dưới, Enter), bấm mạng đang dùng để ngắt.
+  Trang Bluetooth: kính lúp để tìm, bấm thiết bị để kết nối/ngắt, thiết bị mới thì ghép đôi;
+- thanh trượt âm lượng (bấm biểu tượng loa để tắt tiếng) và độ sáng màn hình; tình trạng pin;
+- lịch tháng (‹ › để xem tháng khác, bấm tên tháng để về tháng này);
+- khoá, đăng xuất, ngủ, khởi động lại, tắt máy (ba nút sau phải bấm hai lần);
+- `Esc` để lùi một trang hay đóng bảng, bấm ra ngoài bảng cũng đóng.
+
+Bảng dùng công cụ có sẵn trên CachyOS: `nmcli` (NetworkManager), `bluetoothctl` (bluez-utils),
+`wpctl` (wireplumber), logind. Máy thiếu thứ gì thì ô đó ghi "Không có".
+
 **Cấu hình** (không bắt buộc), file `~/.config/linux-distro/config`, đọc lúc vào phiên:
 
 ```text
@@ -131,7 +146,9 @@ Lúc khoá, compositor không vẽ gì của app và không gửi phím chuột 
 thì màn hình vẫn che, bấm một phím bất kỳ để mở lại nó.
 
 Hạn chế hiện tại: chỉ dùng GPU chính; màn hình thứ hai đặt bên phải nhưng desktop chỉ nằm trên màn
-hình đầu; chưa tự khoá trước khi máy ngủ (gập máy); chưa có chia sẻ màn hình, khay hệ thống.
+hình đầu; chưa tự khoá trước khi máy ngủ (gập máy); chưa có chia sẻ màn hình, khay ứng dụng chạy
+nền (biểu tượng của Discord, Steam… sẽ làm ở bước sau của trung tâm điều khiển); phím âm lượng và độ
+sáng trên bàn phím chưa chạy.
 
 ## Compositor
 

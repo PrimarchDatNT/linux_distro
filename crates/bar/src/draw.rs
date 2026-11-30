@@ -2,26 +2,29 @@
 //! trước PNG. Toạ độ trong file này tính bằng pixel logic, nhân `scale` khi vẽ.
 
 use ipc::{State, WindowInfo};
+
+use crate::panel::{self, I_BT, I_WIFI_OFF};
+use crate::system::System;
 use textrender::{Canvas, Font, Renderer, Rgb, Settings};
 
 /// Chiều cao thanh bar, kể cả đường kẻ 1 px bên dưới. Cũng là vùng bar giữ riêng trên màn hình.
 pub const HEIGHT: u32 = 34;
 
 // Bảng màu Materia Manjaro, giống shell.
-const PAGE: Rgb = [0x1d, 0x1d, 0x1d];
-const RAISE: Rgb = [0x30, 0x30, 0x30];
-const HOVER: Rgb = [0x38, 0x38, 0x38];
-const LINE: Rgb = [0x3a, 0x3a, 0x3a];
-const FG: Rgb = [0xed, 0xf0, 0xf5];
-const MUTED: Rgb = [0xa0, 0xaa, 0xab];
-const ACCENT: Rgb = [0x41, 0xc7, 0x7c];
-const ON_ACCENT: Rgb = PAGE;
-const BLUE: Rgb = [0x47, 0x85, 0xeb];
-const PURPLE: Rgb = [0x90, 0x59, 0xc8];
-const YELLOW: Rgb = [0xf9, 0xa5, 0x5b];
-const RED: Rgb = [0xe6, 0x4e, 0x42];
+pub(crate) const PAGE: Rgb = [0x1d, 0x1d, 0x1d];
+pub(crate) const RAISE: Rgb = [0x30, 0x30, 0x30];
+pub(crate) const HOVER: Rgb = [0x38, 0x38, 0x38];
+pub(crate) const LINE: Rgb = [0x3a, 0x3a, 0x3a];
+pub(crate) const FG: Rgb = [0xed, 0xf0, 0xf5];
+pub(crate) const MUTED: Rgb = [0xa0, 0xaa, 0xab];
+pub(crate) const ACCENT: Rgb = [0x41, 0xc7, 0x7c];
+pub(crate) const ON_ACCENT: Rgb = PAGE;
+pub(crate) const BLUE: Rgb = [0x47, 0x85, 0xeb];
+pub(crate) const PURPLE: Rgb = [0x90, 0x59, 0xc8];
+pub(crate) const YELLOW: Rgb = [0xf9, 0xa5, 0x5b];
+pub(crate) const RED: Rgb = [0xe6, 0x4e, 0x42];
 /// Chữ của tab cửa sổ đang thu nhỏ.
-const DIM: Rgb = [0x6a, 0x72, 0x73];
+pub(crate) const DIM: Rgb = [0x6a, 0x72, 0x73];
 
 const ICON_FULL: &str = "\u{f2d0}";
 const ICON_SPLIT: &str = "\u{f0db}";
@@ -41,6 +44,8 @@ pub enum Hit {
     Close(u64),
     Terminal,
     Lock,
+    /// Nhóm biểu tượng trạng thái hoặc đồng hồ: mở / đóng trung tâm điều khiển.
+    Controls,
 }
 
 /// Một vùng bấm được, theo chiều ngang (bar cao một hàng nên không cần chiều dọc).
@@ -57,8 +62,8 @@ pub fn hit_test(regions: &[Region], x: f32) -> Option<Hit> {
 }
 
 pub struct Fonts {
-    regular: Renderer,
-    bold: Renderer,
+    pub(crate) regular: Renderer,
+    pub(crate) bold: Renderer,
 }
 
 impl Fonts {
@@ -82,6 +87,9 @@ pub struct Frame<'a> {
     pub state: &'a State,
     pub clock: &'a str,
     pub hover: Option<Hit>,
+    pub system: &'a System,
+    /// Trung tâm điều khiển đang mở (nhóm biểu tượng được tô nền).
+    pub panel_open: bool,
 }
 
 /// Biểu tượng và màu theo app_id của cửa sổ.
@@ -197,12 +205,58 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
     }
     x += 7.0;
 
-    // Bên phải: đồng hồ, nút khoá màn hình, nút mở terminal.
+    // Bên phải: nhóm biểu tượng trạng thái + đồng hồ (mở trung tâm điều khiển), nút khoá màn
+    // hình, nút mở terminal.
+    let sys = f.system;
+    let mut icons: Vec<(&str, Rgb, Option<String>)> = Vec::new();
+    if let Some(w) = &sys.wifi {
+        match (w.enabled, w.active()) {
+            (false, _) => icons.push((I_WIFI_OFF, DIM, None)),
+            (true, Some(n)) => icons.push((panel::wifi_icon(n.signal), FG, None)),
+            (true, None) => icons.push((panel::wifi_icon(0), DIM, None)),
+        }
+    }
+    if let Some(bt) = &sys.bluetooth {
+        if bt.powered {
+            let color = if bt.connected().next().is_some() { ACCENT } else { FG };
+            icons.push((I_BT, color, None));
+        }
+    }
+    if let Some(a) = sys.audio {
+        icons.push((panel::volume_icon(a.volume, a.muted), if a.muted { DIM } else { FG }, None));
+    }
+    if let Some(bat) = sys.battery {
+        let color = if bat.percent <= 15 && !bat.charging { RED } else if bat.charging { ACCENT } else { FG };
+        icons.push((panel::battery_icon(bat.percent), color, Some(format!("{}%", bat.percent))));
+    }
     let clock_w = p.measure(regular, f.clock, 12.0);
-    let clock_x = width as f32 - 12.0 - clock_w;
-    p.text(regular, f.clock, 12.0, clock_x, MUTED);
+    let icons_w: f32 = icons
+        .iter()
+        .map(|(i, _, label)| {
+            p.measure(regular, i, 13.0) + label.as_ref().map_or(0.0, |l| 4.0 + p.measure(regular, l, 11.0)) + 10.0
+        })
+        .sum();
+    let group_w = 10.0 + icons_w + clock_w + 10.0;
+    let group_x = width as f32 - 6.0 - group_w;
+    let group_hover = f.hover == Some(Hit::Controls);
+    if f.panel_open {
+        p.pill(group_x, PILL_Y, group_w, PILL_H, 5.0, RAISE);
+    } else if group_hover {
+        p.pill(group_x, PILL_Y, group_w, PILL_H, 5.0, HOVER);
+    }
+    let mut ix = group_x + 10.0;
+    for (icon, color, label) in &icons {
+        ix += p.text(regular, icon, 13.0, ix, *color);
+        if let Some(l) = label {
+            ix += 4.0 + p.text(regular, l, 11.0, ix + 4.0, MUTED);
+        }
+        ix += 10.0;
+    }
+    let clock_x = ix;
+    p.text(regular, f.clock, 12.0, clock_x, if f.panel_open || group_hover { FG } else { MUTED });
+    regions.push(Region { x0: group_x, x1: group_x + group_w, hit: Hit::Controls });
     let lock_w = 26.0;
-    let lock_x = clock_x - 8.0 - lock_w;
+    let lock_x = group_x - 4.0 - lock_w;
     let lock_hover = f.hover == Some(Hit::Lock);
     if lock_hover {
         p.pill(lock_x, PILL_Y, lock_w, PILL_H, 5.0, HOVER);

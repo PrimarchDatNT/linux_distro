@@ -3,7 +3,7 @@
 # Sau khi cài: đăng xuất, chọn phiên "linux-distro" ở màn hình đăng nhập.
 
 pkgname=linux-distro-desktop
-pkgver=0.5.1
+pkgver=0.6.0
 pkgrel=1
 pkgdesc="Desktop thử nghiệm: compositor Wayland tự viết, ba desktop, thanh bar, màn khoá"
 arch=('x86_64' 'aarch64')
@@ -27,6 +27,10 @@ optdepends=(
   'xwayland-satellite: chạy app X11'
   'fcitx5: gõ tiếng Việt (cùng fcitx5-unikey hoặc fcitx5-bamboo)'
   'adwaita-cursors: hình con trỏ'
+  'networkmanager: Wi-Fi trong trung tâm điều khiển'
+  'bluez-utils: Bluetooth trong trung tâm điều khiển (bluetoothctl)'
+  'wireplumber: âm lượng trong trung tâm điều khiển (wpctl)'
+  'brightnessctl: độ sáng màn hình khi logind không đặt được'
 )
 options=('!lto')
 backup=('etc/pam.d/linux-distro-lock')

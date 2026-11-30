@@ -1,10 +1,13 @@
 #![cfg(target_os = "linux")]
-//! Client layer-shell: một bề mặt neo trên cùng màn hình, giữ riêng 34 px, vẽ bằng bộ nhớ dùng
-//! chung (wl_shm). Vòng lặp calloop nhận ba nguồn: sự kiện Wayland, tin IPC từ compositor, đồng hồ.
+//! Client layer-shell: thanh bar neo trên cùng màn hình (giữ riêng 34 px), và trung tâm điều khiển
+//! mở ra từ bar. Vẽ bằng bộ nhớ dùng chung (wl_shm). Vòng lặp calloop nhận: sự kiện Wayland, tin
+//! IPC từ compositor, trạng thái máy từ luồng chạy lệnh (backend.rs), đồng hồ.
 //!
-//! Màn hình tỉ lệ cao: compositor báo tỉ lệ lẻ qua wp_fractional_scale, bar vẽ ảnh đúng số pixel
-//! thật rồi dùng viewport đặt cỡ logic, nên chữ nét ở cả 1,25 hay 1,5. Compositor không có hai
-//! giao thức đó thì dùng tỉ lệ nguyên (wl_surface.preferred_buffer_scale).
+//! - Trung tâm điều khiển là một bề mặt layer-shell lớp Overlay ở góc phải trên, giữ bàn phím khi
+//!   mở (gõ mật khẩu Wi-Fi, Esc để lùi/đóng). Kèm một bề mặt trong suốt phủ cả màn hình bên dưới nó:
+//!   bấm ra ngoài bảng là đóng.
+//! - Màn hình tỉ lệ cao: compositor báo tỉ lệ lẻ qua wp_fractional_scale, vẽ ảnh đúng số pixel thật
+//!   rồi dùng viewport đặt cỡ logic. Không có hai giao thức đó thì dùng tỉ lệ nguyên.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -15,10 +18,10 @@ use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::channel::{self, Channel};
 use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay_client_toolkit::reexports::calloop::EventLoop;
+use smithay_client_toolkit::reexports::calloop::{EventLoop, LoopHandle};
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
-use smithay_client_toolkit::reexports::client::protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
+use smithay_client_toolkit::reexports::client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
 use smithay_client_toolkit::reexports::client::{Connection, Proxy, QueueHandle};
 use smithay_client_toolkit::reexports::protocols::wp::fractional_scale::v1::client::{
     wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
@@ -28,32 +31,59 @@ use smithay_client_toolkit::reexports::protocols::wp::viewporter::client::{
     wp_viewport::WpViewport, wp_viewporter::WpViewporter,
 };
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers};
 use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
+use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::wlr_layer::{
     Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
 };
-use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shm::slot::SlotPool;
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_registry, registry_handlers};
 
+use crate::backend::{self, Backend};
 use crate::draw::{self, Fonts, Frame, HEIGHT, Hit, Region};
+use crate::panel::{self, PRegion, Page, PanelHit, Power};
+use crate::system::{Action, System};
 
 /// Nút chuột trái (BTN_LEFT trong linux/input-event-codes.h).
 const BTN_LEFT: u32 = 0x110;
+/// Bảng điều khiển cách mép dưới thanh bar và mép phải màn hình chừng này pixel.
+const PANEL_GAP: i32 = 6;
+const PANEL_RIGHT: i32 = 8;
+
+/// Trung tâm điều khiển đang mở.
+struct PanelView {
+    layer: LayerSurface,
+    viewport: Option<WpViewport>,
+    configured: bool,
+    /// Chiều cao đang xin compositor (pixel logic).
+    height: u32,
+    regions: Vec<PRegion>,
+    /// Bề mặt trong suốt phủ màn hình: bấm vào là đóng bảng.
+    catcher: LayerSurface,
+    catcher_viewport: Option<WpViewport>,
+    /// Thanh trượt đang kéo.
+    slider: Option<PRegion>,
+}
 
 struct Bar {
     registry_state: RegistryState,
     seat_state: SeatState,
     output_state: OutputState,
+    compositor: CompositorState,
+    layer_shell: LayerShell,
     shm: Shm,
     pool: SlotPool,
     layer: LayerSurface,
     pointer: Option<wl_pointer::WlPointer>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    viewporter: Option<WpViewporter>,
     /// Có cả hai thì vẽ được ở tỉ lệ lẻ.
     viewport: Option<WpViewport>,
     fractional: Option<WpFractionalScaleV1>,
+    loop_handle: LoopHandle<'static, Bar>,
 
     configured: bool,
     width: u32,
@@ -67,13 +97,20 @@ struct Bar {
     regions: Vec<Region>,
     /// Đầu ghi của socket IPC, để gửi lệnh cho compositor.
     ipc: Option<UnixStream>,
+
+    system: System,
+    backend: Backend,
+    panel: Option<PanelView>,
+    ui: panel::Ui,
+    /// Mật khẩu Wi-Fi đang gõ (chỉ số ký tự đi vào phần vẽ).
+    password: String,
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let conn = Connection::connect_to_env()?;
     let (globals, event_queue) = registry_queue_init(&conn)?;
     let qh = event_queue.handle();
-    let mut event_loop: EventLoop<Bar> = EventLoop::try_new()?;
+    let mut event_loop: EventLoop<'static, Bar> = EventLoop::try_new()?;
     WaylandSource::new(conn.clone(), event_queue).insert(event_loop.handle())?;
 
     let compositor = CompositorState::bind(&globals, &qh)?;
@@ -101,17 +138,23 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let fonts = Fonts::load().ok_or("không tìm thấy font nào để vẽ")?;
     let pool = SlotPool::new((1920 * HEIGHT * 4) as usize, &shm)?;
     let (ipc, channel) = connect_ipc();
+    let (backend, system_channel) = backend::spawn();
 
     let mut bar = Bar {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
         output_state: OutputState::new(&globals, &qh),
+        compositor,
+        layer_shell,
         shm,
         pool,
         layer,
         pointer: None,
+        keyboard: None,
+        viewporter,
         viewport,
         fractional,
+        loop_handle: event_loop.handle(),
         configured: false,
         width: 0,
         scale: 1.0,
@@ -122,6 +165,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         hover: None,
         regions: Vec::new(),
         ipc,
+        system: System::default(),
+        backend,
+        panel: None,
+        ui: panel::Ui::default(),
+        password: String::new(),
     };
 
     if let Some(channel) = channel {
@@ -137,11 +185,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     event_loop
         .handle()
+        .insert_source(system_channel, |event, _, bar| {
+            if let channel::Event::Msg(system) = event {
+                bar.system_changed(system);
+            }
+        })
+        .map_err(|e| e.error)?;
+    event_loop
+        .handle()
         .insert_source(Timer::from_duration(Duration::from_secs(1)), |_, _, bar| {
             let now = crate::clock();
             if now != bar.clock {
                 bar.clock = now;
                 bar.draw();
+                bar.draw_panel();
             }
             TimeoutAction::ToDuration(Duration::from_secs(5))
         })
@@ -183,12 +240,27 @@ fn connect_ipc() -> (Option<UnixStream>, Option<Channel<ipc::State>>) {
     (Some(stream), Some(rx))
 }
 
+/// Xoá trắng mật khẩu đang gõ.
+fn wipe(s: &mut String) {
+    // An toàn: ghi 0 vào các byte hiện có, chuỗi vẫn là UTF-8 hợp lệ trước khi bị cắt về rỗng.
+    for b in unsafe { s.as_bytes_mut() } {
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    s.clear();
+}
+
 impl Bar {
     fn draw(&mut self) {
         if !self.configured || self.width == 0 {
             return;
         }
-        let frame = Frame { state: &self.state, clock: &self.clock, hover: self.hover };
+        let frame = Frame {
+            state: &self.state,
+            clock: &self.clock,
+            hover: self.hover,
+            system: &self.system,
+            panel_open: self.panel.is_some(),
+        };
         let (canvas, regions) = draw::draw(&mut self.fonts, &frame, self.width, self.scale);
         self.regions = regions;
         let (w, h) = (canvas.width as i32, canvas.height as i32);
@@ -214,6 +286,102 @@ impl Bar {
         }
     }
 
+    /// Vẽ lại trung tâm điều khiển (nếu đang mở). Nội dung đổi chiều cao thì xin compositor cỡ mới.
+    fn draw_panel(&mut self) {
+        let scale = if self.viewport.is_some() { self.scale } else { self.scale.round().max(1.0) };
+        let Some(view) = self.panel.as_mut() else { return };
+        if !view.configured {
+            return;
+        }
+        let today = chrono::Local::now().date_naive();
+        let drawn = panel::draw(&mut self.fonts, &self.system, &self.ui, today, scale);
+        view.regions = drawn.regions;
+        let height = drawn.height as u32;
+        if height != view.height {
+            view.height = height;
+            view.layer.set_size(panel::WIDTH as u32, height);
+        }
+        let argb = panel::to_argb_rounded(&drawn.canvas, scale);
+        let (w, h) = (drawn.canvas.width as i32, drawn.canvas.height as i32);
+        let Ok((buffer, data)) = self.pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else { return };
+        data.copy_from_slice(&argb);
+        let surface = view.layer.wl_surface();
+        match &view.viewport {
+            Some(vp) => {
+                surface.set_buffer_scale(1);
+                vp.set_destination(panel::WIDTH as i32, height as i32);
+            }
+            None => surface.set_buffer_scale(scale as i32),
+        }
+        surface.damage_buffer(0, 0, w, h);
+        if buffer.attach_to(surface).is_ok() {
+            view.layer.commit();
+        }
+    }
+
+    fn open_panel(&mut self, qh: &QueueHandle<Self>) {
+        if self.panel.is_some() {
+            return;
+        }
+        let catcher_surface = self.compositor.create_surface(qh);
+        let catcher_viewport = self.viewporter.as_ref().map(|vp| vp.get_viewport(&catcher_surface, qh, ScaleData));
+        let catcher = self.layer_shell.create_layer_surface(qh, catcher_surface, Layer::Top, Some("bar-catcher"), None);
+        catcher.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        catcher.set_exclusive_zone(-1);
+        catcher.set_keyboard_interactivity(KeyboardInteractivity::None);
+        catcher.commit();
+
+        let surface = self.compositor.create_surface(qh);
+        let viewport = self.viewporter.as_ref().map(|vp| vp.get_viewport(&surface, qh, ScaleData));
+        let layer = self.layer_shell.create_layer_surface(qh, surface, Layer::Overlay, Some("bar-panel"), None);
+        layer.set_anchor(Anchor::TOP | Anchor::RIGHT);
+        layer.set_margin(PANEL_GAP, PANEL_RIGHT, 0, 0);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+        // Chiều cao đúng biết sau lần vẽ đầu; xin tạm, vẽ xong sẽ xin lại.
+        layer.set_size(panel::WIDTH as u32, 400);
+        layer.commit();
+
+        self.ui = panel::Ui::default();
+        self.panel = Some(PanelView {
+            layer,
+            viewport,
+            configured: false,
+            height: 400,
+            regions: Vec::new(),
+            catcher,
+            catcher_viewport,
+            slider: None,
+        });
+        self.draw();
+    }
+
+    fn close_panel(&mut self) {
+        if let Some(view) = self.panel.take() {
+            if let Some(vp) = view.viewport {
+                vp.destroy();
+            }
+            if let Some(vp) = view.catcher_viewport {
+                vp.destroy();
+            }
+        }
+        wipe(&mut self.password);
+        self.ui = panel::Ui::default();
+        self.draw();
+    }
+
+    fn system_changed(&mut self, system: System) {
+        // Mạng đang nhập mật khẩu vừa kết nối được: thôi hiện ô nhập.
+        if let Some((ssid, _)) = &self.ui.password {
+            if system.wifi.as_ref().and_then(|w| w.active()).is_some_and(|n| n.ssid == *ssid) {
+                self.ui.password = None;
+                wipe(&mut self.password);
+            }
+        }
+        self.system = system;
+        self.draw();
+        self.draw_panel();
+    }
+
     fn send(&mut self, cmd: ipc::Command) {
         if let Some(stream) = &mut self.ipc {
             if stream.write_all(ipc::encode(&cmd).as_bytes()).is_err() {
@@ -223,15 +391,186 @@ impl Bar {
         }
     }
 
-    fn click(&mut self, hit: Hit) {
+    fn click(&mut self, hit: Hit, qh: &QueueHandle<Self>) {
         let cmd = match hit {
             Hit::Desk(d) => ipc::Command::Desk { desk: d },
             Hit::Tab(id) => ipc::Command::Activate { id },
             Hit::Close(id) => ipc::Command::Close { id },
             Hit::Terminal => ipc::Command::Terminal,
             Hit::Lock => ipc::Command::Lock,
+            Hit::Controls => {
+                if self.panel.is_some() {
+                    self.close_panel();
+                } else {
+                    self.open_panel(qh);
+                }
+                return;
+            }
         };
         self.send(cmd);
+    }
+
+    /// Đặt giá trị thanh trượt theo vị trí con trỏ; cập nhật ngay trên màn hình, gửi việc cho backend.
+    fn slide(&mut self, region: PRegion, x: f32) {
+        let v = panel::slider_value(&region, x);
+        match region.hit {
+            PanelHit::Volume => {
+                if let Some(a) = self.system.audio.as_mut() {
+                    a.volume = v;
+                }
+                self.backend.send(Action::SetVolume(v));
+            }
+            PanelHit::Brightness => {
+                self.system.brightness = Some(v.max(0.02));
+                self.backend.send(Action::SetBrightness(v));
+            }
+            _ => {}
+        }
+        self.draw_panel();
+    }
+
+    fn panel_click(&mut self, hit: PanelHit, x: f32) {
+        let sys = &self.system;
+        match hit {
+            PanelHit::WifiToggle => {
+                let on = sys.wifi.as_ref().is_some_and(|w| w.enabled);
+                self.backend.send(Action::SetWifi(!on));
+            }
+            PanelHit::WifiOpen => {
+                self.ui.page = Page::Wifi;
+                self.backend.send(Action::ScanWifi);
+            }
+            PanelHit::BtToggle => {
+                let on = sys.bluetooth.as_ref().is_some_and(|b| b.powered);
+                self.backend.send(Action::SetBluetooth(!on));
+            }
+            PanelHit::BtOpen => self.ui.page = Page::Bluetooth,
+            PanelHit::Mute => self.backend.send(Action::ToggleMute),
+            PanelHit::Volume | PanelHit::Brightness => {
+                let region = self.panel.as_ref().and_then(|v| v.regions.iter().find(|r| r.hit == hit).copied());
+                if let (Some(view), Some(region)) = (self.panel.as_mut(), region) {
+                    view.slider = Some(region);
+                    self.slide(region, x);
+                }
+            }
+            PanelHit::MonthPrev => self.ui.month -= 1,
+            PanelHit::MonthNext => self.ui.month += 1,
+            PanelHit::MonthToday => self.ui.month = 0,
+            PanelHit::Power(p) => self.power(p),
+            PanelHit::Back => {
+                self.ui.page = Page::Main;
+                self.ui.password = None;
+                wipe(&mut self.password);
+            }
+            PanelHit::Switch => match self.ui.page {
+                Page::Wifi => {
+                    let on = sys.wifi.as_ref().is_some_and(|w| w.enabled);
+                    self.backend.send(Action::SetWifi(!on));
+                }
+                Page::Bluetooth => {
+                    let on = sys.bluetooth.as_ref().is_some_and(|b| b.powered);
+                    self.backend.send(Action::SetBluetooth(!on));
+                }
+                Page::Main => {}
+            },
+            PanelHit::Scan => match self.ui.page {
+                Page::Wifi => self.backend.send(Action::ScanWifi),
+                Page::Bluetooth => self.backend.send(Action::ScanBluetooth),
+                Page::Main => {}
+            },
+            PanelHit::Network(i) => {
+                let Some(net) = sys.wifi.as_ref().and_then(|w| w.networks.get(i)).cloned() else { return };
+                if net.active {
+                    self.backend.send(Action::DisconnectWifi);
+                } else if net.secure && !net.saved {
+                    wipe(&mut self.password);
+                    self.ui.password = Some((net.ssid, 0));
+                } else {
+                    self.backend.send(Action::ConnectWifi { ssid: net.ssid, password: None });
+                }
+            }
+            PanelHit::PasswordConnect => self.submit_password(),
+            PanelHit::PasswordCancel => {
+                self.ui.password = None;
+                wipe(&mut self.password);
+            }
+            PanelHit::Device(i) => {
+                let Some(d) = sys.bluetooth.as_ref().and_then(|b| b.devices.get(i)).cloned() else { return };
+                let action = match (d.paired, d.connected) {
+                    (_, true) => Action::DisconnectBt(d.mac),
+                    (true, false) => Action::ConnectBt(d.mac),
+                    (false, false) => Action::PairBt(d.mac),
+                };
+                self.backend.send(action);
+            }
+        }
+        self.draw_panel();
+    }
+
+    fn submit_password(&mut self) {
+        let Some((ssid, _)) = self.ui.password.take() else { return };
+        let password = std::mem::take(&mut self.password);
+        self.backend.send(Action::ConnectWifi { ssid, password: Some(password) });
+    }
+
+    /// Nút nguồn. Đăng xuất, khởi động lại, tắt máy phải bấm hai lần (lần đầu nút đỏ lên 4 giây).
+    fn power(&mut self, p: Power) {
+        if p.needs_confirm() && self.ui.confirm != Some(p) {
+            self.ui.confirm = Some(p);
+            let timer = Timer::from_duration(Duration::from_secs(4));
+            let _ = self.loop_handle.insert_source(timer, move |_, _, bar| {
+                if bar.ui.confirm == Some(p) {
+                    bar.ui.confirm = None;
+                    bar.draw_panel();
+                }
+                TimeoutAction::Drop
+            });
+            return;
+        }
+        self.ui.confirm = None;
+        match p {
+            Power::Lock => self.send(ipc::Command::Lock),
+            Power::Logout => self.send(ipc::Command::Quit),
+            Power::Suspend => self.backend.send(Action::Suspend),
+            Power::Reboot => self.backend.send(Action::Reboot),
+            Power::PowerOff => self.backend.send(Action::PowerOff),
+        }
+        self.close_panel();
+    }
+
+    fn panel_key(&mut self, event: &KeyEvent) {
+        if self.panel.is_none() {
+            return;
+        }
+        let k = event.keysym;
+        if k == Keysym::Escape {
+            if self.ui.password.is_some() {
+                self.ui.password = None;
+                wipe(&mut self.password);
+            } else if self.ui.page != Page::Main {
+                self.ui.page = Page::Main;
+            } else {
+                self.close_panel();
+                return;
+            }
+        } else if self.ui.password.is_some() {
+            if k == Keysym::Return || k == Keysym::KP_Enter {
+                self.submit_password();
+            } else if k == Keysym::BackSpace {
+                self.password.pop();
+            } else if let Some(text) = event.utf8.as_deref().filter(|t| !t.chars().any(char::is_control)) {
+                self.password.push_str(text);
+            } else {
+                return;
+            }
+            let n = self.password.chars().count();
+            if let Some((_, count)) = self.ui.password.as_mut() {
+                *count = n;
+            }
+        } else {
+            return;
+        }
+        self.draw_panel();
     }
 }
 
@@ -242,17 +581,11 @@ impl CompositorHandler for Bar {
         if self.fractional.is_none() && factor != self.scale {
             self.scale = factor;
             self.draw();
+            self.draw_panel();
         }
     }
 
-    fn transform_changed(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
-        _: wl_output::Transform,
-    ) {
-    }
+    fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
 
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
 
@@ -271,21 +604,48 @@ impl OutputHandler for Bar {
 }
 
 impl LayerShellHandler for Bar {
-    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
-        self.exit = true;
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        if layer == &self.layer {
+            self.exit = true;
+        } else {
+            self.close_panel();
+        }
     }
 
     fn configure(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &LayerSurface,
+        layer: &LayerSurface,
         configure: LayerSurfaceConfigure,
         _: u32,
     ) {
-        self.width = if configure.new_size.0 > 0 { configure.new_size.0 } else { 1280 };
-        self.configured = true;
-        self.draw();
+        if layer == &self.layer {
+            self.width = if configure.new_size.0 > 0 { configure.new_size.0 } else { 1280 };
+            self.configured = true;
+            self.draw();
+            return;
+        }
+        let Some(view) = self.panel.as_mut() else { return };
+        if layer == &view.layer {
+            view.configured = true;
+            self.draw_panel();
+        } else if layer == &view.catcher {
+            // Bề mặt trong suốt: một điểm ảnh trong suốt, giãn ra cả màn hình.
+            let (w, h) = (configure.new_size.0.max(1) as i32, configure.new_size.1.max(1) as i32);
+            let (bw, bh) = if view.catcher_viewport.is_some() { (1, 1) } else { (w, h) };
+            if let Ok((buffer, data)) = self.pool.create_buffer(bw, bh, bw * 4, wl_shm::Format::Argb8888) {
+                data.fill(0);
+                let surface = view.catcher.wl_surface();
+                if let Some(vp) = &view.catcher_viewport {
+                    vp.set_destination(w, h);
+                }
+                surface.damage_buffer(0, 0, bw, bh);
+                if buffer.attach_to(surface).is_ok() {
+                    view.catcher.commit();
+                }
+            }
+        }
     }
 }
 
@@ -300,6 +660,10 @@ impl SeatHandler for Bar {
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seat_state.get_pointer(qh, &seat).ok();
         }
+        if capability == Capability::Keyboard && self.keyboard.is_none() {
+            let repeat = Box::new(|bar: &mut Bar, _: &wl_keyboard::WlKeyboard, event: KeyEvent| bar.panel_key(&event));
+            self.keyboard = self.seat_state.get_keyboard_with_repeat(qh, &seat, None, self.loop_handle.clone(), repeat).ok();
+        }
     }
 
     fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, capability: Capability) {
@@ -308,36 +672,117 @@ impl SeatHandler for Bar {
                 p.release();
             }
         }
+        if capability == Capability::Keyboard {
+            if let Some(k) = self.keyboard.take() {
+                k.release();
+            }
+        }
     }
 
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
 }
 
+impl KeyboardHandler for Bar {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+    }
+
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32) {}
+
+    fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
+        self.panel_key(&event);
+    }
+
+    fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, event: KeyEvent) {
+        self.panel_key(&event);
+    }
+
+    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {}
+
+    fn update_modifiers(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: Modifiers,
+        _: RawModifiers,
+        _: u32,
+    ) {
+    }
+}
+
 impl PointerHandler for Bar {
-    fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
+    fn pointer_frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
         for event in events {
-            if &event.surface != self.layer.wl_surface() {
+            let (x, y) = (event.position.0 as f32, event.position.1 as f32);
+            if &event.surface == self.layer.wl_surface() {
+                match event.kind {
+                    PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                        let hover = draw::hit_test(&self.regions, x);
+                        if hover != self.hover {
+                            self.hover = hover;
+                            self.draw();
+                        }
+                    }
+                    PointerEventKind::Leave { .. } => {
+                        if self.hover.take().is_some() {
+                            self.draw();
+                        }
+                    }
+                    PointerEventKind::Press { button: BTN_LEFT, .. } => {
+                        if let Some(hit) = draw::hit_test(&self.regions, x) {
+                            self.click(hit, qh);
+                        }
+                    }
+                    _ => {}
+                }
                 continue;
             }
-            let x = event.position.0 as f32;
+            let Some(view) = self.panel.as_mut() else { continue };
+            if &event.surface == view.catcher.wl_surface() {
+                // Bấm ra ngoài bảng: đóng.
+                if matches!(event.kind, PointerEventKind::Press { .. }) {
+                    self.close_panel();
+                    return;
+                }
+                continue;
+            }
+            if &event.surface != view.layer.wl_surface() {
+                continue;
+            }
             match event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                    let hover = draw::hit_test(&self.regions, x);
-                    if hover != self.hover {
-                        self.hover = hover;
-                        self.draw();
+                    if let Some(region) = view.slider {
+                        self.slide(region, x);
+                        continue;
+                    }
+                    let hover = panel::hit_test(&view.regions, x, y);
+                    if hover != self.ui.hover {
+                        self.ui.hover = hover;
+                        self.draw_panel();
                     }
                 }
                 PointerEventKind::Leave { .. } => {
-                    if self.hover.take().is_some() {
-                        self.draw();
+                    view.slider = None;
+                    if self.ui.hover.take().is_some() {
+                        self.draw_panel();
                     }
                 }
                 PointerEventKind::Press { button: BTN_LEFT, .. } => {
-                    if let Some(hit) = draw::hit_test(&self.regions, x) {
-                        self.click(hit);
+                    if let Some(hit) = panel::hit_test(&view.regions, x, y) {
+                        self.panel_click(hit, x);
                     }
                 }
+                PointerEventKind::Release { button: BTN_LEFT, .. } => view.slider = None,
                 _ => {}
             }
         }
@@ -381,6 +826,7 @@ impl Dispatch2<WpFractionalScaleV1, Bar> for ScaleData {
             if scale != bar.scale {
                 bar.scale = scale;
                 bar.draw();
+                bar.draw_panel();
             }
         }
     }

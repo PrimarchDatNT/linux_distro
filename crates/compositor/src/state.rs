@@ -21,7 +21,7 @@ use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
-use smithay::wayland::shell::wlr_layer::{Layer, WlrLayerShellState};
+use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer, WlrLayerShellState};
 use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::input::pointer::CursorImageStatus;
@@ -442,25 +442,44 @@ impl Comp {
             self.space.map_element(w, rect.loc, false);
         }
 
-        let keyboard = self.seat.get_keyboard().expect("bàn phím");
-        if self.lock.active() {
-            // Đang khoá: bàn phím chỉ đến chương trình khoá.
-            let target = self.lock_focus();
-            if keyboard.current_focus() != target {
-                keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
-            }
-        } else if !keyboard.is_grabbed() {
-            // Menu (popup) đang giữ bàn phím thì để yên, nếu không menu sẽ mất phím và tự đóng.
-            let target = focused
-                .and_then(|id| self.desks.window(id))
-                .and_then(|w| w.toplevel())
-                .map(|t| t.wl_surface().clone());
-            if keyboard.current_focus() != target {
-                keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
-            }
-        }
+        self.update_keyboard_focus();
         self.refresh_scales();
         self.broadcast();
+    }
+
+    /// Bề mặt layer-shell lớp Overlay/Top đang xin giữ bàn phím độc quyền (ví dụ trung tâm điều
+    /// khiển của thanh bar khi mở).
+    fn exclusive_layer(&self) -> Option<WlSurface> {
+        self.space.outputs().find_map(|o| {
+            let map = layer_map_for_output(o);
+            map.layers()
+                .filter(|l| matches!(l.layer(), Layer::Overlay | Layer::Top))
+                .find(|l| l.cached_state().keyboard_interactivity == KeyboardInteractivity::Exclusive)
+                .map(|l| l.wl_surface().clone())
+        })
+    }
+
+    /// Chuyển bàn phím cho đúng chỗ: chương trình khoá (đang khoá), bề mặt layer-shell xin giữ bàn
+    /// phím, rồi mới tới cửa sổ đang chọn.
+    pub fn update_keyboard_focus(&mut self) {
+        let keyboard = self.seat.get_keyboard().expect("bàn phím");
+        let target = if self.lock.active() {
+            self.lock_focus()
+        } else if let Some(layer) = self.exclusive_layer() {
+            Some(layer)
+        } else if keyboard.is_grabbed() {
+            // Menu (popup) đang giữ bàn phím thì để yên, nếu không menu sẽ mất phím và tự đóng.
+            return;
+        } else {
+            self.desks
+                .focused()
+                .and_then(|id| self.desks.window(id))
+                .and_then(|w| w.toplevel())
+                .map(|t| t.wl_surface().clone())
+        };
+        if keyboard.current_focus() != target {
+            keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
+        }
     }
 
     /// Đặt lại vị trí một cửa sổ sau khi app commit (viền của app có thể đổi theo kích thước mới).

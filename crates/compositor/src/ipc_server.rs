@@ -156,6 +156,11 @@ impl Comp {
                 self.spawn_locker();
                 return;
             }
+            Command::Quit => {
+                eprintln!("Thoát phiên theo yêu cầu từ thanh bar.");
+                self.loop_signal.stop();
+                return;
+            }
         }
         self.arrange();
     }

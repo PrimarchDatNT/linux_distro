@@ -394,6 +394,9 @@ impl Comp {
         };
         if changed {
             self.arrange();
+        } else {
+            // Bề mặt mới có thể xin giữ bàn phím (trung tâm điều khiển vừa mở).
+            self.update_keyboard_focus();
         }
     }
 }

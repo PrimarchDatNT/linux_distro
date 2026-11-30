@@ -164,6 +164,7 @@ StandardOutput=journal
 StandardError=journal
 WorkingDirectory=$HOME
 Environment=XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=linux-distro RUST_LOG=warn RUST_BACKTRACE=1
+Environment=LINUX_DISTRO_FAKE_SYSTEM=${LINUX_DISTRO_FAKE_SYSTEM:-}
 ExecStart=$BIN/compositor --backend udev --mod alt
 EOF
     sudo systemctl daemon-reload

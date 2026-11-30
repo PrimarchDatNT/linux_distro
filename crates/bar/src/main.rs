@@ -7,10 +7,14 @@
 //! ```sh
 //! bar                              # chạy thật (compositor thường tự mở bar)
 //! bar --preview bar.png [--width 1280] [--scale 2] [--desk 3]   # xuất ảnh xem trước, chạy cả trên macOS
+//! bar --preview-panel bang.png [--page main|wifi|bt] [--scale 2]   # xem trước trung tâm điều khiển
 //! ```
 
 mod app;
+mod backend;
 mod draw;
+mod panel;
+mod system;
 
 fn clock() -> String {
     chrono::Local::now().format("%H:%M").to_string()
@@ -24,7 +28,8 @@ fn preview(path: &str, width: u32, scale: f32, desk: u8) {
     let mut state = draw::sample_state();
     state.desk = desk;
     state.focused = state.current().last().map(|w| w.id);
-    let frame = draw::Frame { state: &state, clock: &clock(), hover: Some(draw::Hit::Tab(3)) };
+    let sys = system::sample();
+    let frame = draw::Frame { state: &state, clock: &clock(), hover: Some(draw::Hit::Tab(3)), system: &sys, panel_open: false };
     let (canvas, _) = draw::draw(&mut fonts, &frame, width, scale);
     let file = std::io::BufWriter::new(std::fs::File::create(path).expect("tạo file ảnh"));
     let mut enc = png::Encoder::new(file, canvas.width, canvas.height);
@@ -34,13 +39,65 @@ fn preview(path: &str, width: u32, scale: f32, desk: u8) {
     println!("{path}");
 }
 
+/// Ảnh xem trước trung tâm điều khiển với trạng thái mẫu, đặt trên nền tối như trên màn hình.
+fn preview_panel(path: &str, scale: f32, page: &str) {
+    let Some(mut fonts) = draw::Fonts::load() else {
+        eprintln!("Không tìm thấy font để vẽ.");
+        std::process::exit(1);
+    };
+    let mut sys = system::sample();
+    let mut ui = panel::Ui::default();
+    match page {
+        "wifi" => {
+            ui.page = panel::Page::Wifi;
+            ui.password = Some(("TP-Link_5G".into(), 6));
+            ui.hover = Some(panel::PanelHit::Network(1));
+            sys.busy = Some("Đang tìm mạng…".into());
+        }
+        "bt" => {
+            ui.page = panel::Page::Bluetooth;
+            ui.hover = Some(panel::PanelHit::Device(1));
+            if let Some(bt) = sys.bluetooth.as_mut() {
+                bt.scanning = true;
+            }
+        }
+        _ => {
+            ui.hover = Some(panel::PanelHit::WifiOpen);
+            ui.confirm = Some(panel::Power::PowerOff);
+        }
+    }
+    let today = chrono::Local::now().date_naive();
+    let drawn = panel::draw(&mut fonts, &sys, &ui, today, scale);
+    let argb = panel::to_argb_rounded(&drawn.canvas, scale);
+    let m = (16.0 * scale) as u32;
+    let mut out = textrender::Canvas::new(drawn.canvas.width + 2 * m, drawn.canvas.height + 2 * m, [0x1b, 0x1c, 0x1b]);
+    for (i, px) in argb.chunks_exact(4).enumerate() {
+        let (x, y) = (i as u32 % drawn.canvas.width + m, i as u32 / drawn.canvas.width + m);
+        let o = ((y * out.width + x) * 3) as usize;
+        let a = px[3] as f32 / 255.0;
+        for (ch, src) in [px[2], px[1], px[0]].iter().enumerate() {
+            out.pixels[o + ch] = (*src as f32 + out.pixels[o + ch] as f32 * (1.0 - a)).round() as u8;
+        }
+    }
+    let file = std::io::BufWriter::new(std::fs::File::create(path).expect("tạo file ảnh"));
+    let mut enc = png::Encoder::new(file, out.width, out.height);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().and_then(|mut w| w.write_image_data(&out.pixels)).expect("ghi PNG");
+    println!("{path} ({} pixel logic)", drawn.height);
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let mut preview_path = None;
+    let mut panel_path = None;
+    let mut page = String::from("main");
     let (mut width, mut scale, mut desk) = (1280u32, 1.0f32, 2u8);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--preview" => preview_path = args.next(),
+            "--preview-panel" => panel_path = args.next(),
+            "--page" => page = args.next().unwrap_or_default(),
             "--width" => width = args.next().and_then(|v| v.parse().ok()).expect("--width cần một số"),
             "--scale" => scale = args.next().and_then(|v| v.parse().ok()).expect("--scale cần một số"),
             "--desk" => desk = args.next().and_then(|v| v.parse().ok()).expect("--desk cần 1, 2 hoặc 3"),
@@ -52,6 +109,10 @@ fn main() {
     }
     if let Some(path) = preview_path {
         preview(&path, width, scale, desk);
+        return;
+    }
+    if let Some(path) = panel_path {
+        preview_panel(&path, scale, &page);
         return;
     }
     run();
