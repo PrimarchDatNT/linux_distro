@@ -1,0 +1,9 @@
+[package]
+name = "font-lab"
+description = "Xuất ảnh so sánh các kiểu render chữ (hinting, gamma, độ đậm, subpixel) với tiếng Việt"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+textrender = { path = "../textrender" }
+png = "0.18.1"

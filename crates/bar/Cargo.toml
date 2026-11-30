@@ -1,0 +1,15 @@
+[package]
+name = "bar"
+description = "Thanh bar chạy dạng layer-shell trên compositor, tự vẽ bằng CPU với textrender"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ipc = { path = "../ipc" }
+textrender = { path = "../textrender" }
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+# Chỉ để xuất ảnh xem trước (`bar --preview anh.png`), dùng được cả trên macOS.
+png = "0.18.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop"] }

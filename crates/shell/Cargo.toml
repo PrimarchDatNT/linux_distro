@@ -1,0 +1,24 @@
+[package]
+name = "shell"
+description = "Shell desktop: thanh bar và hai desktop (toàn màn hình kèm tab, tự chia ô)"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+layout.workspace = true
+textrender = { path = "../textrender" }
+# Tắt tính năng mặc định để bỏ "web-colors": iced sẽ trộn màu tuyến tính, đúng kiểu render chữ đã chọn.
+# smol: cho iced::time::every (đồng hồ). advanced + image-without-codecs: cho widget chữ tự vẽ.
+iced = { version = "0.14.0", default-features = false, features = [
+    "wgpu",
+    "tiny-skia",
+    "crisp",
+    "thread-pool",
+    "linux-theme-detection",
+    "x11",
+    "wayland",
+    "smol",
+    "advanced",
+    "image-without-codecs",
+] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }

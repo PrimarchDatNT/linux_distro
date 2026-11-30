@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+members = ["crates/layout", "crates/shell", "crates/textrender", "crates/font-lab", "crates/compositor", "crates/ipc", "crates/bar"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+layout = { path = "crates/layout" }
+
+# Biên dịch thư viện ở mức tối ưu cả khi chạy bản dev, để render chữ và iced chạy mượt.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.textrender]
+opt-level = 3

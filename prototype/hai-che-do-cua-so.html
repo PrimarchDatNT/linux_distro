@@ -1,0 +1,971 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0}[hidden]{display:none!important}</style>
+<title>Hai chế độ cửa sổ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500;700&display=swap">
+<style>
+/* Layout: màn hình mô phỏng chiếm bề ngang trang, thanh điều khiển ngay dưới, phím tắt và luật chia ở cuối.
+   Giao diện: bảng màu "Materia Manjaro" trong Ghostty — nền than #282828, chữ trắng ngà, xanh lá #41C77C chỉ dùng để nhấn; font RobotoMono. */
+:root {
+  color-scheme: dark;
+  --page: #1d1d1d;
+  --bg: #282828;
+  --raise: #303030;
+  --hover: #383838;
+  --line: #3a3a3a;
+  --line-strong: #4a4a4a;
+  --fg: #edf0f5;
+  --fg-2: #c8cdd4;
+  --muted: #a0aaab;
+  --faint: #7f8c8d;
+  --select: rgba(127, 140, 141, .45);
+  --accent: #41c77c;
+  --accent-hi: #55d18c;
+  --on-accent: #1d1d1d;
+  --red: #e64e42;
+  --orange: #f99948;
+  --yellow: #f9a55b;
+  --purple: #9059c8;
+  --blue: #4785eb;
+  --bar: rgba(29, 29, 29, .92);
+  --wall-a: #2e3631;
+  --wall-b: #1b1c1b;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 10px 30px rgba(0, 0, 0, .32);
+  --g-browser: var(--blue);
+  --g-term: var(--accent);
+  --g-editor: var(--purple);
+  --g-files: var(--yellow);
+  --g-notes: var(--orange);
+  --g-music: var(--red);
+  --g-chat: var(--accent);
+  --font-mono: "RobotoMono Nerd Font Propo", "Roboto Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+::selection { background: var(--select); color: var(--fg); }
+body {
+  background: var(--page); color: var(--fg);
+  font-family: var(--font-mono); font-size: 14px; line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+.page {
+  max-width: 1180px; margin: 0 auto; display: grid; gap: 18px;
+  padding-block: 28px 56px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.head { display: grid; gap: 6px; max-width: 76ch; }
+.eyebrow { margin: 0; font-size: 13px; color: var(--muted); }
+.pr { color: var(--accent); font-weight: 500; }
+.ar { color: var(--accent); }
+h1 { margin: 0; font-size: clamp(22px, 3.2vw, 30px); line-height: 1.2; font-weight: 700; letter-spacing: -0.01em; text-wrap: balance; }
+.lede { margin: 0; color: var(--muted); }
+@keyframes blink { 50% { opacity: 0; } }
+
+/* ---------- màn hình mô phỏng ---------- */
+.monitor { border-radius: 12px; box-shadow: 0 0 0 1px var(--line), var(--shadow); transition: box-shadow .2s; }
+.monitor:focus-within { box-shadow: 0 0 0 1.5px var(--accent), var(--shadow); }
+.screen-wrap { position: relative; width: 100%; max-width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 12px; background: var(--wall-b); }
+.screen {
+  position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden;
+  background: radial-gradient(120% 100% at 25% 0%, var(--wall-a), var(--wall-b));
+  font-family: var(--font-mono); color: var(--fg); outline: none;
+  user-select: none; -webkit-user-select: none;
+}
+.screen button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
+
+.bar {
+  position: absolute; left: 0; top: 0; right: 0; height: 34px; z-index: 20;
+  display: flex; align-items: center; gap: 10px; padding: 0 8px;
+  background: var(--bar); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 500;
+}
+.ws-group { display: flex; gap: 3px; flex: none; }
+.screen .ws { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 5px; color: var(--muted); }
+.screen .ws:hover { background: var(--hover); color: var(--fg); }
+.screen .ws.on { background: var(--accent); color: var(--on-accent); }
+.ws b { font-weight: 700; }
+.ws small { font-size: 10px; opacity: .8; }
+.ws svg { width: 12px; height: 12px; display: block; }
+.tabs { flex: 1; min-width: 0; display: flex; gap: 2px; overflow: hidden; }
+.tabs-empty { color: var(--muted); padding-left: 6px; }
+.tab { display: flex; align-items: center; flex: 0 1 200px; min-width: 70px; height: 24px; border-radius: 5px; color: var(--muted); }
+.tab:hover { background: var(--hover); color: var(--fg); }
+.tab.on { background: var(--raise); color: var(--fg); box-shadow: inset 0 -2px 0 var(--accent); }
+.screen .tab-main { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; height: 100%; padding: 0 4px 0 9px; text-align: left; }
+.tab-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.glyph { flex: none; width: 1.2ch; text-align: center; font-style: normal; font-weight: 700; }
+.screen .tab-x { flex: none; width: 18px; height: 18px; margin-right: 3px; border-radius: 4px; display: grid; place-items: center; opacity: 0; font-size: 14px; line-height: 1; }
+.tab:hover .tab-x, .tab.on .tab-x { opacity: .6; }
+.screen .tab-x:hover { opacity: 1; background: var(--line-strong); }
+.bar-r { display: flex; align-items: center; gap: 8px; flex: none; }
+.screen .plus { width: 24px; height: 24px; border-radius: 5px; font-size: 16px; line-height: 1; display: grid; place-items: center; color: var(--fg); }
+.screen .plus:hover, .screen .plus[aria-expanded="true"] { background: var(--hover); }
+.clock { color: var(--muted); font-variant-numeric: tabular-nums; padding-right: 4px; }
+
+.desk { position: absolute; inset: 0; transition: opacity .26s ease, transform .26s ease; }
+.desk.off { opacity: 0; transform: translateY(16px); pointer-events: none; }
+
+.fullwin { position: absolute; left: 0; right: 0; bottom: 0; background: var(--bg); transition: opacity .2s ease, transform .2s ease; }
+.fullwin.prev { opacity: 0; transform: translateX(-28px); pointer-events: none; }
+.fullwin.next { opacity: 0; transform: translateX(28px); pointer-events: none; }
+
+.tile {
+  position: absolute; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--bg); border-radius: 8px; box-shadow: 0 0 0 1px var(--line), var(--shadow);
+  transition: left .22s ease, top .22s ease, width .22s ease, height .22s ease, box-shadow .15s;
+}
+.tile.focus { box-shadow: 0 0 0 1.5px var(--accent), var(--shadow); }
+.tile.new { animation: pop .24s ease; }
+@keyframes pop { from { opacity: 0; transform: scale(.96); } }
+.thead { flex: none; height: 30px; display: flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; background: var(--raise); border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 500; }
+.ttabs { flex: 1; min-width: 0; display: flex; gap: 2px; overflow: hidden; }
+.screen .ttab { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 200px; height: 22px; padding: 0 8px; border-radius: 4px; color: var(--muted); }
+.ttab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.screen .ttab.on { color: var(--fg); background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
+.screen .thead.single .ttab.on { background: none; box-shadow: none; padding-left: 4px; }
+.screen .tbtn { flex: none; width: 22px; height: 22px; border-radius: 4px; display: grid; place-items: center; color: var(--muted); }
+.screen .tbtn:hover { background: var(--hover); color: var(--fg); }
+.tbtn svg { width: 12px; height: 12px; display: block; }
+.tbody { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+
+.split-h { position: absolute; z-index: 6; touch-action: none; transition: left .22s ease, top .22s ease, width .22s ease, height .22s ease; }
+.split-h.row { cursor: col-resize; }
+.split-h.col { cursor: row-resize; }
+.split-h::after { content: ""; position: absolute; border-radius: 2px; background: var(--accent); opacity: 0; transition: opacity .15s; }
+.split-h.row::after { top: 18%; bottom: 18%; left: 50%; width: 3px; margin-left: -1.5px; }
+.split-h.col::after { left: 18%; right: 18%; top: 50%; height: 3px; margin-top: -1.5px; }
+.split-h:hover::after, .split-h.drag::after { opacity: 1; }
+.ratio {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2;
+  padding: 4px 8px; border-radius: 5px; background: var(--accent); color: var(--on-accent);
+  font-size: 12px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap;
+  opacity: 0; pointer-events: none; transition: opacity .15s;
+}
+.split-h.drag .ratio { opacity: 1; }
+.screen.dragging .tile, .screen.dragging .split-h { transition: box-shadow .15s; }
+.screen.dragging { cursor: grabbing; }
+
+.menu { position: absolute; top: 38px; right: 8px; z-index: 30; width: 240px; padding: 4px; border-radius: 8px; background: var(--raise); box-shadow: 0 0 0 1px var(--line-strong), var(--shadow); display: grid; gap: 1px; font-size: 12.5px; }
+.menu-title { padding: 6px 8px 4px; font-size: 11px; color: var(--muted); }
+.screen .menu button { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 5px; text-align: left; }
+.screen .menu button:hover, .screen .menu button:focus-visible { background: var(--hover); outline: none; }
+.menu small { margin-left: auto; color: var(--muted); font-size: 10.5px; }
+
+.toast {
+  position: absolute; left: 50%; bottom: 18px; z-index: 40; max-width: 80%;
+  transform: translate(-50%, 8px); padding: 8px 14px; border-radius: 8px;
+  background: var(--hover); color: var(--fg); box-shadow: 0 0 0 1px var(--line-strong), var(--shadow);
+  font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s;
+}
+.toast::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 9px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+.empty { position: absolute; left: 0; right: 0; top: 34px; bottom: 0; display: grid; place-items: center; text-align: center; }
+.empty div { padding: 18px 22px; border-radius: 8px; background: var(--raise); box-shadow: 0 0 0 1px var(--line); font-size: 13px; line-height: 1.55; max-width: 360px; color: var(--muted); }
+.empty b { display: block; font-size: 14px; margin-bottom: 4px; color: var(--fg); }
+
+/* ---------- nội dung giả của từng app ---------- */
+.app { position: absolute; inset: 0; overflow: hidden; font-size: 12.5px; color: var(--fg); }
+.app-browser .url { margin: 8px 10px; height: 26px; border-radius: 6px; background: var(--page); box-shadow: inset 0 0 0 1px var(--line); display: flex; align-items: center; gap: 7px; padding: 0 10px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.lock { width: 9px; height: 9px; flex: none; border-radius: 2px; border: 1.5px solid var(--faint); }
+.app-browser .doc { padding: 6px 22px; max-width: 700px; margin: 0 auto; }
+.app-browser h3 { margin: 6px 0 4px; font-size: 19px; font-weight: 700; }
+.app-browser p { margin: 0 0 10px; line-height: 1.6; color: var(--fg-2); }
+.skel { height: 7px; border-radius: 4px; background: var(--line); margin: 10px 0; }
+.ph { height: 96px; border-radius: 6px; margin: 12px 0; background: var(--raise); }
+.app-term pre { margin: 0; padding: 10px 12px; font: 12px/1.6 var(--font-mono); white-space: pre; }
+.app-term .dim { color: var(--faint); }
+.cur { display: inline-block; width: 7px; height: 14px; background: var(--fg); vertical-align: -2px; animation: blink 1.1s steps(1) infinite; }
+.app-editor { display: flex; font: 12px/1.65 var(--font-mono); }
+.app-editor .gut { margin: 0; padding: 10px 10px 10px 12px; color: var(--faint); text-align: right; font: inherit; white-space: pre; }
+.app-editor .code { margin: 0; padding: 10px 12px 10px 4px; font: inherit; white-space: pre; color: var(--fg-2); }
+.app-editor .k { color: var(--accent); font-weight: 500; }
+.app-editor .t { color: var(--blue); }
+.app-editor .c { color: var(--faint); font-style: italic; }
+.app-files { padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; align-content: start; }
+.fi { display: grid; justify-items: center; gap: 6px; padding: 10px 4px; border-radius: 6px; font-size: 11.5px; text-align: center; color: var(--fg-2); }
+.fi i { width: 34px; height: 26px; border-radius: 3px 6px 6px 6px; background: var(--yellow); display: block; }
+.app-notes { padding: 14px 22px; line-height: 1.7; color: var(--fg-2); }
+.app-notes h4 { margin: 0 0 8px; font-size: 16px; color: var(--fg); }
+.app-notes ul { margin: 0 0 10px; padding-left: 18px; }
+.app-notes .sample { margin: 0; font-size: 17px; color: var(--fg); }
+.app-music { display: flex; gap: 18px; padding: 16px; flex-wrap: wrap; align-content: flex-start; }
+.eq { margin: 0; padding: 10px 12px; flex: none; font: 18px/1.05 var(--font-mono); color: var(--accent); background: var(--raise); border-radius: 6px; }
+.tracks { flex: 1; min-width: 190px; display: grid; gap: 2px; align-content: start; }
+.trk { display: flex; justify-content: space-between; gap: 10px; padding: 5px 8px; border-radius: 5px; color: var(--fg-2); }
+.trk.on { background: var(--raise); color: var(--fg); font-weight: 500; }
+.trk span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
+.app-chat { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.msg { max-width: 76%; padding: 7px 11px; border-radius: 8px; background: var(--raise); line-height: 1.45; color: var(--fg-2); }
+.msg.me { align-self: flex-end; background: var(--accent); color: var(--on-accent); }
+
+/* ---------- điều khiển của trang ---------- */
+.toolbar { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: center; }
+.seg { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.seg-label { font-size: 12px; color: var(--muted); }
+.seg-btns { display: inline-flex; padding: 3px; border-radius: 7px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
+.seg-btns button { font: 500 13px/1 var(--font-mono); padding: 8px 12px; border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; }
+.seg-btns button:hover { color: var(--fg); }
+.seg-btns button[aria-pressed="true"] { background: var(--hover); color: var(--fg); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.btn { font: 500 13px/1 var(--font-mono); padding: 9px 13px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.btn:hover { background: var(--raise); border-color: var(--faint); }
+.btn:disabled { opacity: .45; cursor: default; background: var(--bg); border-color: var(--line); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.primary:hover { background: var(--accent-hi); border-color: var(--accent-hi); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; font-size: 13px; color: var(--muted); margin: 0; }
+.meta span { min-width: 0; }
+.notes-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 28px; border-top: 1px solid var(--line); padding-top: 22px; }
+.notes-grid > div { min-width: 0; }
+h2 { margin: 0 0 12px; font-size: 15px; font-weight: 700; }
+.keys { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 9px 14px; align-items: baseline; }
+.keys dt { white-space: nowrap; }
+.keys dd { margin: 0; color: var(--fg-2); }
+kbd { display: inline-block; min-width: 22px; padding: 3px 6px; border-radius: 4px; border: 1px solid var(--line-strong); border-bottom-width: 2px; background: var(--raise); font: 500 12px/1 var(--font-mono); text-align: center; color: var(--fg); }
+.rules { margin: 0; padding-left: 22px; display: grid; gap: 9px; color: var(--fg-2); }
+.rules li::marker { color: var(--accent); font-weight: 700; }
+.small { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+.foot { margin: 0; font-size: 12.5px; color: var(--muted); max-width: 90ch; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="head">
+    <p class="eyebrow"><span class="pr">~/prototype</span> <span class="ar">❯</span> ./hai-che-do --ux</p>
+    <h1>Hai chế độ cửa sổ</h1>
+    <p class="lede">Desktop 1: mọi cửa sổ chạy toàn màn hình, chuyển qua lại bằng tab trên thanh bar. Desktop 2: một vùng cố định tự chia chỗ cho cửa sổ mới, kéo khe giữa hai ô để chỉnh tỉ lệ.</p>
+  </header>
+
+  <div class="monitor">
+    <div class="screen-wrap" id="wrap">
+      <div class="screen" id="screen" tabindex="0" role="application" aria-label="Màn hình mô phỏng">
+        <div class="desk desk1" id="desk1"></div>
+        <div class="desk desk2" id="desk2"></div>
+        <div class="bar" id="bar"></div>
+        <div class="menu" id="menu" hidden></div>
+        <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      </div>
+    </div>
+  </div>
+
+  <p class="meta"><span id="status">Đang tải mô phỏng…</span><span id="hint">Bấm vào màn hình để dùng phím tắt.</span></p>
+
+  <div class="toolbar" id="toolbar">
+    <div class="seg">
+      <span class="seg-label">màn hình:</span>
+      <div class="seg-btns">
+        <button type="button" id="scr-laptop" data-screen="laptop" aria-pressed="true">Laptop 16:10</button>
+        <button type="button" id="scr-wide" data-screen="wide" aria-pressed="false">Màn rộng 21:9</button>
+      </div>
+    </div>
+    <div class="seg">
+      <span class="seg-label">desktop 2 chia kiểu:</span>
+      <div class="seg-btns">
+        <button type="button" id="pol-smart" data-policy="smart" aria-pressed="true">Thông minh</button>
+        <button type="button" id="pol-master" data-policy="master" aria-pressed="false">Cột chính + phụ</button>
+      </div>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn primary" id="btn-new">Mở cửa sổ mới</button>
+      <button type="button" class="btn" id="btn-move">Chuyển cửa sổ sang Desktop 1</button>
+      <button type="button" class="btn" id="btn-eq">Chia đều Desktop 2</button>
+      <button type="button" class="btn" id="btn-reset">Đặt lại</button>
+    </div>
+  </div>
+
+  <section class="notes-grid">
+    <div>
+      <h2>Phím tắt</h2>
+      <dl class="keys">
+        <dt><kbd>1</kbd> <kbd>2</kbd></dt><dd>Chuyển sang Desktop 1 hoặc Desktop 2</dd>
+        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Desktop 1: tab trước, tab sau. Desktop 2: sang ô bên trái, bên phải</dd>
+        <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Desktop 2: sang ô bên trên, bên dưới</dd>
+        <dt><kbd>N</kbd></dt><dd>Mở cửa sổ mới trên desktop đang xem</dd>
+        <dt><kbd>W</kbd></dt><dd>Đóng cửa sổ đang chọn</dd>
+        <dt><kbd>M</kbd></dt><dd>Chuyển cửa sổ đang chọn sang desktop kia</dd>
+        <dt><kbd>R</kbd></dt><dd>Chia đều lại các ô ở Desktop 2</dd>
+      </dl>
+      <p class="small">Kéo khe giữa hai ô để chỉnh tỉ lệ, bấm đúp vào khe để chia đều hai ô đó. Trên máy thật, các phím này sẽ đi kèm phím Super.</p>
+    </div>
+    <div>
+      <h2>Luật chia ở Desktop 2</h2>
+      <ol class="rules">
+        <li>Chia đôi ô đang chọn theo cạnh dài hơn. Ô nằm ngang thì cửa sổ mới vào bên phải, ô đứng thì vào bên dưới.</li>
+        <li>Nếu ô đang chọn đã quá nhỏ để chia, chia ô lớn nhất trên màn hình.</li>
+        <li>Không còn ô nào đủ lớn thì cửa sổ mới thành một tab trong ô đang chọn.</li>
+        <li>Đóng cửa sổ thì ô bên cạnh nở ra lấp chỗ trống. Tỉ lệ bạn đã kéo ở các ô khác giữ nguyên.</li>
+      </ol>
+      <p class="small">Kiểu “Cột chính + phụ”: cửa sổ đầu tiên chiếm cột trái, các cửa sổ sau xếp chồng ở cột phải.</p>
+    </div>
+  </section>
+
+  <p class="foot">Mô phỏng dùng độ phân giải ảo 1280×800 cho laptop và 1720×720 cho màn rộng. Một ô mới phải rộng ít nhất 300 px và cao 200 px mới được tạo; khi kéo, mỗi ô giữ tối thiểu 120 px.</p>
+</div>
+
+<script>
+(() => {
+  const BAR = 34, OUT = 8, GAP = 8, MIN_W = 300, MIN_H = 200, MIN_DRAG = 120;
+  const SCREENS = {
+    laptop: { w: 1280, h: 800, label: 'laptop 16:10' },
+    wide: { w: 1720, h: 720, label: 'màn rộng 21:9' },
+  };
+  const APPS = {
+    browser: { name: 'Trình duyệt', title: 'Wayland – ArchWiki', glyph: '@' },
+    term: { name: 'Terminal', title: 'Terminal', glyph: '>' },
+    editor: { name: 'Editor', title: 'layout.rs', glyph: '{' },
+    files: { name: 'Tệp', title: 'Tệp', glyph: '/' },
+    notes: { name: 'Ghi chú', title: 'Ý tưởng desktop', glyph: '#' },
+    music: { name: 'Nhạc', title: 'Nhạc', glyph: '♪' },
+    chat: { name: 'Chat', title: 'Nhóm dev', glyph: '~' },
+  };
+  const APP_ORDER = ['browser', 'term', 'editor', 'files', 'notes', 'music', 'chat'];
+
+  const $ = id => document.getElementById(id);
+  const wrap = $('wrap'), screen = $('screen'), bar = $('bar'), desk1 = $('desk1'), desk2 = $('desk2');
+  const menu = $('menu'), toastEl = $('toast');
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  let S = null;
+  let scale = 1;
+  let drag = null;
+
+  const fresh = () => ({
+    screen: 'laptop', policy: 'smart', desk: 2, nextId: 1,
+    wins: {}, d1: { list: [], active: null }, d2: { root: null, focus: null },
+  });
+  const uid = p => p + (S.nextId++);
+  const dims = () => SCREENS[S.screen];
+
+  function newWin(app) {
+    const id = uid('w');
+    const same = Object.values(S.wins).filter(w => w.app === app).length;
+    S.wins[id] = { id, app, title: APPS[app].title + (same ? ' ' + (same + 1) : '') };
+    return id;
+  }
+  const winName = id => '“' + S.wins[id].title + '”';
+
+  /* ---------- cây chia ô của Desktop 2 ---------- */
+  function leaves(n, out = []) {
+    if (!n) return out;
+    if (n.type === 'leaf') out.push(n); else n.children.forEach(c => leaves(c, out));
+    return out;
+  }
+  function findNode(id, n = S.d2.root) {
+    if (!n) return null;
+    if (n.id === id) return n;
+    if (n.type === 'split') for (const c of n.children) { const r = findNode(id, c); if (r) return r; }
+    return null;
+  }
+  function parentOf(target, n = S.d2.root) {
+    if (!n || n.type === 'leaf') return null;
+    for (const c of n.children) {
+      if (c === target) return n;
+      const r = parentOf(target, c);
+      if (r) return r;
+    }
+    return null;
+  }
+  function replaceNode(oldN, newN) {
+    const p = parentOf(oldN);
+    if (!p) S.d2.root = newN; else p.children[p.children.indexOf(oldN)] = newN;
+  }
+  const leafOfWin = id => leaves(S.d2.root).find(l => l.wins.includes(id));
+  function focusedLeaf() {
+    const all = leaves(S.d2.root);
+    if (!all.length) return null;
+    let l = all.find(x => x.id === S.d2.focus);
+    if (!l) { l = all[0]; S.d2.focus = l.id; }
+    return l;
+  }
+  const newLeaf = winId => ({ id: uid('l'), type: 'leaf', wins: [winId], active: winId, w: 1 });
+
+  function d2Area() {
+    const { w, h } = dims();
+    return { x: OUT, y: BAR + OUT, w: w - 2 * OUT, h: h - BAR - 2 * OUT };
+  }
+  function computeD2() {
+    const res = { tiles: [], divs: [], avail: {}, rects: {} };
+    const walk = (n, r) => {
+      res.rects[n.id] = r;
+      if (n.type === 'leaf') { res.tiles.push({ leaf: n, r }); return; }
+      const row = n.dir === 'row';
+      const len = (row ? r.w : r.h) - GAP * (n.children.length - 1);
+      res.avail[n.id] = len;
+      const sum = n.children.reduce((a, c) => a + c.w, 0);
+      let pos = row ? r.x : r.y;
+      n.children.forEach((c, i) => {
+        const l = len * c.w / sum;
+        walk(c, row ? { x: pos, y: r.y, w: l, h: r.h } : { x: r.x, y: pos, w: r.w, h: l });
+        pos += l;
+        if (i < n.children.length - 1) {
+          res.divs.push({ split: n, i, r: row ? { x: pos, y: r.y, w: GAP, h: r.h } : { x: r.x, y: pos, w: r.w, h: GAP } });
+          pos += GAP;
+        }
+      });
+    };
+    if (S.d2.root) walk(S.d2.root, d2Area());
+    return res;
+  }
+
+  const fits = (r, dir) => dir === 'row'
+    ? (r.w - GAP) / 2 >= MIN_W && r.h >= MIN_H
+    : (r.h - GAP) / 2 >= MIN_H && r.w >= MIN_W;
+  const prefDirs = r => (r.w >= r.h ? ['row', 'col'] : ['col', 'row']);
+
+  function splitLeaf(target, winId, dir) {
+    const leaf = newLeaf(winId);
+    const p = parentOf(target);
+    if (p && p.dir === dir) {
+      const half = target.w / 2;
+      target.w = half; leaf.w = half;
+      p.children.splice(p.children.indexOf(target) + 1, 0, leaf);
+    } else {
+      const split = { id: uid('s'), type: 'split', dir, w: target.w, children: [target, leaf] };
+      replaceNode(target, split);
+      target.w = 1;
+    }
+    S.d2.focus = leaf.id;
+    return leaf;
+  }
+  function addTab(leaf, winId) {
+    leaf.wins.push(winId); leaf.active = winId; S.d2.focus = leaf.id;
+  }
+
+  function insertSmart(winId) {
+    if (!S.d2.root) {
+      const l = newLeaf(winId);
+      S.d2.root = l; S.d2.focus = l.id;
+      return 'Mở ' + winName(winId) + ', chiếm cả vùng';
+    }
+    const L = computeD2();
+    const foc = focusedLeaf();
+    const others = L.tiles.filter(t => t.leaf !== foc).sort((a, b) => b.r.w * b.r.h - a.r.w * a.r.h);
+    const cands = [{ leaf: foc, r: L.rects[foc.id] }, ...others];
+    for (let k = 0; k < cands.length; k++) {
+      const { leaf, r } = cands[k];
+      for (const dir of prefDirs(r)) {
+        if (!fits(r, dir)) continue;
+        const name = winName(leaf.active);
+        splitLeaf(leaf, winId, dir);
+        const where = dir === 'row' ? ' vào bên phải ' : ' vào bên dưới ';
+        return (k === 0 ? '' : 'Ô đang chọn đã nhỏ. ') + winName(winId) + where + name;
+      }
+    }
+    const name = winName(foc.active);
+    addTab(foc, winId);
+    return 'Hết chỗ chia: ' + winName(winId) + ' thành tab cạnh ' + name;
+  }
+
+  function insertMaster(winId) {
+    const root = S.d2.root;
+    if (!root) return insertSmart(winId);
+    if (root.type === 'leaf') {
+      const name = winName(root.active);
+      const leaf = splitLeaf(root, winId, 'row');
+      S.d2.root.children[0].w = 1.4; leaf.w = 1;
+      return winName(winId) + ' vào cột phụ, cạnh ' + name;
+    }
+    if (root.dir === 'row' && root.children.length === 2) {
+      const L = computeD2();
+      const stack = root.children[1];
+      if (stack.type === 'leaf') {
+        if (fits(L.rects[stack.id], 'col')) { splitLeaf(stack, winId, 'col'); return winName(winId) + ' xếp vào cột phụ'; }
+        addTab(stack, winId); return 'Cột phụ đã đầy: ' + winName(winId) + ' thành tab';
+      }
+      if (stack.dir === 'col' && stack.children.every(c => c.type === 'leaf')) {
+        const r = L.rects[stack.id], n = stack.children.length + 1;
+        if ((r.h - GAP * (n - 1)) / n >= MIN_H && r.w >= MIN_W) {
+          const leaf = newLeaf(winId);
+          leaf.w = stack.children.reduce((a, c) => a + c.w, 0) / stack.children.length;
+          stack.children.push(leaf); S.d2.focus = leaf.id;
+          return winName(winId) + ' xếp vào cột phụ';
+        }
+        addTab(stack.children[stack.children.length - 1], winId);
+        return 'Cột phụ đã đầy: ' + winName(winId) + ' thành tab';
+      }
+    }
+    return insertSmart(winId) + ' (bố cục đã đổi nên dùng kiểu thông minh)';
+  }
+  const insertD2 = id => (S.policy === 'master' ? insertMaster : insertSmart)(id);
+
+  function removeFromD2(winId) {
+    const leaf = leafOfWin(winId);
+    if (!leaf) return;
+    const idx = leaf.wins.indexOf(winId);
+    leaf.wins.splice(idx, 1);
+    if (leaf.wins.length) {
+      if (leaf.active === winId) leaf.active = leaf.wins[Math.max(0, idx - 1)];
+      return;
+    }
+    const p = parentOf(leaf);
+    if (!p) { S.d2.root = null; S.d2.focus = null; return; }
+    const i = p.children.indexOf(leaf);
+    const nb = p.children[i - 1] || p.children[i + 1];
+    nb.w += leaf.w;
+    p.children.splice(i, 1);
+    if (p.children.length === 1) {
+      const only = p.children[0];
+      const gp = parentOf(p);
+      if (gp && only.type === 'split' && only.dir === gp.dir) {
+        const sum = only.children.reduce((a, c) => a + c.w, 0);
+        only.children.forEach(c => { c.w = c.w / sum * p.w; });
+        gp.children.splice(gp.children.indexOf(p), 1, ...only.children);
+      } else {
+        only.w = p.w;
+        replaceNode(p, only);
+      }
+    }
+    if (S.d2.focus === leaf.id) {
+      const pick = leaves(nb)[0] || leaves(S.d2.root)[0];
+      S.d2.focus = pick ? pick.id : null;
+    }
+  }
+
+  /* ---------- Desktop 1 ---------- */
+  function addToD1(winId) {
+    const l = S.d1.list;
+    l.splice(l.indexOf(S.d1.active) + 1, 0, winId);
+    S.d1.active = winId;
+  }
+  function removeFromD1(winId) {
+    const l = S.d1.list, i = l.indexOf(winId);
+    if (i < 0) return;
+    l.splice(i, 1);
+    if (S.d1.active === winId) S.d1.active = l.length ? l[Math.min(i, l.length - 1)] : null;
+  }
+  const deskOf = id => (S.d1.list.includes(id) ? 1 : 2);
+
+  /* ---------- hành động ---------- */
+  function focusedWin() {
+    if (S.desk === 1) return S.d1.active;
+    const l = focusedLeaf();
+    return l ? l.active : null;
+  }
+  function setDesk(n) { if (S.desk === n) return; S.desk = n; closeMenu(); render(); }
+  function openApp(app) {
+    const id = newWin(app);
+    let msg;
+    if (S.desk === 1) { addToD1(id); msg = 'Mở ' + winName(id) + ' toàn màn hình'; }
+    else msg = insertD2(id);
+    closeMenu(); render(); toast(msg);
+  }
+  function openNext() {
+    const open = new Set(Object.values(S.wins).map(w => w.app));
+    const app = APP_ORDER.find(a => !open.has(a)) || APP_ORDER[S.nextId % APP_ORDER.length];
+    openApp(app);
+  }
+  function closeWin(id) {
+    if (!id || !S.wins[id]) return;
+    const name = winName(id);
+    if (deskOf(id) === 1) removeFromD1(id); else removeFromD2(id);
+    delete S.wins[id];
+    render(); toast('Đóng ' + name);
+  }
+  function moveWin(id) {
+    if (!id || !S.wins[id]) return;
+    if (deskOf(id) === 1) { removeFromD1(id); insertD2(id); toast('Chuyển ' + winName(id) + ' sang Desktop 2'); }
+    else { removeFromD2(id); addToD1(id); toast('Chuyển ' + winName(id) + ' sang Desktop 1, toàn màn hình'); }
+    render();
+  }
+  function activateWin(id) {
+    if (deskOf(id) === 1) S.d1.active = id;
+    else { const leaf = leafOfWin(id); leaf.active = id; S.d2.focus = leaf.id; }
+    render();
+  }
+  function cycleTab(step) {
+    const l = S.d1.list;
+    if (l.length < 2) return;
+    S.d1.active = l[(l.indexOf(S.d1.active) + step + l.length) % l.length];
+    render();
+  }
+  function focusDir(dx, dy) {
+    const L = computeD2(), cur = focusedLeaf();
+    if (!cur) return;
+    const a = L.rects[cur.id], ax = a.x + a.w / 2, ay = a.y + a.h / 2;
+    let best = null, bd = Infinity;
+    for (const t of L.tiles) {
+      if (t.leaf === cur) continue;
+      const vx = t.r.x + t.r.w / 2 - ax, vy = t.r.y + t.r.h / 2 - ay;
+      const along = vx * dx + vy * dy;
+      if (along <= 1) continue;
+      const d = along + Math.abs(dx ? vy : vx) * 2;
+      if (d < bd) { bd = d; best = t.leaf; }
+    }
+    if (best) { S.d2.focus = best.id; render(); }
+  }
+  function equalize() {
+    const walk = n => { if (!n) return; n.w = 1; if (n.type === 'split') n.children.forEach(walk); };
+    walk(S.d2.root);
+    render(); toast('Đã chia đều các ô ở Desktop 2');
+  }
+
+  /* ---------- nội dung giả ---------- */
+  const EDITOR = [
+    '<span class="c">/// Chia ô theo cạnh dài hơn</span>',
+    '<span class="k">fn</span> split_dir(r: <span class="t">Rect</span>) -&gt; <span class="t">Dir</span> {',
+    '    <span class="k">if</span> r.w &gt;= r.h { <span class="t">Dir</span>::Row } <span class="k">else</span> { <span class="t">Dir</span>::Col }',
+    '}',
+    '',
+    '<span class="k">fn</span> insert(tree: &amp;<span class="k">mut</span> <span class="t">Tree</span>, win: <span class="t">WinId</span>) {',
+    '    <span class="k">let</span> target = tree.focused();',
+    '    <span class="k">match</span> tree.try_split(target, win) {',
+    '        <span class="t">Ok</span>(_) =&gt; {}',
+    '        <span class="t">Err</span>(<span class="t">TooSmall</span>) =&gt; tree.add_tab(target, win),',
+    '    }',
+    '}',
+  ];
+  const TERM = [
+    '<span class="pr">~/dev/shell</span> <span class="ar">❯</span> cargo build --release',
+    '<span class="dim">   Compiling shell v0.1.0 (~/dev/shell)</span>',
+    '<span class="dim">    Finished `release` profile [optimized] in 41.2s</span>',
+    '<span class="pr">~/dev/shell</span> <span class="ar">❯</span> niri msg focused-window',
+    'Window ID 12: (focused)',
+    '  Title: "layout.rs"',
+    '  App ID: "editor"',
+    '<span class="pr">~/dev/shell</span> <span class="ar">❯</span> <span class="cur"></span>',
+  ];
+  const EQ = ['▂ ▅ ▃ ▇ ▄ ▆ ▂', '▅ ▇ ▆ █ ▇ █ ▄', '█ █ █ █ █ █ █'].join('\n');
+  function appHTML(w) {
+    switch (w.app) {
+      case 'browser':
+        return '<div class="app app-browser"><div class="url"><span class="lock"></span>wiki.archlinux.org/title/Wayland</div><div class="doc"><h3>Wayland</h3><p>Wayland là giao thức hiển thị. Ở Wayland, compositor vừa quản lý cửa sổ vừa là máy chủ hiển thị.</p><div class="ph"></div><p>Vài compositor phổ biến: niri, Sway, Hyprland, KWin, Mutter, cosmic-comp.</p><div class="skel" style="width:92%"></div><div class="skel" style="width:84%"></div><div class="skel" style="width:58%"></div></div></div>';
+      case 'term':
+        return '<div class="app app-term"><pre>' + TERM.join('\n') + '</pre></div>';
+      case 'editor':
+        return '<div class="app app-editor"><pre class="gut">' + EDITOR.map((_, i) => i + 1).join('\n') + '</pre><pre class="code">' + EDITOR.join('\n') + '</pre></div>';
+      case 'files':
+        return '<div class="app app-files">' + ['Tài liệu', 'Tải về', 'Ảnh', 'Nhạc', 'Video', 'dev', '.config', 'dotfiles']
+          .map(n => '<div class="fi"><i></i>' + n + '</div>').join('') + '</div>';
+      case 'notes':
+        return '<div class="app app-notes"><h4># Ý tưởng desktop</h4><ul><li>Desktop 1: mọi cửa sổ toàn màn hình, chuyển bằng tab trên thanh bar.</li><li>Desktop 2: vùng cố định, tự chia thông minh, kéo tỉ lệ thoải mái.</li><li>Phím: Super+1, Super+2, Super+W.</li></ul><p class="sample">Thử chữ có dấu: Nguyễn, Quỳnh, Thuở, Ưỡng, Ếch, Đặng.</p></div>';
+      case 'music':
+        return '<div class="app app-music"><pre class="eq">' + EQ + '</pre><div class="tracks">' +
+          [['Mưa đầu mùa', '3:41', 1], ['Phố đêm', '4:05'], ['Ga cuối', '3:18'], ['Gió bấc', '2:57'], ['Sáng thứ hai', '3:32']]
+            .map(t => '<div class="trk' + (t[2] ? ' on' : '') + '"><span>' + (t[2] ? '▶ ' : '  ') + t[0] + '</span><span>' + t[1] + '</span></div>').join('') + '</div></div>';
+      case 'chat':
+        return '<div class="app app-chat"><div class="msg">Build ISO xong chưa?</div><div class="msg me">Đang chạy trên CI, khoảng 12 phút nữa.</div><div class="msg">Nhớ thử gõ tiếng Việt bằng fcitx5 trong shell mới nhé.</div><div class="msg me">Ok, để mình thêm vào danh sách test.</div></div>';
+    }
+    return '<div class="app"></div>';
+  }
+
+  /* ---------- vẽ ---------- */
+  const ICON_FULL = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="2" width="9" height="8" rx="1"/></svg>';
+  const ICON_SPLIT = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="2" width="9" height="8" rx="1"/><path d="M6 2v8M6 6h4.5"/></svg>';
+  const ICON_CLOSE = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>';
+  const clock = () => new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  const glyph = app => '<i class="glyph" aria-hidden="true" style="color:var(--g-' + app + ')">' + esc(APPS[app].glyph) + '</i>';
+
+  function place(el, r) {
+    el.style.left = r.x + 'px'; el.style.top = r.y + 'px';
+    el.style.width = r.w + 'px'; el.style.height = r.h + 'px';
+  }
+  function emptyState(host, show, title, text) {
+    let el = host.querySelector(':scope > .empty');
+    if (show && !el) {
+      el = document.createElement('div'); el.className = 'empty';
+      el.innerHTML = '<div><b>' + title + '</b>' + text + '</div>';
+      host.appendChild(el);
+    }
+    if (!show && el) el.remove();
+  }
+
+  function barTabs() {
+    if (S.desk === 1) return S.d1.list.map(id => ({ id, on: id === S.d1.active }));
+    const fl = focusedLeaf();
+    return leaves(S.d2.root).flatMap(l => l.wins.map(id => ({ id, on: l === fl && l.active === id })));
+  }
+  function renderBar() {
+    const count = n => (n === 1 ? S.d1.list.length : leaves(S.d2.root).reduce((a, l) => a + l.wins.length, 0));
+    const ws = n => '<button class="ws' + (S.desk === n ? ' on' : '') + '" data-desk="' + n + '" aria-pressed="' + (S.desk === n) + '" title="' +
+      (n === 1 ? 'Desktop 1: toàn màn hình' : 'Desktop 2: chia thông minh') + '">' + (n === 1 ? ICON_FULL : ICON_SPLIT) +
+      '<b>' + n + '</b><small>' + count(n) + '</small></button>';
+    const tabs = barTabs();
+    const tabsHTML = tabs.length ? tabs.map(t => {
+      const w = S.wins[t.id];
+      return '<div class="tab' + (t.on ? ' on' : '') + '"><button class="tab-main" data-win="' + t.id + '" title="' + esc(w.title) + '">' +
+        glyph(w.app) + '<span>' + esc(w.title) + '</span></button><button class="tab-x" data-close="' + t.id + '" aria-label="Đóng ' + esc(w.title) + '">×</button></div>';
+    }).join('') : '<span class="tabs-empty">Chưa có cửa sổ</span>';
+    bar.innerHTML = '<div class="ws-group">' + ws(1) + ws(2) + '</div><div class="tabs">' + tabsHTML +
+      '</div><div class="bar-r"><button class="plus" id="plus" aria-label="Mở cửa sổ mới" aria-expanded="' + !menu.hidden + '">+</button><span class="clock">' + clock() + '</span></div>';
+  }
+
+  const fullEls = new Map();
+  function renderD1() {
+    const l = S.d1.list, ai = l.indexOf(S.d1.active);
+    const seen = new Set();
+    l.forEach((id, i) => {
+      let el = fullEls.get(id);
+      if (!el) {
+        el = document.createElement('div'); el.className = 'fullwin';
+        el.style.top = BAR + 'px';
+        el.innerHTML = appHTML(S.wins[id]);
+        desk1.appendChild(el); fullEls.set(id, el);
+      }
+      el.classList.toggle('prev', i < ai);
+      el.classList.toggle('next', i > ai);
+      el.setAttribute('aria-hidden', String(i !== ai));
+      seen.add(id);
+    });
+    for (const [id, el] of fullEls) if (!seen.has(id)) { el.remove(); fullEls.delete(id); }
+    emptyState(desk1, !l.length, 'Desktop 1 đang trống', 'Mỗi cửa sổ mở ở đây sẽ chiếm cả màn hình. Bấm + trên thanh bar hoặc phím N.');
+  }
+
+  const tileEls = new Map(), divEls = new Map();
+  function tileHTML(leaf) {
+    const single = leaf.wins.length === 1;
+    const tabs = leaf.wins.map(id => '<button class="ttab' + (id === leaf.active ? ' on' : '') + '" data-tab="' + id + '">' +
+      glyph(S.wins[id].app) + '<span>' + esc(S.wins[id].title) + '</span></button>').join('');
+    return '<div class="thead' + (single ? ' single' : '') + '"><div class="ttabs">' + tabs + '</div>' +
+      '<button class="tbtn" data-move="' + leaf.active + '" title="Chuyển sang Desktop 1 (M)" aria-label="Chuyển sang Desktop 1">' + ICON_FULL + '</button>' +
+      '<button class="tbtn" data-close="' + leaf.active + '" title="Đóng (W)" aria-label="Đóng">' + ICON_CLOSE + '</button></div>' +
+      '<div class="tbody">' + appHTML(S.wins[leaf.active]) + '</div>';
+  }
+  function renderD2() {
+    const L = computeD2(), fl = focusedLeaf();
+    const seenT = new Set(), seenD = new Set();
+    for (const { leaf, r } of L.tiles) {
+      let el = tileEls.get(leaf.id);
+      const isNew = !el;
+      if (isNew) {
+        el = document.createElement('div'); el.className = 'tile new'; el.dataset.leaf = leaf.id;
+        el.addEventListener('animationend', () => el.classList.remove('new'), { once: true });
+      }
+      place(el, r);
+      if (isNew) { desk2.appendChild(el); tileEls.set(leaf.id, el); }
+      el.classList.toggle('focus', leaf === fl);
+      const sig = leaf.wins.map(id => id + ':' + S.wins[id].title).join(',') + '|' + leaf.active;
+      if (el.dataset.sig !== sig) { el.innerHTML = tileHTML(leaf); el.dataset.sig = sig; }
+      seenT.add(leaf.id);
+    }
+    for (const [id, el] of tileEls) if (!seenT.has(id)) { el.remove(); tileEls.delete(id); }
+
+    for (const d of L.divs) {
+      const key = d.split.id + ':' + d.i;
+      let el = divEls.get(key);
+      if (!el) {
+        el = document.createElement('div');
+        el.innerHTML = '<span class="ratio"></span>';
+        el.setAttribute('role', 'separator');
+        desk2.appendChild(el); divEls.set(key, el);
+      }
+      el.className = 'split-h ' + d.split.dir + (drag && drag.el === el ? ' drag' : '');
+      el.dataset.split = d.split.id; el.dataset.i = d.i;
+      el.setAttribute('aria-orientation', d.split.dir === 'row' ? 'vertical' : 'horizontal');
+      const pad = 5;
+      place(el, d.split.dir === 'row'
+        ? { x: d.r.x - pad, y: d.r.y, w: d.r.w + pad * 2, h: d.r.h }
+        : { x: d.r.x, y: d.r.y - pad, w: d.r.w, h: d.r.h + pad * 2 });
+      const a = d.split.children[d.i].w, b = d.split.children[d.i + 1].w;
+      const p = Math.round(a / (a + b) * 100);
+      el.firstChild.textContent = p + ' : ' + (100 - p);
+      seenD.add(key);
+    }
+    for (const [k, el] of divEls) if (!seenD.has(k)) { el.remove(); divEls.delete(k); }
+    emptyState(desk2, !S.d2.root, 'Desktop 2 đang trống', 'Cửa sổ mở ở đây sẽ tự chia vùng màn hình. Bấm + trên thanh bar hoặc phím N.');
+  }
+
+  function renderControls() {
+    document.querySelectorAll('[data-screen]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.screen === S.screen)));
+    document.querySelectorAll('[data-policy]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.policy === S.policy)));
+    const lv = leaves(S.d2.root), n2 = lv.reduce((a, l) => a + l.wins.length, 0);
+    $('status').textContent = 'Đang xem Desktop ' + S.desk + ' · Desktop 1: ' + S.d1.list.length + ' cửa sổ · Desktop 2: ' + n2 + ' cửa sổ trong ' + lv.length + ' ô';
+    const mv = $('btn-move');
+    mv.textContent = S.desk === 1 ? 'Chuyển cửa sổ sang Desktop 2' : 'Chuyển cửa sổ sang Desktop 1';
+    mv.disabled = !focusedWin();
+  }
+
+  function fit() {
+    if (!S) return;
+    scale = wrap.clientWidth / dims().w;
+    screen.style.transform = 'scale(' + scale + ')';
+  }
+  function render() {
+    const { w, h } = dims();
+    screen.style.width = w + 'px'; screen.style.height = h + 'px';
+    wrap.style.aspectRatio = w + ' / ' + h;
+    fit();
+    renderBar(); renderD1(); renderD2();
+    desk1.classList.toggle('off', S.desk !== 1);
+    desk2.classList.toggle('off', S.desk !== 2);
+    renderControls();
+  }
+  function clearEls() {
+    for (const m of [fullEls, tileEls, divEls]) { for (const el of m.values()) el.remove(); m.clear(); }
+  }
+
+  let toastTimer;
+  function toast(msg) {
+    if (!msg) return;
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2800);
+  }
+
+  function openMenu() {
+    menu.innerHTML = '<div class="menu-title">Mở trên Desktop ' + S.desk + '</div>' + APP_ORDER.map(a =>
+      '<button data-app="' + a + '">' + glyph(a) + APPS[a].name + '<small>' + (S.desk === 1 ? 'toàn màn hình' : 'tự chia') + '</small></button>').join('');
+    menu.hidden = false;
+    const p = $('plus'); if (p) p.setAttribute('aria-expanded', 'true');
+    const first = menu.querySelector('button'); if (first) first.focus();
+  }
+  function closeMenu() {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    const p = $('plus'); if (p) p.setAttribute('aria-expanded', 'false');
+  }
+
+  /* ---------- sự kiện ---------- */
+  screen.addEventListener('click', e => {
+    const t = e.target.closest('button');
+    const ds = t ? t.dataset : {};
+    if (ds.app) return openApp(ds.app);
+    if (t && t.id === 'plus') return menu.hidden ? openMenu() : closeMenu();
+    closeMenu();
+    if (ds.desk) return setDesk(+ds.desk);
+    if (ds.close) return closeWin(ds.close);
+    if (ds.move) return moveWin(ds.move);
+    if (ds.win) return activateWin(ds.win);
+    if (ds.tab) {
+      const leaf = leafOfWin(ds.tab);
+      if (leaf) { leaf.active = ds.tab; S.d2.focus = leaf.id; render(); }
+    }
+  });
+
+  screen.addEventListener('pointerdown', e => {
+    if (!e.target.closest('button')) screen.focus({ preventScroll: true });
+  });
+
+  desk2.addEventListener('pointerdown', e => {
+    const h = e.target.closest('.split-h');
+    if (!h) {
+      const tile = e.target.closest('.tile');
+      if (tile && S.d2.focus !== tile.dataset.leaf) { S.d2.focus = tile.dataset.leaf; render(); }
+      return;
+    }
+    e.preventDefault();
+    const split = findNode(h.dataset.split);
+    if (!split) return;
+    const i = +h.dataset.i, row = split.dir === 'row';
+    drag = {
+      split, i, row, el: h,
+      start: row ? e.clientX : e.clientY,
+      a0: split.children[i].w, b0: split.children[i + 1].w,
+      sum: split.children.reduce((s, c) => s + c.w, 0),
+      avail: computeD2().avail[split.id],
+    };
+    h.classList.add('drag');
+    screen.classList.add('dragging');
+    if (h.setPointerCapture) h.setPointerCapture(e.pointerId);
+  });
+  window.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const px = ((drag.row ? e.clientX : e.clientY) - drag.start) / scale;
+    const pair = drag.a0 + drag.b0;
+    const m = Math.min(MIN_DRAG / drag.avail * drag.sum, pair / 2);
+    const a = Math.max(m, Math.min(pair - m, drag.a0 + px * drag.sum / drag.avail));
+    drag.split.children[drag.i].w = a;
+    drag.split.children[drag.i + 1].w = pair - a;
+    renderD2();
+  });
+  function endDrag() {
+    if (!drag) return;
+    drag.el.classList.remove('drag');
+    screen.classList.remove('dragging');
+    drag = null;
+    renderD2();
+  }
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+  desk2.addEventListener('dblclick', e => {
+    const h = e.target.closest('.split-h');
+    if (!h) return;
+    const sp = findNode(h.dataset.split), i = +h.dataset.i;
+    if (!sp) return;
+    const a = sp.children[i], b = sp.children[i + 1], mid = (a.w + b.w) / 2;
+    a.w = mid; b.w = mid;
+    renderD2(); toast('Chia đều hai ô');
+  });
+
+  screen.addEventListener('keydown', e => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key;
+    if (k === 'Escape') { if (!menu.hidden) { closeMenu(); screen.focus(); e.preventDefault(); } return; }
+    if (!menu.hidden && (k === 'ArrowUp' || k === 'ArrowDown')) {
+      const items = [...menu.querySelectorAll('button')];
+      const i = items.indexOf(document.activeElement);
+      const next = items[(i + (k === 'ArrowDown' ? 1 : -1) + items.length) % items.length];
+      if (next) next.focus();
+      e.preventDefault(); return;
+    }
+    switch (k) {
+      case '1': setDesk(1); break;
+      case '2': setDesk(2); break;
+      case 'n': case 'N': openNext(); break;
+      case 'w': case 'W': closeWin(focusedWin()); break;
+      case 'm': case 'M': moveWin(focusedWin()); break;
+      case 'r': case 'R': equalize(); break;
+      case 'ArrowLeft': S.desk === 1 ? cycleTab(-1) : focusDir(-1, 0); break;
+      case 'ArrowRight': S.desk === 1 ? cycleTab(1) : focusDir(1, 0); break;
+      case 'ArrowUp': if (S.desk === 2) focusDir(0, -1); break;
+      case 'ArrowDown': if (S.desk === 2) focusDir(0, 1); break;
+      default: return;
+    }
+    e.preventDefault();
+  });
+
+  const HINT_IDLE = 'Bấm vào màn hình để dùng phím tắt.';
+  screen.addEventListener('focusin', () => { $('hint').textContent = 'Màn hình đang nhận phím: 1 · 2 · N · W · M · R · mũi tên'; });
+  screen.addEventListener('focusout', e => { if (!screen.contains(e.relatedTarget)) $('hint').textContent = HINT_IDLE; });
+
+  $('toolbar').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.screen) {
+      S.screen = b.dataset.screen; render(); toast('Chuyển sang ' + SCREENS[S.screen].label);
+    } else if (b.dataset.policy) {
+      S.policy = b.dataset.policy; render();
+      toast(S.policy === 'smart' ? 'Cửa sổ mới sẽ chia theo cạnh dài' : 'Cửa sổ mới sẽ vào cột phụ bên phải');
+    } else if (b.id === 'btn-new') openNext();
+    else if (b.id === 'btn-move') moveWin(focusedWin());
+    else if (b.id === 'btn-eq') equalize();
+    else if (b.id === 'btn-reset') { clearEls(); seed(); closeMenu(); render(); toast('Đã đặt lại'); }
+  });
+
+  /* ---------- dữ liệu mẫu ---------- */
+  function seed() {
+    S = fresh();
+    const b = newWin('browser'), nt = newWin('notes'), mu = newWin('music');
+    S.d1.list = [b, nt, mu]; S.d1.active = b;
+    const ed = newWin('editor'), te = newWin('term'), fi = newWin('files');
+    insertSmart(ed); insertSmart(te); insertSmart(fi);
+    if (S.d2.root && S.d2.root.type === 'split') { S.d2.root.children[0].w = 1.16; S.d2.root.children[1].w = 0.84; }
+    const tl = leafOfWin(te); if (tl) S.d2.focus = tl.id;
+  }
+
+  new ResizeObserver(fit).observe(wrap);
+  setInterval(() => { const c = bar.querySelector('.clock'); if (c) c.textContent = clock(); }, 20000);
+
+  const hot = window.claude && window.claude.hot;
+  if (hot && hot.snapshot) hot.snapshot(() => S);
+  const start = data => {
+    if (data && data.wins && data.d1 && data.d2) S = data; else seed();
+    render();
+  };
+  if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+})();
+</script>
+</body>
+</html>

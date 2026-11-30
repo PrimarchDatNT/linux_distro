@@ -1,0 +1,13 @@
+[package]
+name = "compositor"
+description = "Compositor Wayland tự viết trên Smithay: hai desktop (toàn màn hình kèm tab, tự chia ô)"
+version.workspace = true
+edition.workspace = true
+
+# Smithay chỉ chạy trên Linux. Trên macOS crate này biên dịch thành một chương trình báo lỗi,
+# để `cargo build --workspace` vẫn chạy được trên máy phát triển.
+[target.'cfg(target_os = "linux")'.dependencies]
+layout.workspace = true
+ipc = { path = "../ipc" }
+smithay = { version = "0.7.0", default-features = false, features = ["backend_winit", "wayland_frontend", "desktop"] }
+tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }

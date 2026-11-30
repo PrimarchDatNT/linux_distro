@@ -1,0 +1,188 @@
+#![cfg(target_os = "linux")]
+//! Bàn phím và chuột: phím tắt của compositor, bấm chuột để chọn cửa sổ, còn lại gửi cho app.
+
+use layout::{Direction, Policy};
+use smithay::backend::input::{
+    AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent, KeyState,
+    KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+};
+use smithay::input::keyboard::{FilterResult, Keysym, keysyms};
+use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
+use smithay::utils::SERIAL_COUNTER;
+
+use crate::desks::Desk;
+use crate::state::{Comp, Mod};
+
+/// Việc compositor làm khi bấm phím tắt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Desk(Desk),
+    Terminal,
+    Close,
+    Move,
+    Arrow(Direction),
+    Equalize,
+    TogglePolicy,
+    Quit,
+}
+
+/// Phím tắt, khi đang giữ phím chính (Alt hoặc Super):
+///
+/// | Phím | Việc |
+/// |---|---|
+/// | `1` `2` | Chuyển Desktop 1 / 2 |
+/// | `Enter` | Mở terminal |
+/// | `W` hoặc `Q` | Đóng cửa sổ đang chọn |
+/// | `M` | Chuyển cửa sổ sang desktop kia |
+/// | Mũi tên | Desktop 1: tab trước/sau. Desktop 2: chuyển ô |
+/// | `R` | Chia đều các ô |
+/// | `P` | Đổi kiểu chia: thông minh / cột chính + phụ |
+/// | `Shift+E` | Thoát compositor |
+fn binding(sym: Option<Keysym>, shift: bool) -> Option<Action> {
+    Some(match sym?.raw() {
+        keysyms::KEY_1 => Action::Desk(Desk::One),
+        keysyms::KEY_2 => Action::Desk(Desk::Two),
+        keysyms::KEY_Return => Action::Terminal,
+        keysyms::KEY_w | keysyms::KEY_q => Action::Close,
+        keysyms::KEY_m => Action::Move,
+        keysyms::KEY_r => Action::Equalize,
+        keysyms::KEY_p => Action::TogglePolicy,
+        keysyms::KEY_e if shift => Action::Quit,
+        keysyms::KEY_Left => Action::Arrow(Direction::Left),
+        keysyms::KEY_Right => Action::Arrow(Direction::Right),
+        keysyms::KEY_Up => Action::Arrow(Direction::Up),
+        keysyms::KEY_Down => Action::Arrow(Direction::Down),
+        _ => return None,
+    })
+}
+
+pub fn spawn_terminal() {
+    let candidates = std::env::var("TERMINAL")
+        .ok()
+        .into_iter()
+        .chain(["foot", "alacritty", "kitty", "weston-terminal"].map(String::from));
+    for cmd in candidates {
+        if std::process::Command::new(&cmd).spawn().is_ok() {
+            return;
+        }
+    }
+    eprintln!("Không mở được terminal nào. Đặt biến TERMINAL hoặc cài foot/alacritty.");
+}
+
+impl Comp {
+    pub fn run_action(&mut self, action: Action) {
+        let out = self.usable_rect();
+        match action {
+            Action::Desk(d) => self.desks.desk = d,
+            Action::Terminal => spawn_terminal(),
+            Action::Close => {
+                // Chỉ xin app đóng; cửa sổ bị bỏ khỏi bố cục khi app thật sự huỷ nó.
+                if let Some(t) = self.desks.focused().and_then(|id| self.desks.window(id)).and_then(|w| w.toplevel()) {
+                    t.send_close();
+                }
+            }
+            Action::Move => {
+                if let Some(id) = self.desks.focused() {
+                    self.desks.move_to_other(id, out);
+                }
+            }
+            Action::Arrow(dir) => self.desks.arrow(dir, out),
+            Action::Equalize => self.desks.tree.equalize(),
+            Action::TogglePolicy => {
+                self.desks.policy = match self.desks.policy {
+                    Policy::Smart => Policy::MasterStack,
+                    Policy::MasterStack => Policy::Smart,
+                };
+            }
+            Action::Quit => self.loop_signal.stop(),
+        }
+        self.arrange();
+    }
+
+    pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
+        match event {
+            InputEvent::Keyboard { event, .. } => {
+                let serial = SERIAL_COUNTER.next_serial();
+                let time = Event::time_msec(&event);
+                let pressed = event.state() == KeyState::Pressed;
+                let mod_key = self.mod_key;
+                let keyboard = self.seat.get_keyboard().expect("bàn phím");
+                let action = keyboard.input::<Action, _>(
+                    self,
+                    event.key_code(),
+                    event.state(),
+                    serial,
+                    time,
+                    |_, mods, handle| {
+                        let held = match mod_key {
+                            Mod::Alt => mods.alt,
+                            Mod::Super => mods.logo,
+                        };
+                        if !pressed || !held {
+                            return FilterResult::Forward;
+                        }
+                        match binding(handle.raw_latin_sym_or_raw_current_sym(), mods.shift) {
+                            Some(a) => FilterResult::Intercept(a),
+                            None => FilterResult::Forward,
+                        }
+                    },
+                );
+                if let Some(a) = action {
+                    self.run_action(a);
+                }
+            }
+            InputEvent::PointerMotion { .. } => {}
+            InputEvent::PointerMotionAbsolute { event, .. } => {
+                let out = self.output_rect();
+                let pos = event.position_transformed(out.size) + out.loc.to_f64();
+                let serial = SERIAL_COUNTER.next_serial();
+                let pointer = self.seat.get_pointer().expect("chuột");
+                let under = self.surface_under(pos);
+                pointer.motion(self, under, &MotionEvent { location: pos, serial, time: event.time_msec() });
+                pointer.frame(self);
+            }
+            InputEvent::PointerButton { event, .. } => {
+                let pointer = self.seat.get_pointer().expect("chuột");
+                let serial = SERIAL_COUNTER.next_serial();
+                let state = event.state();
+                if state == ButtonState::Pressed && !pointer.is_grabbed() {
+                    // Bấm vào cửa sổ nào thì chọn cửa sổ đó (đổi ô đang chọn, chuyển bàn phím).
+                    if let Some(id) = self.window_id_under(pointer.current_location()) {
+                        if self.desks.focused() != Some(id) {
+                            self.desks.focus(id);
+                            self.arrange();
+                        }
+                    }
+                }
+                pointer.button(
+                    self,
+                    &ButtonEvent { button: event.button_code(), state, serial, time: event.time_msec() },
+                );
+                pointer.frame(self);
+            }
+            InputEvent::PointerAxis { event, .. } => {
+                let source = event.source();
+                let amount = |axis| {
+                    event.amount(axis).unwrap_or_else(|| event.amount_v120(axis).unwrap_or(0.0) * 15.0 / 120.0)
+                };
+                let mut frame = AxisFrame::new(event.time_msec()).source(source);
+                for axis in [Axis::Horizontal, Axis::Vertical] {
+                    let value = amount(axis);
+                    if value != 0.0 {
+                        frame = frame.value(axis, value);
+                        if let Some(discrete) = event.amount_v120(axis) {
+                            frame = frame.v120(axis, discrete as i32);
+                        }
+                    }
+                    if source == AxisSource::Finger && event.amount(axis) == Some(0.0) {
+                        frame = frame.stop(axis);
+                    }
+                }
+                let pointer = self.seat.get_pointer().expect("chuột");
+                pointer.axis(self, frame);
+                pointer.frame(self);
+            }
+            _ => {}
+        }
+    }
+}
