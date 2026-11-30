@@ -200,7 +200,9 @@ code của niri.
 Đã có:
 
 - Hai backend: chạy lồng trong một cửa sổ (winit) để phát triển, hoặc chạy thẳng trên phần cứng
-  (udev: DRM/KMS, libinput, libseat) như một desktop thật, tự vẽ con trỏ theo theme xcursor.
+  (udev: DRM/KMS, libinput, libseat) như một desktop thật, tự vẽ con trỏ theo theme xcursor. Phiên
+  mở trên một VT chưa hiện thì chờ tới lượt rồi mới lấy màn hình. Đã chạy trên máy thật: laptop HP,
+  Intel HD Graphics 3000 (2011), màn 1366×768.
 - Gõ tiếng Việt qua input-method/text-input (fcitx5); app X11 qua xwayland-satellite; app vẽ bằng
   GPU qua dmabuf.
 - Desktop 1 và Desktop 2 xếp cửa sổ bằng `layout::Tabs` và `layout::TileTree`, cùng luật với shell.

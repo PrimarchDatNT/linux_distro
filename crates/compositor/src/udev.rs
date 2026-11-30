@@ -2,6 +2,9 @@
 //! Backend phần cứng: compositor chạy thẳng trên màn hình (DRM/KMS) và bàn phím, chuột thật
 //! (libinput), qua phiên đăng nhập (libseat). Bản gọn của udev.rs trong anvil (Smithay 0.7):
 //! chỉ dùng GPU chính, vẽ bằng OpenGL ES, chưa hỗ trợ cắm/rút GPU hay cho mượn màn hình.
+//!
+//! Phiên được mở trên một VT chưa hiện (ví dụ khởi động bằng systemd rồi mới chuyển VT) thì chưa
+//! được điều khiển màn hình: compositor chờ tới khi logind báo tới lượt rồi mới mở GPU.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -21,12 +24,12 @@ use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, 
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::{ImportDma, ImportMemWl};
-use smithay::backend::session::libseat::LibSeatSession;
+use smithay::backend::session::libseat::{LibSeatSession, LibSeatSessionNotifier};
 use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu};
 use smithay::input::pointer::{CursorImageAttributes, CursorImageStatus};
 use smithay::output::{Mode as WlMode, Output, PhysicalProperties, Scale as OutputScale};
-use smithay::reexports::calloop::EventLoop;
+use smithay::reexports::calloop::{Dispatcher, EventLoop};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::drm::Device as _;
 use smithay::reexports::drm::control::{ModeTypeFlags, connector, crtc};
@@ -76,8 +79,32 @@ impl UdevData {
     }
 }
 
+/// Chờ tới khi phiên được hiện (VT của nó lên màn hình): chỉ khi đó mới được điều khiển GPU. Xử lý
+/// sự kiện phiên trong một vòng lặp tạm, rồi trả bộ nhận sự kiện lại cho vòng lặp chính.
+fn wait_until_active(
+    session: &LibSeatSession,
+    notifier: LibSeatSessionNotifier,
+) -> Result<LibSeatSessionNotifier, Box<dyn std::error::Error>> {
+    if session.is_active() {
+        return Ok(notifier);
+    }
+    eprintln!("Màn hình đang thuộc phiên khác (VT khác): chờ tới lượt phiên này…");
+    let dispatcher = Dispatcher::new(notifier, |_, _, _: &mut ()| {});
+    {
+        let mut temp: EventLoop<'_, ()> = EventLoop::try_new()?;
+        let token = temp.handle().register_dispatcher(dispatcher.clone())?;
+        while !session.is_active() {
+            temp.dispatch(Some(Duration::from_secs(1)), &mut ())?;
+        }
+        temp.handle().remove(token);
+    }
+    eprintln!("Tới lượt phiên này, mở màn hình.");
+    Ok(dispatcher.into_source_inner())
+}
+
 pub fn init_udev(event_loop: &mut EventLoop<'static, LoopData>, data: &mut LoopData) -> Result<(), Box<dyn std::error::Error>> {
     let (session, notifier) = LibSeatSession::new().map_err(|e| format!("không mở được phiên đăng nhập (libseat): {e}"))?;
+    let notifier = wait_until_active(&session, notifier)?;
     let seat_name = session.seat();
 
     // GPU chính, mở qua phiên đăng nhập để không cần quyền root.
