@@ -15,6 +15,7 @@ use textrender::{Canvas, Renderer, Rgb};
 
 use crate::draw::{ACCENT, DIM, FG, Fonts, LINE, MUTED, ON_ACCENT, RED};
 use crate::system::{BtDevice, Network, System};
+use crate::traymodel::{self, MenuItem, Status, Toggle, TrayItem};
 
 /// Bề rộng bảng, pixel logic.
 pub const WIDTH: f32 = 360.0;
@@ -48,6 +49,8 @@ pub enum Page {
     Main,
     Wifi,
     Bluetooth,
+    /// Menu của một app trong khay (`Ui::tray_key`).
+    Tray,
 }
 
 /// Nút nguồn.
@@ -111,6 +114,10 @@ pub enum PanelHit {
     PasswordConnect,
     PasswordCancel,
     Device(usize),
+    /// Một app trong mục "Ứng dụng chạy nền" (chỉ số trong danh sách khay).
+    TrayItem(usize),
+    /// Một mục trong menu của app.
+    MenuItem(i32),
 }
 
 /// Một vùng bấm được (pixel logic, gốc là góc trên trái của bảng).
@@ -147,6 +154,22 @@ pub struct Ui {
     pub password: Option<(String, usize)>,
     /// Nút nguồn đang chờ bấm lần hai.
     pub confirm: Option<Power>,
+    /// App đang xem menu (trang `Page::Tray`).
+    pub tray_key: Option<String>,
+    /// Đường vào menu con: id các mục đã bấm, từ gốc.
+    pub menu_path: Vec<i32>,
+}
+
+/// Các mục của menu con đang xem, theo `path` (id các mục từ gốc).
+pub fn submenu<'a>(menu: &'a [MenuItem], path: &[i32]) -> &'a [MenuItem] {
+    let mut cur = menu;
+    for id in path {
+        match cur.iter().find(|m| m.id == *id) {
+            Some(m) => cur = &m.children,
+            None => break,
+        }
+    }
+    cur
 }
 
 /// Tháng lệch `offset` tháng so với ngày `today`: (năm, tháng).
@@ -300,17 +323,27 @@ fn device_icon(d: &BtDevice) -> &'static str {
     }
 }
 
-/// Vẽ bảng điều khiển ở tỉ lệ `scale` cho trạng thái máy `sys` và giao diện `ui`; `today` để vẽ lịch.
-pub fn draw(fonts: &mut Fonts, sys: &System, ui: &Ui, today: NaiveDate, scale: f32) -> Drawn {
+/// Vẽ bảng điều khiển ở tỉ lệ `scale` cho trạng thái máy `sys`, khay `tray` (kèm menu của app
+/// đang xem, nếu đã lấy về) và giao diện `ui`; `today` để vẽ lịch.
+pub fn draw(
+    fonts: &mut Fonts,
+    sys: &System,
+    tray: &[TrayItem],
+    menu: Option<&[MenuItem]>,
+    ui: &Ui,
+    today: NaiveDate,
+    scale: f32,
+) -> Drawn {
     let k = scale;
     // Vẽ lên một ảnh đủ cao rồi cắt theo chiều cao thật.
     let mut canvas = Canvas::new((WIDTH * k).round() as u32, (1100.0 * k).round() as u32, BG);
     let mut p = Painter { c: &mut canvas, k, regions: Vec::new(), hover: ui.hover };
     let Fonts { regular, bold } = fonts;
     let y = match ui.page {
-        Page::Main => main_page(&mut p, regular, bold, sys, ui, today),
+        Page::Main => main_page(&mut p, regular, bold, sys, tray, ui, today),
         Page::Wifi => wifi_page(&mut p, regular, bold, sys, ui),
         Page::Bluetooth => bt_page(&mut p, regular, bold, sys, ui),
+        Page::Tray => tray_page(&mut p, regular, bold, tray, menu, ui),
     };
     let height = y.ceil();
     let regions = std::mem::take(&mut p.regions);
@@ -319,7 +352,7 @@ pub fn draw(fonts: &mut Fonts, sys: &System, ui: &Ui, today: NaiveDate, scale: f
     Drawn { canvas, regions, height }
 }
 
-fn main_page(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, sys: &System, ui: &Ui, today: NaiveDate) -> f32 {
+fn main_page(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, sys: &System, tray: &[TrayItem], ui: &Ui, today: NaiveDate) -> f32 {
     let mut y = PAD;
     // Hai ô Wi-Fi và Bluetooth.
     let tw = (WIDTH - 2.0 * PAD - 10.0) / 2.0;
@@ -373,6 +406,12 @@ fn main_page(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, sys: &System, 
         let base = p.mid(r, 12.0, cy);
         p.text(r, &text, 12.0, x, base, MUTED);
         y += 26.0;
+    }
+
+    if !tray.is_empty() {
+        p.separator(y + 4.0);
+        y += 14.0;
+        y = tray_section(p, r, y, tray);
     }
 
     p.separator(y + 4.0);
@@ -557,6 +596,99 @@ fn header(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, title: &str, on: 
         p.region(bx, y, 32.0, 32.0, PanelHit::Scan);
     }
     y + 32.0 + 10.0
+}
+
+/// Mục "Ứng dụng chạy nền": lưới hai cột, mỗi ô một app (biểu tượng + tên).
+fn tray_section(p: &mut Painter, r: &mut Renderer, y: f32, tray: &[TrayItem]) -> f32 {
+    let base = p.mid(r, 11.0, y + 8.0);
+    p.text(r, "Ứng dụng chạy nền", 11.0, PAD + 2.0, base, DIM);
+    let mut y = y + 22.0;
+    let cw = (WIDTH - 2.0 * PAD - 8.0) / 2.0;
+    let ch = 36.0;
+    for (i, item) in tray.iter().enumerate() {
+        let (col, row) = (i % 2, i / 2);
+        let x = PAD + col as f32 * (cw + 8.0);
+        let cy = y + row as f32 * (ch + 8.0);
+        let hit = PanelHit::TrayItem(i);
+        p.rect(x, cy, cw, ch, 10.0, if p.hovered(hit) { TILE_HOVER } else { TILE });
+        let k = p.k;
+        if let Some(icon) = &item.icon {
+            traymodel::draw_icon(p.c, icon, ((x + 10.0) * k).round() as i32, ((cy + 9.0) * k).round() as i32, (18.0 * k).round() as u32);
+        }
+        let name = fit(p, r, item.name(), 12.0, cw - 44.0 - 10.0);
+        let base = p.mid(r, 12.0, cy + ch / 2.0);
+        p.text(r, &name, 12.0, x + 36.0, base, if item.status == Status::Passive { MUTED } else { FG });
+        if item.status == Status::NeedsAttention {
+            p.rect(x + cw - 14.0, cy + ch / 2.0 - 3.0, 6.0, 6.0, 3.0, ACCENT);
+        }
+        p.region(x, cy, cw, ch, hit);
+    }
+    y += tray.len().div_ceil(2) as f32 * (ch + 8.0) - 8.0;
+    y + 6.0
+}
+
+/// Trang menu của một app trong khay.
+fn tray_page(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, tray: &[TrayItem], menu: Option<&[MenuItem]>, ui: &Ui) -> f32 {
+    let item = ui.tray_key.as_ref().and_then(|k| tray.iter().find(|t| t.key == *k));
+    let title = item.map_or("Ứng dụng", |t| t.name());
+    // Đầu trang: nút quay lại, biểu tượng và tên app.
+    let y = PAD - 2.0;
+    if p.hovered(PanelHit::Back) {
+        p.rect(PAD - 4.0, y, 32.0, 32.0, 16.0, TILE_HOVER);
+    }
+    p.centered(r, I_LEFT, 12.0, PAD + 12.0, y + 16.0, FG);
+    p.region(PAD - 4.0, y, 32.0, 32.0, PanelHit::Back);
+    let mut tx = PAD + 34.0;
+    if let Some(icon) = item.and_then(|t| t.icon.as_ref()) {
+        let k = p.k;
+        traymodel::draw_icon(p.c, icon, (tx * k).round() as i32, ((y + 6.0) * k).round() as i32, (20.0 * k).round() as u32);
+        tx += 28.0;
+    }
+    let name = fit(p, b, title, 14.0, WIDTH - PAD - tx);
+    let base = p.mid(b, 14.0, y + 16.0);
+    p.text(b, &name, 14.0, tx, base, FG);
+    let mut y = y + 42.0;
+
+    let Some(menu) = menu else {
+        p.centered(r, "Đang tải menu…", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
+        return y + 44.0 + PAD;
+    };
+    let items: Vec<&MenuItem> = submenu(menu, &ui.menu_path).iter().filter(|m| m.visible).collect();
+    if items.iter().all(|m| m.separator) {
+        p.centered(r, "Ứng dụng này không có menu", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
+        return y + 44.0 + PAD;
+    }
+    for m in items {
+        if m.separator {
+            p.separator(y + 4.0);
+            y += 9.0;
+            continue;
+        }
+        let h = 34.0;
+        let hit = PanelHit::MenuItem(m.id);
+        if m.enabled && p.hovered(hit) {
+            p.rect(PAD - 6.0, y, WIDTH - 2.0 * PAD + 12.0, h, 8.0, TILE);
+        }
+        let cy = y + h / 2.0;
+        let color = if m.enabled { FG } else { DIM };
+        match m.toggle {
+            Toggle::Check(true) => p.centered(r, I_CHECK, 11.0, PAD + 8.0, cy, ACCENT),
+            Toggle::Radio(on) => p.centered(r, if on { "\u{f192}" } else { "\u{f10c}" }, 11.0, PAD + 8.0, cy, if on { ACCENT } else { DIM }),
+            _ => {}
+        }
+        let has_children = !m.children.is_empty();
+        let label = fit(p, r, &m.label, 13.0, WIDTH - 2.0 * PAD - 28.0 - if has_children { 20.0 } else { 0.0 });
+        let base = p.mid(r, 13.0, cy);
+        p.text(r, &label, 13.0, PAD + 24.0, base, color);
+        if has_children {
+            p.centered(r, I_RIGHT, 9.0, WIDTH - PAD - 8.0, cy, DIM);
+        }
+        if m.enabled {
+            p.region(PAD - 6.0, y, WIDTH - 2.0 * PAD + 12.0, h, hit);
+        }
+        y += h;
+    }
+    y + PAD
 }
 
 fn wifi_page(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, sys: &System, ui: &Ui) -> f32 {

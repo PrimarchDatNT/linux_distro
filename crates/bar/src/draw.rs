@@ -5,6 +5,7 @@ use ipc::{State, WindowInfo};
 
 use crate::panel::{self, I_BT, I_WIFI_OFF};
 use crate::system::System;
+use crate::traymodel::{self, Status, TrayItem};
 use textrender::{Canvas, Font, Renderer, Rgb, Settings};
 
 /// Chiều cao thanh bar, kể cả đường kẻ 1 px bên dưới. Cũng là vùng bar giữ riêng trên màn hình.
@@ -46,6 +47,8 @@ pub enum Hit {
     Lock,
     /// Nhóm biểu tượng trạng thái hoặc đồng hồ: mở / đóng trung tâm điều khiển.
     Controls,
+    /// Biểu tượng của một app trong khay (chỉ số trong danh sách khay).
+    Tray(usize),
 }
 
 /// Một vùng bấm được, theo chiều ngang (bar cao một hàng nên không cần chiều dọc).
@@ -90,6 +93,8 @@ pub struct Frame<'a> {
     pub system: &'a System,
     /// Trung tâm điều khiển đang mở (nhóm biểu tượng được tô nền).
     pub panel_open: bool,
+    /// App trong khay ứng dụng chạy nền.
+    pub tray: &'a [TrayItem],
 }
 
 /// Biểu tượng và màu theo app_id của cửa sổ.
@@ -272,7 +277,38 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
     let plus_text_w = p.measure(regular, "+", 16.0);
     p.text(regular, "+", 16.0, plus_x + (plus_w - plus_text_w) / 2.0, FG);
     regions.push(Region { x0: plus_x, x1: plus_x + plus_w, hit: Hit::Terminal });
-    let tabs_end = plus_x - 10.0;
+
+    // Khay ứng dụng chạy nền: app đang hoạt động (app chỉ chạy nền im lặng thì xem trong bảng).
+    let mut tx_end = plus_x - 6.0;
+    let slot = 26.0;
+    for (i, item) in f.tray.iter().enumerate().rev() {
+        if item.status == Status::Passive {
+            continue;
+        }
+        let x = tx_end - slot;
+        if f.hover == Some(Hit::Tray(i)) {
+            p.pill(x, PILL_Y, slot, PILL_H, 5.0, HOVER);
+        }
+        let s = p.scale;
+        let size = (16.0 * s).round() as u32;
+        let ix = ((x + (slot - 16.0) / 2.0) * s).round() as i32;
+        let iy = (((HEIGHT as f32 - 1.0) / 2.0 - 8.0) * s).round() as i32;
+        match &item.icon {
+            Some(icon) => traymodel::draw_icon(p.c, icon, ix, iy, size),
+            None => {
+                let letter: String = item.name().chars().next().unwrap_or('?').to_uppercase().collect();
+                let lw = p.measure(regular, &letter, 11.0);
+                p.pill(x + (slot - 16.0) / 2.0, PILL_Y + 4.0, 16.0, 16.0, 4.0, RAISE);
+                p.text(regular, &letter, 11.0, x + (slot - lw) / 2.0, FG);
+            }
+        }
+        if item.status == Status::NeedsAttention {
+            p.pill(x + slot - 9.0, PILL_Y + 3.0, 5.0, 5.0, 2.5, ACCENT);
+        }
+        regions.push(Region { x0: x, x1: x + slot, hit: Hit::Tray(i) });
+        tx_end = x;
+    }
+    let tabs_end = tx_end - 10.0;
 
     // Tab các cửa sổ của desktop đang xem.
     for win in f.state.current() {

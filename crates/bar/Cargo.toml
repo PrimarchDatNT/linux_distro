@@ -8,9 +8,15 @@ edition.workspace = true
 ipc = { path = "../ipc" }
 textrender = { path = "../textrender" }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
-# Chỉ để xuất ảnh xem trước (`bar --preview anh.png`), dùng được cả trên macOS.
+# Ảnh xem trước (`bar --preview anh.png`, chạy cả trên macOS) và biểu tượng PNG của khay.
 png = "0.18.1"
+# Biểu tượng SVG của khay ứng dụng chạy nền (theme biểu tượng).
+resvg = { version = "0.45", default-features = false }
+# Đọc giá trị D-Bus (menu, ảnh biểu tượng) của khay; cùng bản với zbus.
+zvariant = "5"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # "xkbcommon": đổi phím bấm ra chữ (gõ mật khẩu Wi-Fi trong trung tâm điều khiển).
 smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop", "xkbcommon"] }
+# Khay ứng dụng chạy nền: giao thức StatusNotifierItem và dbusmenu trên D-Bus.
+zbus = "5"

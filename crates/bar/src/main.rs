@@ -7,14 +7,17 @@
 //! ```sh
 //! bar                              # chạy thật (compositor thường tự mở bar)
 //! bar --preview bar.png [--width 1280] [--scale 2] [--desk 3]   # xuất ảnh xem trước, chạy cả trên macOS
-//! bar --preview-panel bang.png [--page main|wifi|bt] [--scale 2]   # xem trước trung tâm điều khiển
+//! bar --preview-panel bang.png [--page main|wifi|bt|tray] [--scale 2]   # xem trước trung tâm điều khiển
 //! ```
 
 mod app;
 mod backend;
 mod draw;
+mod icons;
 mod panel;
 mod system;
+mod tray;
+mod traymodel;
 
 fn clock() -> String {
     chrono::Local::now().format("%H:%M").to_string()
@@ -29,7 +32,15 @@ fn preview(path: &str, width: u32, scale: f32, desk: u8) {
     state.desk = desk;
     state.focused = state.current().last().map(|w| w.id);
     let sys = system::sample();
-    let frame = draw::Frame { state: &state, clock: &clock(), hover: Some(draw::Hit::Tab(3)), system: &sys, panel_open: false };
+    let tray = traymodel::sample_items();
+    let frame = draw::Frame {
+        state: &state,
+        clock: &clock(),
+        hover: Some(draw::Hit::Tab(3)),
+        system: &sys,
+        panel_open: false,
+        tray: &tray,
+    };
     let (canvas, _) = draw::draw(&mut fonts, &frame, width, scale);
     let file = std::io::BufWriter::new(std::fs::File::create(path).expect("tạo file ảnh"));
     let mut enc = png::Encoder::new(file, canvas.width, canvas.height);
@@ -54,6 +65,11 @@ fn preview_panel(path: &str, scale: f32, page: &str) {
             ui.hover = Some(panel::PanelHit::Network(1));
             sys.busy = Some("Đang tìm mạng…".into());
         }
+        "tray" => {
+            ui.page = panel::Page::Tray;
+            ui.tray_key = Some(":1.20".into());
+            ui.hover = Some(panel::PanelHit::MenuItem(4));
+        }
         "bt" => {
             ui.page = panel::Page::Bluetooth;
             ui.hover = Some(panel::PanelHit::Device(1));
@@ -67,7 +83,9 @@ fn preview_panel(path: &str, scale: f32, page: &str) {
         }
     }
     let today = chrono::Local::now().date_naive();
-    let drawn = panel::draw(&mut fonts, &sys, &ui, today, scale);
+    let tray = traymodel::sample_items();
+    let menu = traymodel::sample_menu();
+    let drawn = panel::draw(&mut fonts, &sys, &tray, Some(&menu), &ui, today, scale);
     let argb = panel::to_argb_rounded(&drawn.canvas, scale);
     let m = (16.0 * scale) as u32;
     let mut out = textrender::Canvas::new(drawn.canvas.width + 2 * m, drawn.canvas.height + 2 * m, [0x1b, 0x1c, 0x1b]);

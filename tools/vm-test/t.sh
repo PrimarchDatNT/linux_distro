@@ -8,7 +8,9 @@
 #   t.sh app <lệnh…>                            mở app bên trong compositor
 #   t.sh key alt+3 alt+shift+Left …             tổ hợp phím (bàn phím ảo, mã phím thật)
 #   t.sh type chữ                               gõ chữ
-#   t.sh move X Y | down [right] | up [right]   chuột ảo (toạ độ màn hình 1600×1000)
+#   t.sh move X Y | down [right|middle] | up [right|middle]
+#                                               chuột ảo (toạ độ màn hình 1600×1000)
+#   t.sh scroll N                               cuộn N nấc tại con trỏ (dương: xuống, âm: lên)
 #   t.sh drag X1 Y1 X2 Y2 [bước] [hold]         kéo chuột trái (hold: chưa thả)
 #   t.sh dblclick X Y                           bấm đúp
 #   t.sh shot [tên]                             chụp màn hình → ~/ld-test/<tên>.png
@@ -99,7 +101,7 @@ dblclick)
     printf 'down\nup\ndown\nup\n' > "$D/vin"
     sleep 0.5
     ;;
-move | down | up)
+move | down | up | scroll)
     echo "$cmd $*" > "$D/vin"
     sleep 0.15
     ;;

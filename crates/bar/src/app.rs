@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 //! Client layer-shell: thanh bar neo trên cùng màn hình (giữ riêng 34 px), và trung tâm điều khiển
 //! mở ra từ bar. Vẽ bằng bộ nhớ dùng chung (wl_shm). Vòng lặp calloop nhận: sự kiện Wayland, tin
-//! IPC từ compositor, trạng thái máy từ luồng chạy lệnh (backend.rs), đồng hồ.
+//! IPC từ compositor, trạng thái máy từ luồng chạy lệnh (backend.rs), khay ứng dụng chạy nền từ
+//! luồng D-Bus (tray.rs), đồng hồ.
 //!
 //! - Trung tâm điều khiển là một bề mặt layer-shell lớp Overlay ở góc phải trên, giữ bàn phím khi
 //!   mở (gõ mật khẩu Wi-Fi, Esc để lùi/đóng). Kèm một bề mặt trong suốt phủ cả màn hình bên dưới nó:
@@ -46,9 +47,13 @@ use crate::backend::{self, Backend};
 use crate::draw::{self, Fonts, Frame, HEIGHT, Hit, Region};
 use crate::panel::{self, PRegion, Page, PanelHit, Power};
 use crate::system::{Action, System};
+use crate::tray::{self, Tray};
+use crate::traymodel::{axis_amount, MenuItem, ScrollAcc, TrayAction, TrayItem, TrayUpdate};
 
-/// Nút chuột trái (BTN_LEFT trong linux/input-event-codes.h).
+/// Nút chuột trái, phải, giữa (BTN_LEFT… trong linux/input-event-codes.h).
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
+const BTN_MIDDLE: u32 = 0x112;
 /// Bảng điều khiển cách mép dưới thanh bar và mép phải màn hình chừng này pixel.
 const PANEL_GAP: i32 = 6;
 const PANEL_RIGHT: i32 = 8;
@@ -104,6 +109,12 @@ struct Bar {
     ui: panel::Ui,
     /// Mật khẩu Wi-Fi đang gõ (chỉ số ký tự đi vào phần vẽ).
     password: String,
+
+    tray: Tray,
+    tray_items: Vec<TrayItem>,
+    /// Menu của app đang xem trong bảng (khoá app, các mục).
+    tray_menu: Option<(String, Vec<MenuItem>)>,
+    tray_scroll: ScrollAcc,
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -139,6 +150,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let pool = SlotPool::new((1920 * HEIGHT * 4) as usize, &shm)?;
     let (ipc, channel) = connect_ipc();
     let (backend, system_channel) = backend::spawn();
+    let (tray, tray_channel) = tray::spawn();
 
     let mut bar = Bar {
         registry_state: RegistryState::new(&globals),
@@ -170,6 +182,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         panel: None,
         ui: panel::Ui::default(),
         password: String::new(),
+        tray,
+        tray_items: Vec::new(),
+        tray_menu: None,
+        tray_scroll: ScrollAcc::default(),
     };
 
     if let Some(channel) = channel {
@@ -188,6 +204,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .insert_source(system_channel, |event, _, bar| {
             if let channel::Event::Msg(system) = event {
                 bar.system_changed(system);
+            }
+        })
+        .map_err(|e| e.error)?;
+    event_loop
+        .handle()
+        .insert_source(tray_channel, |event, _, bar| {
+            if let channel::Event::Msg(update) = event {
+                bar.tray_changed(update);
             }
         })
         .map_err(|e| e.error)?;
@@ -260,6 +284,7 @@ impl Bar {
             hover: self.hover,
             system: &self.system,
             panel_open: self.panel.is_some(),
+            tray: &self.tray_items,
         };
         let (canvas, regions) = draw::draw(&mut self.fonts, &frame, self.width, self.scale);
         self.regions = regions;
@@ -294,7 +319,12 @@ impl Bar {
             return;
         }
         let today = chrono::Local::now().date_naive();
-        let drawn = panel::draw(&mut self.fonts, &self.system, &self.ui, today, scale);
+        let menu = self
+            .tray_menu
+            .as_ref()
+            .filter(|(key, _)| self.ui.tray_key.as_ref() == Some(key))
+            .map(|(_, items)| items.as_slice());
+        let drawn = panel::draw(&mut self.fonts, &self.system, &self.tray_items, menu, &self.ui, today, scale);
         view.regions = drawn.regions;
         let height = drawn.height as u32;
         if height != view.height {
@@ -304,7 +334,8 @@ impl Bar {
         let argb = panel::to_argb_rounded(&drawn.canvas, scale);
         let (w, h) = (drawn.canvas.width as i32, drawn.canvas.height as i32);
         let Ok((buffer, data)) = self.pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else { return };
-        data.copy_from_slice(&argb);
+        // SlotPool làm tròn vùng nhớ lên bội số 64 byte: chỉ chép đúng phần của ảnh.
+        data[..argb.len()].copy_from_slice(&argb);
         let surface = view.layer.wl_surface();
         match &view.viewport {
             Some(vp) => {
@@ -369,6 +400,55 @@ impl Bar {
         self.draw();
     }
 
+    fn tray_changed(&mut self, update: TrayUpdate) {
+        match update {
+            TrayUpdate::Items(items) => {
+                // App đang xem menu vừa thoát: về trang chính.
+                if let Some(key) = &self.ui.tray_key {
+                    if !items.iter().any(|t| t.key == *key) {
+                        self.ui.page = Page::Main;
+                        self.ui.tray_key = None;
+                        self.tray_menu = None;
+                    }
+                }
+                self.tray_items = items;
+            }
+            TrayUpdate::Menu { key, items } => self.tray_menu = Some((key, items)),
+        }
+        self.draw();
+        self.draw_panel();
+    }
+
+    /// Mở bảng điều khiển ở trang menu của app `key`.
+    fn open_tray_menu(&mut self, key: String, qh: &QueueHandle<Self>) {
+        self.open_panel(qh);
+        self.ui.page = Page::Tray;
+        self.ui.tray_key = Some(key.clone());
+        self.ui.menu_path.clear();
+        self.tray_menu = None;
+        self.tray.send(TrayAction::OpenMenu { key });
+        self.draw_panel();
+    }
+
+    /// Bấm biểu tượng app trên thanh bar: trái để mở app (hoặc menu, nếu app chỉ có menu), phải để
+    /// mở menu trong bảng điều khiển, giữa để làm việc phụ của app.
+    fn tray_click(&mut self, i: usize, button: u32, x: f32, qh: &QueueHandle<Self>) {
+        let Some(item) = self.tray_items.get(i).cloned() else { return };
+        let (x, y) = (x.round() as i32, 0);
+        match button {
+            BTN_LEFT if !item.item_is_menu => self.tray.send(TrayAction::Activate { key: item.key, x, y }),
+            BTN_LEFT | BTN_RIGHT if item.has_menu => {
+                if self.panel.is_some() && self.ui.tray_key.as_ref() == Some(&item.key) {
+                    self.close_panel();
+                } else {
+                    self.open_tray_menu(item.key, qh);
+                }
+            }
+            BTN_RIGHT | BTN_MIDDLE => self.tray.send(TrayAction::Secondary { key: item.key, x, y }),
+            _ => {}
+        }
+    }
+
     fn system_changed(&mut self, system: System) {
         // Mạng đang nhập mật khẩu vừa kết nối được: thôi hiện ô nhập.
         if let Some((ssid, _)) = &self.ui.password {
@@ -398,6 +478,7 @@ impl Bar {
             Hit::Close(id) => ipc::Command::Close { id },
             Hit::Terminal => ipc::Command::Terminal,
             Hit::Lock => ipc::Command::Lock,
+            Hit::Tray(_) => return,
             Hit::Controls => {
                 if self.panel.is_some() {
                     self.close_panel();
@@ -457,10 +538,34 @@ impl Bar {
             PanelHit::MonthNext => self.ui.month += 1,
             PanelHit::MonthToday => self.ui.month = 0,
             PanelHit::Power(p) => self.power(p),
-            PanelHit::Back => {
-                self.ui.page = Page::Main;
-                self.ui.password = None;
-                wipe(&mut self.password);
+            PanelHit::Back => self.back(),
+            PanelHit::TrayItem(i) => {
+                let Some(item) = self.tray_items.get(i).cloned() else { return };
+                if item.has_menu {
+                    self.ui.page = Page::Tray;
+                    self.ui.tray_key = Some(item.key.clone());
+                    self.ui.menu_path.clear();
+                    self.tray_menu = None;
+                    self.tray.send(TrayAction::OpenMenu { key: item.key });
+                } else {
+                    self.tray.send(TrayAction::Activate { key: item.key, x: 0, y: 0 });
+                    self.close_panel();
+                    return;
+                }
+            }
+            PanelHit::MenuItem(id) => {
+                let Some(key) = self.ui.tray_key.clone() else { return };
+                let has_children = self.tray_menu.as_ref().is_some_and(|(_, items)| {
+                    panel::submenu(items, &self.ui.menu_path).iter().any(|m| m.id == id && !m.children.is_empty())
+                });
+                if has_children {
+                    self.ui.menu_path.push(id);
+                } else {
+                    // Bấm một mục: app tự làm việc của nó (mở cửa sổ, thoát…), đóng bảng như menu.
+                    self.tray.send(TrayAction::MenuEvent { key, id });
+                    self.close_panel();
+                    return;
+                }
             }
             PanelHit::Switch => match self.ui.page {
                 Page::Wifi => {
@@ -471,12 +576,12 @@ impl Bar {
                     let on = sys.bluetooth.as_ref().is_some_and(|b| b.powered);
                     self.backend.send(Action::SetBluetooth(!on));
                 }
-                Page::Main => {}
+                Page::Main | Page::Tray => {}
             },
             PanelHit::Scan => match self.ui.page {
                 Page::Wifi => self.backend.send(Action::ScanWifi),
                 Page::Bluetooth => self.backend.send(Action::ScanBluetooth),
-                Page::Main => {}
+                Page::Main | Page::Tray => {}
             },
             PanelHit::Network(i) => {
                 let Some(net) = sys.wifi.as_ref().and_then(|w| w.networks.get(i)).cloned() else { return };
@@ -505,6 +610,20 @@ impl Bar {
             }
         }
         self.draw_panel();
+    }
+
+    /// Lùi một bước: thoát ô mật khẩu, menu con, trang con.
+    fn back(&mut self) {
+        if self.ui.password.is_some() {
+            self.ui.password = None;
+            wipe(&mut self.password);
+        } else if self.ui.page == Page::Tray && self.ui.menu_path.pop().is_some() {
+            // đã lùi ra menu cha
+        } else {
+            self.ui.page = Page::Main;
+            self.ui.tray_key = None;
+            self.tray_menu = None;
+        }
     }
 
     fn submit_password(&mut self) {
@@ -544,15 +663,11 @@ impl Bar {
         }
         let k = event.keysym;
         if k == Keysym::Escape {
-            if self.ui.password.is_some() {
-                self.ui.password = None;
-                wipe(&mut self.password);
-            } else if self.ui.page != Page::Main {
-                self.ui.page = Page::Main;
-            } else {
+            if self.ui.page == Page::Main && self.ui.password.is_none() {
                 self.close_panel();
                 return;
             }
+            self.back();
         } else if self.ui.password.is_some() {
             if k == Keysym::Return || k == Keysym::KP_Enter {
                 self.submit_password();
@@ -738,9 +853,20 @@ impl PointerHandler for Bar {
                             self.draw();
                         }
                     }
-                    PointerEventKind::Press { button: BTN_LEFT, .. } => {
-                        if let Some(hit) = draw::hit_test(&self.regions, x) {
-                            self.click(hit, qh);
+                    PointerEventKind::Press { button, .. } => match draw::hit_test(&self.regions, x) {
+                        Some(Hit::Tray(i)) => self.tray_click(i, button, x, qh),
+                        Some(hit) if button == BTN_LEFT => self.click(hit, qh),
+                        _ => {}
+                    },
+                    PointerEventKind::Axis { vertical, horizontal, .. } => {
+                        // Cuộn chuột trên biểu tượng app: chuyển cho app (ví dụ đổi âm lượng).
+                        if let Some(Hit::Tray(i)) = draw::hit_test(&self.regions, x) {
+                            if let Some(item) = self.tray_items.get(i) {
+                                let amount = [vertical, horizontal].map(|a| axis_amount(a.value120, a.discrete, a.absolute));
+                                for (delta, horizontal) in self.tray_scroll.add(&item.key, amount) {
+                                    self.tray.send(TrayAction::Scroll { key: item.key.clone(), delta, horizontal });
+                                }
+                            }
                         }
                     }
                     _ => {}

@@ -9,7 +9,8 @@
 //! vkbd alt+3 alt+shift+Left     # gõ tổ hợp phím rồi thoát
 //! vkbd type:abc123              # gõ chữ rồi thoát
 //! vkbd daemon FIFO              # chạy nền, nhận lệnh từng dòng từ FIFO:
-//!                               #   move X Y | down [right] | up [right] | key TỔ_HỢP… | quit
+//!                               #   move X Y | down [right|middle] | up [right|middle] | scroll N
+//!                               #   | key TỔ_HỢP… | quit
 //! ```
 //!
 //! Bảng phím đọc từ `$VKBD_KEYMAP`, mặc định `~/us.xkb` (`xkbcli compile-keymap --layout us`).
@@ -19,7 +20,7 @@ use std::os::fd::AsFd;
 use std::time::Duration;
 
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
-use wayland_client::protocol::wl_pointer::ButtonState;
+use wayland_client::protocol::wl_pointer::{Axis, AxisSource, ButtonState};
 use wayland_client::protocol::{wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
@@ -168,7 +169,12 @@ fn main() {
             let text = std::fs::read_to_string(&fifo).unwrap_or_default();
             for line in text.lines() {
                 let w: Vec<&str> = line.split_whitespace().collect();
-                let button = if w.get(1) == Some(&"right") { 0x111 } else { 0x110 };
+                // Mã nút chuột của Linux: BTN_LEFT, BTN_RIGHT, BTN_MIDDLE.
+                let button = match w.get(1).copied() {
+                    Some("right") => 0x111,
+                    Some("middle") => 0x112,
+                    _ => 0x110,
+                };
                 match w.first().copied() {
                     Some("move") if w.len() == 3 => {
                         let x: f64 = w[1].parse().unwrap_or(0.0);
@@ -182,6 +188,13 @@ fn main() {
                     }
                     Some("up") => {
                         ptr.button(t, button, ButtonState::Released);
+                        ptr.frame();
+                    }
+                    Some("scroll") if w.len() == 2 => {
+                        // N nấc bánh xe chuột, dương là cuộn xuống (như Wayland), mỗi nấc 15 đơn vị.
+                        let n: i32 = w[1].parse().unwrap_or(0);
+                        ptr.axis_source(AxisSource::Wheel);
+                        ptr.axis_discrete(t, Axis::VerticalScroll, 15.0 * n as f64, n);
                         ptr.frame();
                     }
                     Some("key") => {

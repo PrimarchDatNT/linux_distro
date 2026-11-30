@@ -3,7 +3,7 @@
 # Sau khi cài: đăng xuất, chọn phiên "linux-distro" ở màn hình đăng nhập.
 
 pkgname=linux-distro-desktop
-pkgver=0.6.0
+pkgver=0.7.0
 pkgrel=1
 pkgdesc="Desktop thử nghiệm: compositor Wayland tự viết, ba desktop, thanh bar, màn khoá"
 arch=('x86_64' 'aarch64')
@@ -31,6 +31,7 @@ optdepends=(
   'bluez-utils: Bluetooth trong trung tâm điều khiển (bluetoothctl)'
   'wireplumber: âm lượng trong trung tâm điều khiển (wpctl)'
   'brightnessctl: độ sáng màn hình khi logind không đặt được'
+  'breeze-icons: biểu tượng cho app trong khay ứng dụng chạy nền (hoặc papirus-icon-theme)'
 )
 options=('!lto')
 backup=('etc/pam.d/linux-distro-lock')

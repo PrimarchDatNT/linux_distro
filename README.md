@@ -30,7 +30,8 @@ crates/
             PAM, tự vẽ bằng textrender. `lock --preview anh.png` chạy được cả trên macOS.
   ipc/      Giao thức compositor ↔ bar: mỗi dòng một tin JSON qua Unix socket.
             (bar/ còn chứa trung tâm điều khiển: panel.rs vẽ, system.rs mô hình, backend.rs chạy
-            nmcli, bluetoothctl, wpctl…)
+            nmcli, bluetoothctl, wpctl…; và khay ứng dụng chạy nền: tray.rs nói chuyện D-Bus,
+            traymodel.rs mô hình, icons.rs tìm biểu tượng trong theme)
 prototype/  Bản mô phỏng HTML ban đầu, mở bằng trình duyệt.
 ```
 
@@ -124,6 +125,22 @@ Chuyển cửa sổ sang desktop khác rồi quay lại thì nó về đúng ch�
 Bảng dùng công cụ có sẵn trên CachyOS: `nmcli` (NetworkManager), `bluetoothctl` (bluez-utils),
 `wpctl` (wireplumber), logind. Máy thiếu thứ gì thì ô đó ghi "Không có".
 
+**Khay ứng dụng chạy nền.** App chạy nền (Discord, Steam, Telegram, fcitx5, nm-applet…) hiện biểu
+tượng trên thanh bar, bên trái nút `+`, và trong mục "Ứng dụng chạy nền" của trung tâm điều khiển:
+
+- bấm trái: mở cửa sổ của app (app chỉ có menu thì mở menu);
+- bấm phải: menu của app hiện ngay trong trung tâm điều khiển (mục có dấu tích, nút chọn, menu con,
+  `‹` hoặc `Esc` để lùi);
+- bấm giữa và cuộn chuột: chuyển cho app, mỗi app hiểu một kiểu (ví dụ đổi âm lượng);
+- app cần chú ý (tin nhắn mới…) có chấm xanh ở góc biểu tượng; app báo "không quan trọng" chỉ hiện
+  (chữ mờ) trong trung tâm điều khiển.
+
+Khay theo chuẩn StatusNotifierItem qua D-Bus (như KDE, waybar): thanh bar tự làm
+`org.kde.StatusNotifierWatcher`, nếu máy đã có cái khác (KDE đang chạy) thì dùng chung cái đó. Biểu
+tượng lấy từ ảnh app gửi, hoặc tìm theo tên trong theme biểu tượng (theme GTK đang chọn, rồi
+breeze-dark, Papirus, Adwaita, hicolor; đặt `LINUX_DISTRO_ICON_THEME` để chọn theme khác); biểu
+tượng một màu ("-symbolic") được tô sáng cho hợp nền tối.
+
 **Cấu hình** (không bắt buộc), file `~/.config/linux-distro/config`, đọc lúc vào phiên:
 
 ```text
@@ -146,9 +163,9 @@ Lúc khoá, compositor không vẽ gì của app và không gửi phím chuột 
 thì màn hình vẫn che, bấm một phím bất kỳ để mở lại nó.
 
 Hạn chế hiện tại: chỉ dùng GPU chính; màn hình thứ hai đặt bên phải nhưng desktop chỉ nằm trên màn
-hình đầu; chưa tự khoá trước khi máy ngủ (gập máy); chưa có chia sẻ màn hình, khay ứng dụng chạy
-nền (biểu tượng của Discord, Steam… sẽ làm ở bước sau của trung tâm điều khiển); phím âm lượng và độ
-sáng trên bàn phím chưa chạy.
+hình đầu; chưa tự khoá trước khi máy ngủ (gập máy); chưa có chia sẻ màn hình; phím âm lượng và độ
+sáng trên bàn phím chưa chạy. Khay: chưa hiện chú thích khi rê chuột lên biểu tượng, chưa vẽ biểu
+tượng nhỏ cạnh mục menu, không hỗ trợ khay kiểu X11 cũ (XEmbed).
 
 ## Compositor
 
@@ -218,6 +235,7 @@ Kiểm tra biên dịch cho Linux ngay trên Mac:
 rustup target add aarch64-unknown-linux-gnu
 cargo check -p compositor -p bar -p lock --target aarch64-unknown-linux-gnu
 cargo run -p bar -- --preview target/bar.png --scale 1.5    # xem bar trông thế nào, không cần Linux
+cargo run -p bar -- --preview-panel target/panel.png --page tray --scale 2   # trung tâm điều khiển
 cargo run -p lock -- --preview target/lock.png --state wrong # xem màn khoá
 cargo run -p compositor -- --preview-titlebar target/title.png 2   # xem thanh tiêu đề Desktop 3
 ```
@@ -293,7 +311,7 @@ Kéo khe giữa hai ô để đổi tỉ lệ, bấm đúp vào khe để chia �
 ## Việc tiếp theo
 
 1. **Compositor tự viết**: xem các mốc ở mục Compositor phía trên.
-2. **Thanh bar**: thêm khay hệ thống, âm lượng, pin, mạng.
+2. **Thanh bar**: phím âm lượng và độ sáng trên bàn phím, thông báo (notification).
 3. **Cho app GTK/Qt khớp kiểu chữ.** Shell đã dùng kiểu 5; app ngoài vẫn dùng FreeType, cần một
    gói cấu hình fontconfig (hintslight, khử răng cưa xám, làm đậm nét) để trông gần giống.
 4. **Đóng gói**: PKGBUILD cho shell và cấu hình, repo pacman riêng, ISO dựa trên CachyOS.
