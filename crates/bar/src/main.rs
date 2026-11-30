@@ -12,6 +12,7 @@
 //! ```
 
 mod app;
+mod art;
 mod backend;
 mod draw;
 mod icons;
@@ -89,7 +90,8 @@ fn preview_panel(path: &str, scale: f32, page: &str) {
     let today = chrono::Local::now().date_naive();
     let tray = traymodel::sample_items();
     let menu = traymodel::sample_menu();
-    let drawn = panel::draw(&mut fonts, &sys, &tray, Some(&menu), &ui, today, scale);
+    let player = mprismodel::sample_player();
+    let drawn = panel::draw(&mut fonts, &sys, &tray, Some(&menu), Some(&player), &ui, today, scale);
     let argb = panel::to_argb_rounded(&drawn.canvas, scale);
     let m = (16.0 * scale) as u32;
     let mut out = textrender::Canvas::new(drawn.canvas.width + 2 * m, drawn.canvas.height + 2 * m, [0x1b, 0x1c, 0x1b]);

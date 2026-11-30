@@ -188,6 +188,11 @@ pub fn load_file(path: &Path, want: u32) -> Option<Icon> {
         // tiny-skia đã nhân sẵn độ trong suốt, đúng dạng Icon cần.
         return Some(Icon { w, h, rgba: pixmap.take() });
     }
+    decode_png(data)
+}
+
+/// Đọc ảnh PNG (mọi kiểu màu trừ bảng màu) thành `Icon`.
+pub fn decode_png(data: Vec<u8>) -> Option<Icon> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
     decoder.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
     let mut reader = decoder.read_info().ok()?;

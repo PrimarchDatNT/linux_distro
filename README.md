@@ -118,6 +118,8 @@ Chuyển cửa sổ sang desktop khác rồi quay lại thì nó về đúng ch�
   bấm mạng để kết nối (mạng có khoá thì gõ mật khẩu ngay dưới, Enter), bấm mạng đang dùng để ngắt.
   Trang Bluetooth: kính lúp để tìm, bấm thiết bị để kết nối/ngắt, thiết bị mới thì ghép đôi;
 - thanh trượt âm lượng (bấm biểu tượng loa để tắt tiếng) và độ sáng màn hình; tình trạng pin;
+- ô "đang phát" khi có trình phát nhạc mở: ảnh bìa, tên bài, ca sĩ · app, nút bài trước / phát-dừng /
+  bài sau (trình phát nào thì xem mục Phím phát nhạc bên dưới);
 - lịch tháng (‹ › để xem tháng khác, bấm tên tháng để về tháng này);
 - khoá, đăng xuất, ngủ, khởi động lại, tắt máy (ba nút sau phải bấm hai lần);
 - `Esc` để lùi một trang hay đóng bảng, bấm ra ngoài bảng cũng đóng.
@@ -158,7 +160,8 @@ phát nhạc đang mở (Spotify, Firefox, Chromium, mpv có mpv-mpris, VLC… m
 khoá màn hình. Bảng mức hiện tên bài, ca sĩ và tên app; bấm bài tiếp thì bảng đổi theo tên bài mới.
 Có nhiều trình phát thì chọn như KDE: trình đang phát giữ quyền; trình đó dừng thì chuyển sang trình
 khác đang phát; không ai phát thì giữ trình vừa dùng. Giữ phím tua thì tua liên tục; giữ phím bài
-tiếp không nhảy liền nhiều bài.
+tiếp không nhảy liền nhiều bài. Ảnh bìa: ảnh trong máy (`file://`, Firefox, Chromium, mpv) đọc thẳng,
+ảnh trên mạng (`https://`, Spotify) tải bằng `curl`; đọc được PNG và JPEG.
 
 **Cấu hình** (không bắt buộc), file `~/.config/linux-distro/config`, đọc lúc vào phiên:
 
@@ -185,8 +188,8 @@ Hạn chế hiện tại: chỉ dùng GPU chính; màn hình thứ hai đặt b�
 hình đầu; chưa tự khoá trước khi máy ngủ (gập máy); chưa có chia sẻ màn hình. Khay: chưa hiện chú
 thích khi rê chuột lên biểu tượng, chưa vẽ biểu tượng nhỏ cạnh mục menu, không hỗ trợ khay kiểu X11
 cũ (XEmbed). Phím bàn phím: chưa có đèn bàn phím; chỉnh độ sáng một màn hình (đèn nền laptop), chưa
-chỉnh màn hình rời qua DDC. Nhạc: chưa có ô "đang phát" (nút bấm, ảnh bìa) trong trung tâm điều
-khiển.
+chỉnh màn hình rời qua DDC. Ô "đang phát": chưa có thanh thời gian (đang ở phút nào, kéo để tua),
+chưa bấm vào để mở cửa sổ trình phát.
 
 ## Compositor
 
@@ -334,7 +337,7 @@ Kéo khe giữa hai ô để đổi tỉ lệ, bấm đúp vào khe để chia �
 ## Việc tiếp theo
 
 1. **Compositor tự viết**: xem các mốc ở mục Compositor phía trên.
-2. **Thanh bar**: thông báo (notification), ô "đang phát" trong trung tâm điều khiển.
+2. **Thanh bar**: thông báo (notification).
 3. **Cho app GTK/Qt khớp kiểu chữ.** Shell đã dùng kiểu 5; app ngoài vẫn dùng FreeType, cần một
    gói cấu hình fontconfig (hintslight, khử răng cưa xám, làm đậm nét) để trông gần giống.
 4. **Đóng gói**: PKGBUILD cho shell và cấu hình, repo pacman riêng, ISO dựa trên CachyOS.

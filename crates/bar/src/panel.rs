@@ -14,6 +14,8 @@ use chrono::{Datelike, Duration, NaiveDate};
 use textrender::{Canvas, Renderer, Rgb};
 
 use crate::draw::{ACCENT, DIM, FG, Fonts, LINE, MUTED, ON_ACCENT, RED};
+use crate::mprismodel::{Playback, Player};
+use crate::osd::{I_NEXT, I_PAUSE, I_PLAY, I_PREV};
 use crate::system::{BtDevice, Network, System};
 use crate::traymodel::{self, MenuItem, Status, Toggle, TrayItem};
 
@@ -118,6 +120,10 @@ pub enum PanelHit {
     TrayItem(usize),
     /// Một mục trong menu của app.
     MenuItem(i32),
+    /// Nút của ô "đang phát".
+    MediaPrev,
+    MediaPlayPause,
+    MediaNext,
 }
 
 /// Một vùng bấm được (pixel logic, gốc là góc trên trái của bảng).
@@ -248,6 +254,33 @@ impl Painter<'_> {
         self.hover == Some(hit)
     }
 
+    /// Ảnh vuông cỡ `size` tại (x, y), bo góc `radius`; góc bo hoà vào màu nền `bg`.
+    fn image(&mut self, icon: &traymodel::Icon, x: f32, y: f32, size: f32, radius: f32, bg: Rgb) {
+        let k = self.k;
+        let (px, py, ps) = ((x * k).round() as i32, (y * k).round() as i32, (size * k).round() as u32);
+        traymodel::draw_icon(self.c, icon, px, py, ps);
+        let (half, rr) = (ps as f32 / 2.0, radius * k);
+        for yy in 0..ps {
+            for xx in 0..ps {
+                let qx = (xx as f32 + 0.5 - half).abs() - (half - rr);
+                let qy = (yy as f32 + 0.5 - half).abs() - (half - rr);
+                if qx <= 0.0 || qy <= 0.0 {
+                    continue; // ngoài bốn góc bo
+                }
+                let a = (0.5 - (qx.hypot(qy) - rr)).clamp(0.0, 1.0);
+                let (cx, cy) = (px + xx as i32, py + yy as i32);
+                if cx < 0 || cy < 0 || cx as u32 >= self.c.width || cy as u32 >= self.c.height {
+                    continue;
+                }
+                let o = ((cy as u32 * self.c.width + cx as u32) * 3) as usize;
+                for ch in 0..3 {
+                    let v = self.c.pixels[o + ch] as f32 * a + bg[ch] as f32 * (1.0 - a);
+                    self.c.pixels[o + ch] = v.round() as u8;
+                }
+            }
+        }
+    }
+
     fn separator(&mut self, y: f32) {
         let k = self.k;
         let t = k.round().max(1.0) as u32;
@@ -325,11 +358,13 @@ fn device_icon(d: &BtDevice) -> &'static str {
 
 /// Vẽ bảng điều khiển ở tỉ lệ `scale` cho trạng thái máy `sys`, khay `tray` (kèm menu của app
 /// đang xem, nếu đã lấy về) và giao diện `ui`; `today` để vẽ lịch.
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     fonts: &mut Fonts,
     sys: &System,
     tray: &[TrayItem],
     menu: Option<&[MenuItem]>,
+    player: Option<&Player>,
     ui: &Ui,
     today: NaiveDate,
     scale: f32,
@@ -340,7 +375,7 @@ pub fn draw(
     let mut p = Painter { c: &mut canvas, k, regions: Vec::new(), hover: ui.hover };
     let Fonts { regular, bold } = fonts;
     let y = match ui.page {
-        Page::Main => main_page(&mut p, regular, bold, sys, tray, ui, today),
+        Page::Main => main_page(&mut p, regular, bold, sys, tray, player, ui, today),
         Page::Wifi => wifi_page(&mut p, regular, bold, sys, ui),
         Page::Bluetooth => bt_page(&mut p, regular, bold, sys, ui),
         Page::Tray => tray_page(&mut p, regular, bold, tray, menu, ui),
@@ -352,7 +387,17 @@ pub fn draw(
     Drawn { canvas, regions, height }
 }
 
-fn main_page(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, sys: &System, tray: &[TrayItem], ui: &Ui, today: NaiveDate) -> f32 {
+#[allow(clippy::too_many_arguments)]
+fn main_page(
+    p: &mut Painter,
+    r: &mut Renderer,
+    b: &mut Renderer,
+    sys: &System,
+    tray: &[TrayItem],
+    player: Option<&Player>,
+    ui: &Ui,
+    today: NaiveDate,
+) -> f32 {
     let mut y = PAD;
     // Hai ô Wi-Fi và Bluetooth.
     let tw = (WIDTH - 2.0 * PAD - 10.0) / 2.0;
@@ -406,6 +451,12 @@ fn main_page(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, sys: &System, 
         let base = p.mid(r, 12.0, cy);
         p.text(r, &text, 12.0, x, base, MUTED);
         y += 26.0;
+    }
+
+    if let Some(pl) = player {
+        y += 6.0;
+        media_card(p, r, b, y, pl);
+        y += MEDIA_H + 6.0;
     }
 
     if !tray.is_empty() {
@@ -506,6 +557,69 @@ fn tile(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Chiều cao ô "đang phát".
+const MEDIA_H: f32 = 64.0;
+
+/// Ô "đang phát": ảnh bìa, tên bài, "ca sĩ · app", nút bài trước / phát-dừng / bài sau.
+fn media_card(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, y: f32, pl: &Player) {
+    let (x, w) = (PAD, WIDTH - 2.0 * PAD);
+    p.rect(x, y, w, MEDIA_H, 12.0, TILE);
+    let art = 44.0;
+    let (ax, ay) = (x + 10.0, y + (MEDIA_H - art) / 2.0);
+    match &pl.art {
+        Some(icon) => p.image(icon, ax, ay, art, 8.0, TILE),
+        None => {
+            p.rect(ax, ay, art, art, 8.0, TRACK);
+            p.centered(r, "\u{f001}", 18.0, ax + art / 2.0, ay + art / 2.0, MUTED);
+        }
+    }
+    // Nút, từ phải sang trái.
+    let d = 30.0;
+    let cy = y + MEDIA_H / 2.0;
+    let next_x = x + w - 10.0 - d;
+    let play_x = next_x - d - 4.0;
+    let prev_x = play_x - d - 4.0;
+    let playing = pl.status == Playback::Playing;
+    let can_toggle = if playing { pl.can_pause } else { pl.can_play };
+    let button = |p: &mut Painter, r: &mut Renderer, bx: f32, icon: &str, enabled: bool, main: bool, hit: PanelHit| {
+        let hover = enabled && p.hovered(hit);
+        let (bg, fg) = match (main, enabled) {
+            (true, true) => (Some(ACCENT), ON_ACCENT),
+            (true, false) => (Some(TRACK), DIM),
+            (false, true) => (hover.then_some(TILE_HOVER), FG),
+            (false, false) => (None, DIM),
+        };
+        if let Some(bg) = bg {
+            p.rect(bx, cy - d / 2.0, d, d, d / 2.0, bg);
+        }
+        p.centered(r, icon, if main { 13.0 } else { 14.0 }, bx + d / 2.0, cy, fg);
+        if enabled {
+            p.region(bx, cy - d / 2.0, d, d, hit);
+        }
+    };
+    button(p, r, prev_x, I_PREV, pl.can_prev, false, PanelHit::MediaPrev);
+    button(p, r, play_x, if playing { I_PAUSE } else { I_PLAY }, can_toggle, true, PanelHit::MediaPlayPause);
+    button(p, r, next_x, I_NEXT, pl.can_next, false, PanelHit::MediaNext);
+    // Tên bài và "ca sĩ · app".
+    let tx = ax + art + 12.0;
+    let max = prev_x - 8.0 - tx;
+    let name = pl.display_name();
+    let (title, sub) = if pl.title.is_empty() {
+        (name, pl.artist.clone())
+    } else {
+        let sub = [pl.artist.as_str(), name.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        (pl.title.clone(), sub)
+    };
+    let title = fit(p, b, &title, 13.0, max);
+    let base = p.mid(b, 13.0, if sub.is_empty() { cy } else { cy - 9.0 });
+    p.text(b, &title, 13.0, tx, base, FG);
+    if !sub.is_empty() {
+        let sub = fit(p, r, &sub, 12.0, max);
+        let base = p.mid(r, 12.0, cy + 10.0);
+        p.text(r, &sub, 12.0, tx, base, MUTED);
+    }
+}
+
 fn slider(p: &mut Painter, r: &mut Renderer, y: f32, icon: &str, value: f32, muted: bool, icon_hit: Option<PanelHit>, hit: PanelHit) {
     let cy = y + 16.0;
     let icon_color = if icon_hit.is_some_and(|h| p.hovered(h)) { FG } else { MUTED };

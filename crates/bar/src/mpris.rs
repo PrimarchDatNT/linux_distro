@@ -5,10 +5,11 @@
 //!   (NameOwnerChanged) và đổi bài, phát/dừng (PropertiesChanged).
 //! - Chọn trình phát để điều khiển như KDE (xem mprismodel.rs), gửi trình đang chọn về thanh bar
 //!   mỗi khi nó đổi; nhận việc từ phím trên bàn phím và gọi trình đang chọn.
+//! - Ảnh bìa (art.rs) đọc ở luồng phụ (tải mạng có thể mất vài giây), nhớ lại theo địa chỉ.
 //! - Mỗi lệnh gọi D-Bus có giới hạn 3 giây: một trình phát treo không làm treo cả phần này.
 
-use std::collections::HashMap;
-use std::sync::mpsc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use smithay_client_toolkit::reexports::calloop::channel::{self, Channel};
@@ -16,7 +17,12 @@ use zbus::blocking::{Connection, MessageIterator};
 use zvariant::OwnedValue;
 
 use crate::mprismodel::{Command, Multiplexer, PREFIX, Player, method_for};
-use crate::traymodel::as_string;
+use crate::traymodel::{Icon, as_string};
+
+/// Cỡ ảnh bìa đọc về (pixel; đủ nét cho ô 44 pixel logic ở tỉ lệ 2).
+const ART_SIZE: u32 = 96;
+/// Nhớ tối đa chừng này ảnh bìa.
+const ART_CACHE: usize = 32;
 
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const ROOT_IFACE: &str = "org.mpris.MediaPlayer2";
@@ -41,6 +47,8 @@ enum Msg {
     /// Thuộc tính của trình phát (theo tên duy nhất `sender`) đổi.
     Props { sender: String, changed: HashMap<String, OwnedValue>, invalidated: bool },
     Command(Command),
+    /// Đọc xong ảnh bìa ở địa chỉ `url` (`None`: không đọc được).
+    Art { url: String, icon: Option<Icon> },
 }
 
 /// Bật luồng MPRIS. Trình phát đang chọn (hoặc không có) gửi về vòng lặp chính mỗi khi đổi.
@@ -90,7 +98,7 @@ fn run(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Msg>, out: channel::Sender<Opti
     listen(
         &conn,
         "type='signal',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',path='/org/mpris/MediaPlayer2',arg0='org.mpris.MediaPlayer2.Player'",
-        tx,
+        tx.clone(),
         |msg| {
             let sender = msg.header().sender()?.to_string();
             let (_iface, changed, invalidated): (String, HashMap<String, OwnedValue>, Vec<String>) =
@@ -99,7 +107,14 @@ fn run(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Msg>, out: channel::Sender<Opti
         },
     )?;
 
-    let mut state = State { conn, mux: Multiplexer::default(), owners: HashMap::new() };
+    let mut state = State {
+        conn,
+        mux: Multiplexer::default(),
+        owners: HashMap::new(),
+        tx,
+        art: HashMap::new(),
+        loading: HashSet::new(),
+    };
     let names: Vec<String> = state
         .conn
         .call_method(Some(DBUS), "/org/freedesktop/DBus", Some(DBUS), "ListNames", &())
@@ -109,10 +124,12 @@ fn run(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Msg>, out: channel::Sender<Opti
     for name in names.iter().filter(|n| n.starts_with(PREFIX)) {
         state.add(name, None);
     }
+    state.fill_art();
     let mut sent = state.mux.active().cloned();
     let _ = out.send(sent.clone());
     for msg in rx {
         state.handle(msg);
+        state.fill_art();
         let now = state.mux.active().cloned();
         if now != sent {
             sent = now;
@@ -129,6 +146,12 @@ struct State {
     mux: Multiplexer,
     /// Tên duy nhất (`:1.42`) → tên trình phát, để nhận ra tín hiệu của trình nào.
     owners: HashMap<String, String>,
+    /// Để luồng đọc ảnh bìa báo về.
+    tx: mpsc::Sender<Msg>,
+    /// Ảnh bìa đã đọc theo địa chỉ (`None`: không đọc được, khỏi thử lại).
+    art: HashMap<String, Option<Arc<Icon>>>,
+    /// Địa chỉ đang đọc.
+    loading: HashSet<String>,
 }
 
 impl State {
@@ -155,6 +178,13 @@ impl State {
                     self.mux.update(&name, &changed);
                 }
             }
+            Msg::Art { url, icon } => {
+                self.loading.remove(&url);
+                if self.art.len() >= ART_CACHE {
+                    self.art.clear();
+                }
+                self.art.insert(url, icon.map(Arc::new));
+            }
             Msg::Command(cmd) => {
                 let Some(p) = self.mux.active() else { return };
                 let Some((method, seek)) = method_for(cmd, p) else { return };
@@ -166,6 +196,26 @@ impl State {
                 if let Err(e) = result {
                     eprintln!("Trình phát {name} không làm được {method}: {e}");
                 }
+            }
+        }
+    }
+
+    /// Gắn ảnh bìa đã đọc cho các trình phát; địa chỉ chưa đọc thì đọc ở luồng phụ.
+    fn fill_art(&mut self) {
+        for p in &mut self.mux.players {
+            if p.art_url.is_empty() || p.art.is_some() {
+                continue;
+            }
+            match self.art.get(&p.art_url) {
+                Some(icon) => p.art = icon.clone(),
+                None if self.loading.insert(p.art_url.clone()) => {
+                    let (url, tx) = (p.art_url.clone(), self.tx.clone());
+                    std::thread::spawn(move || {
+                        let icon = crate::art::load(&url, ART_SIZE);
+                        let _ = tx.send(Msg::Art { url, icon });
+                    });
+                }
+                None => {}
             }
         }
     }

@@ -296,6 +296,19 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Đoán trước trạng thái phát/dừng sau việc `cmd`, để giao diện đổi ngay (trình phát báo lại
+/// trạng thái thật ngay sau đó).
+fn predict(p: &mut Player, cmd: PlayerCommand) {
+    if let Some((method, _)) = crate::mprismodel::method_for(cmd, p) {
+        p.status = match method {
+            "Play" => Playback::Playing,
+            "Pause" => Playback::Paused,
+            "Stop" => Playback::Stopped,
+            _ => p.status,
+        };
+    }
+}
+
 /// Bảng mức cho phím phát nhạc `key`: phát/dừng thì biểu tượng theo trạng thái của trình phát, phím
 /// khác thì biểu tượng của việc vừa làm; tên bài, rồi "ca sĩ · app".
 fn player_osd(key: ipc::MediaKey, p: &Player) -> Osd {
@@ -414,7 +427,7 @@ impl Bar {
             .as_ref()
             .filter(|(key, _)| self.ui.tray_key.as_ref() == Some(key))
             .map(|(_, items)| items.as_slice());
-        let drawn = panel::draw(&mut self.fonts, &self.system, &self.tray_items, menu, &self.ui, today, scale);
+        let drawn = panel::draw(&mut self.fonts, &self.system, &self.tray_items, menu, self.player.as_ref(), &self.ui, today, scale);
         view.regions = drawn.regions;
         let height = drawn.height as u32;
         if height != view.height {
@@ -557,23 +570,18 @@ impl Bar {
             MediaKey::SeekBackward => PlayerCommand::Seek(-SEEK_US),
             _ => return,
         };
-        if let Some((method, _)) = crate::mprismodel::method_for(cmd, p) {
-            p.status = match method {
-                "Play" => Playback::Playing,
-                "Pause" => Playback::Paused,
-                "Stop" => Playback::Stopped,
-                _ => p.status,
-            };
-        }
+        predict(p, cmd);
+        let shown = player_osd(key, p);
         self.mpris.send(cmd);
         self.player_follow = Some((Instant::now() + OSD_TIMEOUT, key));
-        let shown = player_osd(key, p);
         self.show_osd(shown);
+        self.draw_panel();
     }
 
     /// Luồng MPRIS báo trình phát đang chọn (hoặc thông tin của nó) đổi.
     fn player_changed(&mut self, player: Option<Player>) {
         self.player = player;
+        self.draw_panel();
         let Some((until, key)) = self.player_follow else { return };
         if Instant::now() > until || !self.osd.as_ref().is_some_and(|v| matches!(v.shown, Osd::Media { .. })) {
             self.player_follow = None;
@@ -833,6 +841,17 @@ impl Bar {
             }
             PanelHit::BtOpen => self.ui.page = Page::Bluetooth,
             PanelHit::Mute => self.backend.send(Action::ToggleMute),
+            PanelHit::MediaPrev | PanelHit::MediaPlayPause | PanelHit::MediaNext => {
+                let cmd = match hit {
+                    PanelHit::MediaPrev => PlayerCommand::Previous,
+                    PanelHit::MediaNext => PlayerCommand::Next,
+                    _ => PlayerCommand::PlayPause,
+                };
+                if let Some(p) = self.player.as_mut() {
+                    predict(p, cmd);
+                    self.mpris.send(cmd);
+                }
+            }
             PanelHit::Volume | PanelHit::Brightness => {
                 let region = self.panel.as_ref().and_then(|v| v.regions.iter().find(|r| r.hit == hit).copied());
                 if let (Some(view), Some(region)) = (self.panel.as_mut(), region) {

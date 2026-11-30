@@ -14,6 +14,8 @@ png = "0.18.1"
 resvg = { version = "0.45", default-features = false }
 # Đọc giá trị D-Bus (menu, ảnh biểu tượng) của khay; cùng bản với zbus.
 zvariant = "5"
+# Ảnh bìa bài hát (trình phát nhạc thường gửi JPEG).
+jpeg-decoder = { version = "0.3", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # "xkbcommon": đổi phím bấm ra chữ (gõ mật khẩu Wi-Fi trong trung tâm điều khiển).

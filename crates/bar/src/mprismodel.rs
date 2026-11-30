@@ -12,10 +12,11 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use zvariant::{OwnedValue, Value};
 
-use crate::traymodel::{as_bool, as_string, unwrap};
+use crate::traymodel::{Icon, as_bool, as_string, unwrap};
 
 /// Tên trên bus của mọi trình phát bắt đầu bằng chuỗi này.
 pub const PREFIX: &str = "org.mpris.MediaPlayer2.";
@@ -38,6 +39,9 @@ pub struct Player {
     pub status: Playback,
     pub title: String,
     pub artist: String,
+    /// Địa chỉ ảnh bìa (`mpris:artUrl`), và ảnh đã đọc (mpris.rs đọc ở luồng phụ).
+    pub art_url: String,
+    pub art: Option<Arc<Icon>>,
     pub can_play: bool,
     pub can_pause: bool,
     pub can_next: bool,
@@ -73,9 +77,13 @@ impl Player {
                     }
                 }
                 "Metadata" => {
-                    let (title, artist) = metadata(v);
+                    let (title, artist, art_url) = metadata(v);
                     self.title = title;
                     self.artist = artist;
+                    if art_url != self.art_url {
+                        self.art_url = art_url;
+                        self.art = None;
+                    }
                 }
                 "CanPlay" => self.can_play = as_bool(v).unwrap_or(false),
                 "CanPause" => self.can_pause = as_bool(v).unwrap_or(false),
@@ -89,9 +97,10 @@ impl Player {
     }
 }
 
-/// Tên bài và ca sĩ trong Metadata (`xesam:title` là chuỗi, `xesam:artist` là danh sách chuỗi).
-fn metadata(v: &Value) -> (String, String) {
-    let (mut title, mut artist) = (String::new(), String::new());
+/// Tên bài, ca sĩ và địa chỉ ảnh bìa trong Metadata (`xesam:title` là chuỗi, `xesam:artist` là
+/// danh sách chuỗi, `mpris:artUrl` là chuỗi).
+fn metadata(v: &Value) -> (String, String, String) {
+    let (mut title, mut artist, mut art) = (String::new(), String::new(), String::new());
     if let Value::Dict(d) = unwrap(v) {
         for (k, val) in d.iter() {
             match as_string(k).as_deref() {
@@ -102,11 +111,39 @@ fn metadata(v: &Value) -> (String, String) {
                         other => as_string(other).unwrap_or_default(),
                     }
                 }
+                Some("mpris:artUrl") => art = as_string(val).unwrap_or_default(),
                 _ => {}
             }
         }
     }
-    (title, artist)
+    (title, artist, art)
+}
+
+/// Trình phát mẫu cho ảnh xem trước (`bar --preview-panel`): ảnh bìa là một dải màu.
+pub fn sample_player() -> Player {
+    let size = 96u32;
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let t = (x + y) as f32 / (2 * size) as f32;
+            rgba.extend([(0x90 as f32 * (1.0 - t) + 0x47 as f32 * t) as u8, (0x59 as f32 * (1.0 - t) + 0x85 as f32 * t) as u8, (0xc8 as f32 * (1.0 - t) + 0xeb as f32 * t) as u8, 255]);
+        }
+    }
+    Player {
+        name: format!("{PREFIX}spotify"),
+        identity: "Spotify".into(),
+        status: Playback::Playing,
+        title: "Nắng ấm xa dần".into(),
+        artist: "Sơn Tùng M-TP".into(),
+        art_url: "file:///tmp/bia.jpg".into(),
+        art: Some(Arc::new(Icon { w: size, h: size, rgba })),
+        can_play: true,
+        can_pause: true,
+        can_next: true,
+        can_prev: true,
+        can_seek: true,
+        can_control: true,
+    }
 }
 
 /// Việc làm với trình phát đang chọn (phím trên bàn phím).
@@ -229,6 +266,7 @@ mod tests {
             ("xesam:title", Value::from("Nắng ấm xa dần")),
             ("xesam:artist", Value::from(vec!["Sơn Tùng M-TP", "Khác"])),
             ("mpris:length", Value::from(215_000_000i64)),
+            ("mpris:artUrl", Value::from("file:///tmp/bia.jpg")),
         ]);
         let mut p = Player::new("org.mpris.MediaPlayer2.firefox.instance_1_42");
         p.apply(&props(&[
@@ -240,6 +278,7 @@ mod tests {
         assert_eq!(p.status, Playback::Playing);
         assert_eq!(p.title, "Nắng ấm xa dần");
         assert_eq!(p.artist, "Sơn Tùng M-TP, Khác");
+        assert_eq!(p.art_url, "file:///tmp/bia.jpg");
         assert!(p.can_next && p.can_pause && !p.can_prev);
         assert_eq!(p.display_name(), "firefox");
         p.identity = "Mozilla Firefox".into();
