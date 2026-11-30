@@ -127,6 +127,12 @@ impl Comp {
         State { desk: self.desks.desk.number(), windows, focused: self.desks.focused() }
     }
 
+    /// Báo mọi bar: vừa bấm (hoặc đang giữ) một phím âm lượng / độ sáng.
+    pub fn send_key(&mut self, press: ipc::KeyPress) {
+        let line = ipc::encode(&press);
+        self.ipc.clients.retain_mut(|(_, s)| s.write_all(line.as_bytes()).is_ok());
+    }
+
     /// Gửi trạng thái cho mọi bar đang kết nối, nếu có thay đổi. Bar nào không nhận được thì bỏ.
     pub fn broadcast(&mut self) {
         let line = ipc::encode(&self.ipc_state());

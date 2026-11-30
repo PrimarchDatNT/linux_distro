@@ -162,7 +162,13 @@ impl Real {
                         sys.busy = None;
                         sys.message = result.err().map(|e| (e, true));
                         self.message_at = sys.message.as_ref().map(|_| Instant::now());
-                        sys = self.read(&sys);
+                        // Âm lượng, độ sáng (thanh trượt, phím trên bàn phím) cần nhanh: chỉ đọc lại
+                        // phần đó, không chờ nmcli và bluetoothctl.
+                        if is_quick(&a) {
+                            read_quick(&mut sys);
+                        } else {
+                            sys = self.read(&sys);
+                        }
                         let _ = out.send(sys.clone());
                     }
                 }
@@ -189,8 +195,10 @@ impl Real {
         System {
             wifi: read_wifi(),
             bluetooth: self.read_bluetooth(),
-            audio: output("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"]).and_then(|t| system::parse_wpctl(&t)),
-            brightness: backlight().map(|(_, cur, max)| cur as f32 / max.max(1) as f32),
+            audio: read_audio(),
+            mic_muted: read_mic_muted(),
+            brightness: read_brightness(),
+            backlight_max: backlight().map_or(0, |(_, _, max)| max),
             battery: read_battery(),
             busy: prev.busy.clone(),
             message: if keep_message { prev.message.clone() } else { None },
@@ -284,12 +292,39 @@ impl Real {
             }
             Action::SetVolume(v) => exec("wpctl", &["set-volume", "@DEFAULT_AUDIO_SINK@", &format!("{:.2}", v.clamp(0.0, 1.0))], short),
             Action::ToggleMute => exec("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"], short),
+            Action::SetMute(on) => exec("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", if *on { "1" } else { "0" }], short),
+            Action::SetMicMute(on) => exec("wpctl", &["set-mute", "@DEFAULT_AUDIO_SOURCE@", if *on { "1" } else { "0" }], short),
             Action::SetBrightness(v) => set_brightness(*v),
             Action::Suspend => exec("systemctl", &["suspend"], short),
             Action::Reboot => exec("systemctl", &["reboot"], short),
             Action::PowerOff => exec("systemctl", &["poweroff"], short),
         }
     }
+}
+
+/// Việc chỉ đổi âm lượng hay độ sáng.
+fn is_quick(a: &Action) -> bool {
+    matches!(a, Action::SetVolume(_) | Action::ToggleMute | Action::SetMute(_) | Action::SetMicMute(_) | Action::SetBrightness(_))
+}
+
+/// Đọc lại riêng âm lượng, micro và độ sáng.
+fn read_quick(sys: &mut System) {
+    sys.audio = read_audio();
+    sys.mic_muted = read_mic_muted();
+    sys.brightness = read_brightness();
+    sys.backlight_max = backlight().map_or(0, |(_, _, max)| max);
+}
+
+fn read_audio() -> Option<system::Audio> {
+    output("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"]).and_then(|t| system::parse_wpctl(&t))
+}
+
+fn read_mic_muted() -> Option<bool> {
+    output("wpctl", &["get-volume", "@DEFAULT_AUDIO_SOURCE@"]).and_then(|t| system::parse_wpctl(&t)).map(|a| a.muted)
+}
+
+fn read_brightness() -> Option<f32> {
+    backlight().map(|(_, cur, max)| cur as f32 / max.max(1) as f32)
 }
 
 fn read_wifi() -> Option<Wifi> {
@@ -318,8 +353,9 @@ fn backlight() -> Option<(String, u64, u64)> {
 
 fn set_brightness(v: f32) -> Result<(), String> {
     let Some((name, _, max)) = backlight() else { return Err("Màn hình này không chỉnh được độ sáng".into()) };
-    // Không cho tối hẳn (màn hình đen thì khó tìm lại thanh trượt).
-    let value = ((v.clamp(0.02, 1.0)) * max as f32).round().max(1.0) as u64;
+    // Ít nhất một mức thật, không bao giờ 0: có màn hình laptop tắt hẳn đèn nền ở mức 0 (như KDE
+    // PowerDevil, backlightbrightness.cpp).
+    let value = (v.clamp(0.0, 1.0) * max as f32).round().max(1.0) as u64;
     let logind = exec(
         "busctl",
         &[
@@ -445,7 +481,17 @@ impl Fake {
                     a.muted = !a.muted;
                 }
             }
-            Action::SetBrightness(v) => s.brightness = Some(v.clamp(0.02, 1.0)),
+            Action::SetMute(on) => {
+                if let Some(a) = s.audio.as_mut() {
+                    a.muted = on;
+                }
+            }
+            Action::SetMicMute(on) => {
+                if s.mic_muted.is_some() {
+                    s.mic_muted = Some(on);
+                }
+            }
+            Action::SetBrightness(v) => s.brightness = Some(v.clamp(0.0, 1.0)),
             Action::Suspend | Action::Reboot | Action::PowerOff => {
                 s.message = Some((format!("Chế độ thử: bỏ qua {a:?}"), false));
             }

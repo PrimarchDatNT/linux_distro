@@ -141,6 +141,18 @@ tượng lấy từ ảnh app gửi, hoặc tìm theo tên trong theme biểu t�
 breeze-dark, Papirus, Adwaita, hicolor; đặt `LINUX_DISTRO_ICON_THEME` để chọn theme khác); biểu
 tượng một màu ("-symbolic") được tô sáng cho hợp nền tối.
 
+**Phím âm lượng và độ sáng.** Các phím trên bàn phím (loa to/nhỏ, tắt tiếng, tắt micro, độ sáng
+màn hình) dùng được ngay, kể cả lúc đang khoá màn hình. Mỗi lần bấm hiện một bảng mức nhỏ ở giữa,
+phía dưới màn hình, tự ẩn sau chưa đầy 2 giây; thanh trượt trong trung tâm điều khiển đổi theo.
+Cách tính theo KDE (plasma-pa, PowerDevil), giữ phím thì lặp như niri:
+
+- âm lượng: mỗi lần 5%, giữ `Shift` thì 1%; không vượt 100%. Còn tiếng thì bật tiếng, về 0% thì
+  tắt tiếng. Phím tắt tiếng / tắt micro bật tắt loa / micro mặc định;
+- độ sáng: 20 nấc, mỗi nấc 5% (37% → 40%), `Shift` thì 1%; màn hình chỉ có ít mức thì mỗi lần một
+  mức; thấp nhất vẫn giữ đèn nền sáng một mức, không tắt hẳn;
+- giữ phím tăng/giảm thì lặp lại theo nhịp lặp phím; máy không có loa hay màn hình không chỉnh được
+  độ sáng thì bảng mức báo như vậy.
+
 **Cấu hình** (không bắt buộc), file `~/.config/linux-distro/config`, đọc lúc vào phiên:
 
 ```text
@@ -163,9 +175,10 @@ Lúc khoá, compositor không vẽ gì của app và không gửi phím chuột 
 thì màn hình vẫn che, bấm một phím bất kỳ để mở lại nó.
 
 Hạn chế hiện tại: chỉ dùng GPU chính; màn hình thứ hai đặt bên phải nhưng desktop chỉ nằm trên màn
-hình đầu; chưa tự khoá trước khi máy ngủ (gập máy); chưa có chia sẻ màn hình; phím âm lượng và độ
-sáng trên bàn phím chưa chạy. Khay: chưa hiện chú thích khi rê chuột lên biểu tượng, chưa vẽ biểu
-tượng nhỏ cạnh mục menu, không hỗ trợ khay kiểu X11 cũ (XEmbed).
+hình đầu; chưa tự khoá trước khi máy ngủ (gập máy); chưa có chia sẻ màn hình. Khay: chưa hiện chú
+thích khi rê chuột lên biểu tượng, chưa vẽ biểu tượng nhỏ cạnh mục menu, không hỗ trợ khay kiểu X11
+cũ (XEmbed). Phím bàn phím: chưa có phím phát/dừng nhạc, đèn bàn phím; chỉnh độ sáng một màn hình
+(đèn nền laptop), chưa chỉnh màn hình rời qua DDC.
 
 ## Compositor
 
@@ -313,7 +326,7 @@ Kéo khe giữa hai ô để đổi tỉ lệ, bấm đúp vào khe để chia �
 ## Việc tiếp theo
 
 1. **Compositor tự viết**: xem các mốc ở mục Compositor phía trên.
-2. **Thanh bar**: phím âm lượng và độ sáng trên bàn phím, thông báo (notification).
+2. **Thanh bar**: thông báo (notification), phím phát/dừng nhạc (MPRIS).
 3. **Cho app GTK/Qt khớp kiểu chữ.** Shell đã dùng kiểu 5; app ngoài vẫn dùng FreeType, cần một
    gói cấu hình fontconfig (hintslight, khử răng cưa xám, làm đậm nét) để trông gần giống.
 4. **Đóng gói**: PKGBUILD cho shell và cấu hình, repo pacman riêng, ISO dựa trên CachyOS.

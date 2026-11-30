@@ -79,6 +79,11 @@ const ACCENT: [f32; 4] = [0x41 as f32 / 255.0, 0xc7 as f32 / 255.0, 0x7c as f32 
 /// Vạch chừa ra chừng này ở mỗi đầu khe.
 const LINE_INSET: f32 = 28.0;
 
+/// Giữ phím bao lâu thì bắt đầu lặp, và lặp bao nhiêu lần mỗi giây (gửi cho app, và dùng cho phím
+/// âm lượng / độ sáng compositor tự lặp).
+pub const REPEAT_DELAY_MS: u64 = 200;
+pub const REPEAT_RATE: u64 = 25;
+
 pub struct Comp {
     pub start_time: Instant,
     pub socket_name: OsString,
@@ -117,6 +122,8 @@ pub struct Comp {
     pub last_divider_click: Option<(DividerRef, Instant)>,
     /// Cú bấm vừa rồi do compositor dùng (bấm vào khe), nên lần thả nút cũng không gửi cho app.
     pub swallow_release: bool,
+    /// Phím âm lượng / độ sáng đang giữ và lặp lại.
+    pub media_repeat: Option<crate::media::Repeat>,
     /// Hình con trỏ trong lúc kéo cửa sổ tự do (ưu tiên hơn hình theo khe).
     pub grab_cursor: Option<CursorShape>,
     /// Cửa sổ tự do đang được kéo đổi cỡ.
@@ -169,7 +176,7 @@ impl Comp {
 
         let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "seat0");
         // Bàn phím và chuột luôn có. Compositor thật trên phần cứng sẽ theo dõi thiết bị cắm/rút.
-        seat.add_keyboard(Default::default(), 200, 25).expect("tạo bàn phím");
+        seat.add_keyboard(Default::default(), REPEAT_DELAY_MS as i32, REPEAT_RATE as i32).expect("tạo bàn phím");
         seat.add_pointer();
 
         let socket_name = Self::init_wayland_listener(display, event_loop);
@@ -203,6 +210,7 @@ impl Comp {
             cursor: CursorShape::Default,
             last_divider_click: None,
             swallow_release: false,
+            media_repeat: None,
             grab_cursor: None,
             resizing: None,
             snap_preview: None,

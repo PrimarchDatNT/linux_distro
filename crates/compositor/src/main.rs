@@ -27,6 +27,7 @@ mod handlers;
 mod input;
 mod ipc_server;
 mod lock;
+mod media;
 mod output;
 mod render;
 mod state;

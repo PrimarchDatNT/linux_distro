@@ -29,6 +29,7 @@ limactl shell ld -- $T start              # màn hình ảo 1600×1000, tỉ l�
 limactl shell ld -- $T app foot           # mở foot bên trong compositor
 limactl shell ld -- $T key alt+3          # phím chính là Alt khi chạy lồng
 limactl shell ld -- $T drag 700 270 900 400   # kéo chuột trái
+limactl shell ld -- $T keydown XF86AudioRaiseVolume   # giữ phím (keyup để thả)
 limactl shell ld -- $T shot thu           # chụp → ~/ld-test/thu.png trong máy ảo
 limactl copy ld:/home/$USER.guest/ld-test/thu.png /tmp/thu.png
 limactl shell ld -- $T log                # nhật ký của compositor

@@ -23,10 +23,10 @@ const PAD: f32 = 14.0;
 /// Bo góc của bảng.
 pub const RADIUS: f32 = 12.0;
 
-const BG: Rgb = [0x23, 0x23, 0x23];
+pub(crate) const BG: Rgb = [0x23, 0x23, 0x23];
 const TILE: Rgb = [0x2e, 0x2e, 0x2e];
 const TILE_HOVER: Rgb = [0x38, 0x38, 0x38];
-const TRACK: Rgb = [0x3d, 0x3d, 0x3d];
+pub(crate) const TRACK: Rgb = [0x3d, 0x3d, 0x3d];
 const FIELD: Rgb = [0x1b, 0x1b, 0x1b];
 
 pub(crate) const I_WIFI: &str = "\u{f1eb}";
@@ -838,8 +838,13 @@ fn device_row(p: &mut Painter, r: &mut Renderer, b: &mut Renderer, y: f32, i: us
 
 /// Ảnh RGB của bảng thành BGRA (Argb8888, đã nhân với độ trong suốt) có bo góc và viền 1 px.
 pub fn to_argb_rounded(c: &Canvas, scale: f32) -> Vec<u8> {
+    to_argb_rounded_r(c, scale, RADIUS)
+}
+
+/// Như `to_argb_rounded`, với bán kính bo góc `radius` (pixel logic).
+pub fn to_argb_rounded_r(c: &Canvas, scale: f32, radius: f32) -> Vec<u8> {
     let (w, h) = (c.width as f32, c.height as f32);
-    let r = RADIUS * scale;
+    let r = radius * scale;
     let border = LINE;
     let bw = scale.round().max(1.0);
     let mut out = Vec::with_capacity(c.pixels.len() / 3 * 4);

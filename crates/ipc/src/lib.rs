@@ -3,7 +3,9 @@
 //! Compositor mở một Unix socket, đặt đường dẫn vào biến môi trường [`ENV`] cho các chương trình
 //! nó khởi chạy. Mỗi tin là một dòng JSON:
 //!
-//! - compositor → bar: [`State`], gửi ngay khi bar kết nối và mỗi khi có thay đổi.
+//! - compositor → bar: [`State`], gửi ngay khi bar kết nối và mỗi khi có thay đổi; và [`KeyPress`]
+//!   khi bấm phím âm lượng / độ sáng (bar lo việc đổi âm lượng, độ sáng và hiện bảng mức). Hai loại
+//!   tin không lẫn được với nhau, bar cũ chỉ hiểu `State` thì bỏ qua `KeyPress`.
 //! - bar → compositor: [`Command`].
 
 use std::path::PathBuf;
@@ -46,6 +48,34 @@ impl State {
     pub fn count(&self, desk: u8) -> usize {
         self.windows.iter().filter(|w| w.desk == desk).count()
     }
+}
+
+/// Phím âm lượng / độ sáng trên bàn phím.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKey {
+    VolumeUp,
+    VolumeDown,
+    Mute,
+    MicMute,
+    BrightnessUp,
+    BrightnessDown,
+}
+
+impl MediaKey {
+    /// Giữ phím thì lặp lại (tăng giảm), bật/tắt tiếng thì không.
+    pub fn repeats(self) -> bool {
+        !matches!(self, MediaKey::Mute | MediaKey::MicMute)
+    }
+}
+
+/// Compositor báo bar: vừa bấm (hoặc đang giữ) một phím âm lượng / độ sáng.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyPress {
+    pub key: MediaKey,
+    /// Có giữ Shift: bước nhỏ.
+    #[serde(default)]
+    pub fine: bool,
 }
 
 /// Lệnh thanh bar gửi cho compositor.
@@ -136,6 +166,19 @@ mod tests {
         assert_eq!(encode(&Command::Quit), "{\"cmd\":\"quit\"}\n");
         assert_eq!(decode::<Command>("{\"cmd\":\"close\",\"id\":7}"), Some(Command::Close { id: 7 }));
         assert_eq!(decode::<Command>("rác"), None);
+    }
+
+    #[test]
+    fn key_press_and_state_lines_do_not_mix() {
+        let k = KeyPress { key: MediaKey::VolumeUp, fine: true };
+        let line = encode(&k);
+        assert_eq!(line, "{\"key\":\"volume_up\",\"fine\":true}\n");
+        assert_eq!(decode::<KeyPress>(&line), Some(k));
+        // Bar đọc thử từng loại: dòng phím không phải State, dòng State không phải phím.
+        assert_eq!(decode::<State>(&line), None);
+        let state = encode(&State { desk: 1, ..Default::default() });
+        assert_eq!(decode::<KeyPress>(&state), None);
+        assert!(MediaKey::BrightnessDown.repeats() && !MediaKey::MicMute.repeats());
     }
 
     #[test]

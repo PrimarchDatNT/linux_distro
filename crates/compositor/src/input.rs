@@ -42,6 +42,8 @@ pub enum Action {
     Quit,
     /// Ctrl+Alt+F1…F12: chuyển sang TTY khác (chỉ khi chạy trên phần cứng).
     VtSwitch(i32),
+    /// Phím âm lượng / độ sáng: chuyển cho thanh bar (xem media.rs).
+    Media(ipc::KeyPress),
 }
 
 /// Phím tắt, khi đang giữ phím chính (Alt hoặc Super):
@@ -60,6 +62,9 @@ pub enum Action {
 /// | `L` | Khoá màn hình |
 /// | `Ctrl+=` `Ctrl+-` `Ctrl+0` | Phóng to / thu nhỏ / về tỉ lệ mặc định (màn hình có con trỏ) |
 /// | `Shift+E` | Thoát compositor |
+///
+/// Phím âm lượng / độ sáng trên bàn phím không cần phím chính và chạy cả khi khoá màn hình: xem
+/// media.rs.
 fn binding(sym: Option<Keysym>, shift: bool, ctrl: bool) -> Option<Action> {
     let sym = sym?.raw();
     if ctrl {
@@ -248,6 +253,10 @@ impl Comp {
                 }
                 return;
             }
+            Action::Media(press) => {
+                self.send_key(press);
+                return;
+            }
         }
         self.arrange();
     }
@@ -291,6 +300,8 @@ impl Comp {
                 let serial = SERIAL_COUNTER.next_serial();
                 let time = Event::time_msec(&event);
                 let pressed = event.state() == KeyState::Pressed;
+                // Bấm hay thả phím nào cũng làm phím âm lượng đang giữ thôi lặp (như niri).
+                self.stop_media_repeat();
                 let mod_key = self.mod_key;
                 let locked = self.lock.active();
                 let keyboard = self.seat.get_keyboard().expect("bàn phím");
@@ -310,6 +321,10 @@ impl Comp {
                             return FilterResult::Intercept(Action::VtSwitch(
                                 (sym - keysyms::KEY_XF86Switch_VT_1 + 1) as i32,
                             ));
+                        }
+                        // Phím âm lượng / độ sáng: chạy cả khi đang khoá, không cần phím chính.
+                        if let Some(key) = crate::media::media_key(sym) {
+                            return FilterResult::Intercept(Action::Media(ipc::KeyPress { key, fine: mods.shift }));
                         }
                         // Đang khoá: mọi phím khác chỉ đến chương trình khoá, phím tắt không chạy.
                         if locked {
@@ -332,7 +347,9 @@ impl Comp {
                         }
                     },
                 );
-                if let Some(a) = action {
+                if let Some(Action::Media(press)) = action {
+                    self.media_key_pressed(press);
+                } else if let Some(a) = action {
                     self.run_action(a);
                 } else if locked && pressed && !self.lock.owner_alive() {
                     // Chương trình khoá đã chết, màn hình vẫn che: bấm phím bất kỳ để mở lại nó.

@@ -7,14 +7,17 @@
 //! - Trung tâm điều khiển là một bề mặt layer-shell lớp Overlay ở góc phải trên, giữ bàn phím khi
 //!   mở (gõ mật khẩu Wi-Fi, Esc để lùi/đóng). Kèm một bề mặt trong suốt phủ cả màn hình bên dưới nó:
 //!   bấm ra ngoài bảng là đóng.
+//! - Phím âm lượng / độ sáng: compositor chuyển phím qua IPC; bar đổi mức ngay trên giao diện, gửi
+//!   việc cho backend và hiện bảng mức (OSD): bề mặt lớp Overlay ở giữa phía dưới, không nhận chuột,
+//!   tự ẩn sau một lúc.
 //! - Màn hình tỉ lệ cao: compositor báo tỉ lệ lẻ qua wp_fractional_scale, vẽ ảnh đúng số pixel thật
 //!   rồi dùng viewport đặt cỡ logic. Không có hai giao thức đó thì dùng tỉ lệ nguyên.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
+use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region as WlRegionObj};
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::channel::{self, Channel};
@@ -45,6 +48,7 @@ use smithay_client_toolkit::{delegate_registry, registry_handlers};
 
 use crate::backend::{self, Backend};
 use crate::draw::{self, Fonts, Frame, HEIGHT, Hit, Region};
+use crate::osd::{self, Osd};
 use crate::panel::{self, PRegion, Page, PanelHit, Power};
 use crate::system::{Action, System};
 use crate::tray::{self, Tray};
@@ -57,6 +61,27 @@ const BTN_MIDDLE: u32 = 0x112;
 /// Bảng điều khiển cách mép dưới thanh bar và mép phải màn hình chừng này pixel.
 const PANEL_GAP: i32 = 6;
 const PANEL_RIGHT: i32 = 8;
+
+/// Bảng mức hiện bao lâu sau lần bấm phím cuối (như KDE).
+const OSD_TIMEOUT: Duration = Duration::from_millis(1800);
+/// Sau lần bấm phím cuối chừng này, mới tin lại mức đọc từ máy (đọc giữa chừng có thể là mức cũ).
+const MEDIA_HOLD: Duration = Duration::from_millis(1000);
+
+/// Tin từ compositor.
+enum FromCompositor {
+    State(ipc::State),
+    Key(ipc::KeyPress),
+}
+
+/// Bảng mức (OSD) đang hiện.
+struct OsdView {
+    layer: LayerSurface,
+    viewport: Option<WpViewport>,
+    configured: bool,
+    shown: Osd,
+    /// Ẩn lúc này.
+    until: Instant,
+}
 
 /// Trung tâm điều khiển đang mở.
 struct PanelView {
@@ -89,6 +114,7 @@ struct Bar {
     viewport: Option<WpViewport>,
     fractional: Option<WpFractionalScaleV1>,
     loop_handle: LoopHandle<'static, Bar>,
+    qh: QueueHandle<Bar>,
 
     configured: bool,
     width: u32,
@@ -115,6 +141,12 @@ struct Bar {
     /// Menu của app đang xem trong bảng (khoá app, các mục).
     tray_menu: Option<(String, Vec<MenuItem>)>,
     tray_scroll: ScrollAcc,
+
+    osd: Option<OsdView>,
+    /// Đang có hẹn giờ ẩn bảng mức.
+    osd_timer: bool,
+    /// Vừa bấm phím âm lượng / độ sáng: tới lúc này vẫn giữ mức đã đặt, không lấy mức đọc từ máy.
+    media_hold: Option<Instant>,
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -167,6 +199,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         viewport,
         fractional,
         loop_handle: event_loop.handle(),
+        qh: qh.clone(),
         configured: false,
         width: 0,
         scale: 1.0,
@@ -186,16 +219,21 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         tray_items: Vec::new(),
         tray_menu: None,
         tray_scroll: ScrollAcc::default(),
+        osd: None,
+        osd_timer: false,
+        media_hold: None,
     };
 
     if let Some(channel) = channel {
         event_loop
             .handle()
-            .insert_source(channel, |event, _, bar| {
-                if let channel::Event::Msg(state) = event {
+            .insert_source(channel, |event, _, bar| match event {
+                channel::Event::Msg(FromCompositor::State(state)) => {
                     bar.state = state;
                     bar.draw();
                 }
+                channel::Event::Msg(FromCompositor::Key(press)) => bar.media_key(press),
+                channel::Event::Closed => {}
             })
             .map_err(|e| e.error)?;
     }
@@ -235,7 +273,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Kết nối tới compositor. Một luồng riêng đọc từng dòng trạng thái và chuyển vào vòng lặp chính.
-fn connect_ipc() -> (Option<UnixStream>, Option<Channel<ipc::State>>) {
+fn connect_ipc() -> (Option<UnixStream>, Option<Channel<FromCompositor>>) {
     let path = std::env::var_os(ipc::ENV).map(std::path::PathBuf::from).or_else(|| {
         std::env::var("WAYLAND_DISPLAY").ok().map(|d| ipc::socket_path(&d))
     });
@@ -254,10 +292,15 @@ fn connect_ipc() -> (Option<UnixStream>, Option<Channel<ipc::State>>) {
     let (tx, rx) = channel::channel();
     std::thread::spawn(move || {
         for line in BufReader::new(reader).lines().map_while(Result::ok) {
-            if let Some(state) = ipc::decode::<ipc::State>(&line) {
-                if tx.send(state).is_err() {
-                    break;
-                }
+            let msg = match ipc::decode::<ipc::KeyPress>(&line) {
+                Some(press) => FromCompositor::Key(press),
+                None => match ipc::decode::<ipc::State>(&line) {
+                    Some(state) => FromCompositor::State(state),
+                    None => continue,
+                },
+            };
+            if tx.send(msg).is_err() {
+                break;
             }
         }
     });
@@ -449,7 +492,156 @@ impl Bar {
         }
     }
 
-    fn system_changed(&mut self, system: System) {
+    /// Phím âm lượng / độ sáng (compositor chuyển qua IPC): đổi mức ngay trên giao diện, gửi việc
+    /// cho backend, hiện bảng mức.
+    fn media_key(&mut self, press: ipc::KeyPress) {
+        use ipc::MediaKey;
+        let sys = &mut self.system;
+        let shown = match press.key {
+            MediaKey::VolumeUp | MediaKey::VolumeDown | MediaKey::Mute => match sys.audio.as_mut() {
+                None => Osd::no_audio(),
+                Some(a) => {
+                    if press.key == MediaKey::Mute {
+                        a.muted = !a.muted;
+                        self.backend.send(Action::SetMute(a.muted));
+                    } else {
+                        let v = osd::next_volume(a.volume, press.key == MediaKey::VolumeUp, press.fine);
+                        if (v - a.volume).abs() > 1e-4 {
+                            a.volume = v;
+                            self.backend.send(Action::SetVolume(v));
+                        }
+                        // Như KDE: chỉnh âm lượng thì còn tiếng là bật tiếng, về 0% là tắt tiếng.
+                        let muted = v <= 0.0;
+                        if muted != a.muted {
+                            a.muted = muted;
+                            self.backend.send(Action::SetMute(muted));
+                        }
+                    }
+                    Osd::Volume { level: a.volume, muted: a.muted }
+                }
+            },
+            MediaKey::MicMute => match sys.mic_muted {
+                None => Osd::no_mic(),
+                Some(m) => {
+                    sys.mic_muted = Some(!m);
+                    self.backend.send(Action::SetMicMute(!m));
+                    Osd::Mic { muted: !m }
+                }
+            },
+            MediaKey::BrightnessUp | MediaKey::BrightnessDown => match sys.brightness {
+                None => Osd::no_backlight(),
+                Some(b) => {
+                    let v = osd::next_brightness(b, sys.backlight_max, press.key == MediaKey::BrightnessUp, press.fine);
+                    if (v - b).abs() > 1e-4 {
+                        sys.brightness = Some(v);
+                        self.backend.send(Action::SetBrightness(v));
+                    }
+                    Osd::Brightness { level: v }
+                }
+            },
+        };
+        self.media_hold = Some(Instant::now() + MEDIA_HOLD);
+        self.show_osd(shown);
+        self.draw();
+        self.draw_panel();
+    }
+
+    /// Hiện (hoặc cập nhật) bảng mức, hẹn giờ ẩn.
+    fn show_osd(&mut self, shown: Osd) {
+        let until = Instant::now() + OSD_TIMEOUT;
+        match self.osd.as_mut() {
+            Some(view) => {
+                view.shown = shown;
+                view.until = until;
+                self.draw_osd();
+            }
+            None => {
+                let qh = self.qh.clone();
+                let surface = self.compositor.create_surface(&qh);
+                let viewport = self.viewporter.as_ref().map(|vp| vp.get_viewport(&surface, &qh, ScaleData));
+                // Không nhận chuột: bấm xuyên qua bảng xuống cửa sổ bên dưới.
+                if let Ok(region) = WlRegionObj::new(&self.compositor) {
+                    surface.set_input_region(Some(region.wl_region()));
+                }
+                let layer = self.layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some("bar-osd"), None);
+                layer.set_anchor(Anchor::BOTTOM);
+                layer.set_margin(0, 0, self.osd_margin(), 0);
+                layer.set_size(osd::WIDTH as u32, osd::HEIGHT as u32);
+                layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+                layer.commit();
+                self.osd = Some(OsdView { layer, viewport, configured: false, shown, until });
+            }
+        }
+        if !self.osd_timer {
+            self.osd_timer = true;
+            let inserted = self.loop_handle.insert_source(Timer::from_deadline(until), |_, _, bar| {
+                let Some(until) = bar.osd.as_ref().map(|v| v.until) else {
+                    bar.osd_timer = false;
+                    return TimeoutAction::Drop;
+                };
+                if Instant::now() < until {
+                    return TimeoutAction::ToInstant(until);
+                }
+                bar.close_osd();
+                bar.osd_timer = false;
+                TimeoutAction::Drop
+            });
+            if inserted.is_err() {
+                self.osd_timer = false;
+            }
+        }
+    }
+
+    /// Khoảng cách từ mép dưới màn hình tới bảng mức: tâm bảng ở 2/3 chiều cao màn hình (như KDE).
+    fn osd_margin(&self) -> i32 {
+        let height = self.output_state.outputs().next().and_then(|o| self.output_state.info(&o)).and_then(|i| i.logical_size);
+        match height {
+            Some((_, h)) if h > 0 => (h / 3 - osd::HEIGHT as i32 / 2).max(0),
+            _ => osd::MARGIN_BOTTOM,
+        }
+    }
+
+    fn close_osd(&mut self) {
+        if let Some(view) = self.osd.take() {
+            if let Some(vp) = view.viewport {
+                vp.destroy();
+            }
+        }
+    }
+
+    fn draw_osd(&mut self) {
+        let scale = if self.viewport.is_some() { self.scale } else { self.scale.round().max(1.0) };
+        let Some(view) = self.osd.as_ref() else { return };
+        if !view.configured {
+            return;
+        }
+        let canvas = osd::draw(&mut self.fonts, &view.shown, scale);
+        let argb = panel::to_argb_rounded_r(&canvas, scale, osd::RADIUS);
+        let (w, h) = (canvas.width as i32, canvas.height as i32);
+        let Ok((buffer, data)) = self.pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else { return };
+        data[..argb.len()].copy_from_slice(&argb);
+        let surface = view.layer.wl_surface();
+        match &view.viewport {
+            Some(vp) => {
+                surface.set_buffer_scale(1);
+                vp.set_destination(osd::WIDTH as i32, osd::HEIGHT as i32);
+            }
+            None => surface.set_buffer_scale(scale as i32),
+        }
+        surface.damage_buffer(0, 0, w, h);
+        if buffer.attach_to(surface).is_ok() {
+            view.layer.commit();
+        }
+    }
+
+    fn system_changed(&mut self, mut system: System) {
+        // Vừa bấm phím âm lượng / độ sáng: mức đọc được lúc này có thể là mức trước khi đổi.
+        if self.media_hold.is_some_and(|t| Instant::now() < t) {
+            system.audio = self.system.audio.clone();
+            system.mic_muted = self.system.mic_muted;
+            system.brightness = self.system.brightness;
+            system.backlight_max = self.system.backlight_max;
+        }
         // Mạng đang nhập mật khẩu vừa kết nối được: thôi hiện ô nhập.
         if let Some((ssid, _)) = &self.ui.password {
             if system.wifi.as_ref().and_then(|w| w.active()).is_some_and(|n| n.ssid == *ssid) {
@@ -697,6 +889,7 @@ impl CompositorHandler for Bar {
             self.scale = factor;
             self.draw();
             self.draw_panel();
+            self.draw_osd();
         }
     }
 
@@ -722,6 +915,8 @@ impl LayerShellHandler for Bar {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
         if layer == &self.layer {
             self.exit = true;
+        } else if self.osd.as_ref().is_some_and(|v| &v.layer == layer) {
+            self.close_osd();
         } else {
             self.close_panel();
         }
@@ -739,6 +934,11 @@ impl LayerShellHandler for Bar {
             self.width = if configure.new_size.0 > 0 { configure.new_size.0 } else { 1280 };
             self.configured = true;
             self.draw();
+            return;
+        }
+        if let Some(view) = self.osd.as_mut().filter(|v| &v.layer == layer) {
+            view.configured = true;
+            self.draw_osd();
             return;
         }
         let Some(view) = self.panel.as_mut() else { return };
@@ -953,6 +1153,7 @@ impl Dispatch2<WpFractionalScaleV1, Bar> for ScaleData {
                 bar.scale = scale;
                 bar.draw();
                 bar.draw_panel();
+                bar.draw_osd();
             }
         }
     }

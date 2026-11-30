@@ -10,7 +10,7 @@
 //! vkbd type:abc123              # gõ chữ rồi thoát
 //! vkbd daemon FIFO              # chạy nền, nhận lệnh từng dòng từ FIFO:
 //!                               #   move X Y | down [right|middle] | up [right|middle] | scroll N
-//!                               #   | key TỔ_HỢP… | quit
+//!                               #   | key TỔ_HỢP… | keydown PHÍM | keyup PHÍM | quit
 //! ```
 //!
 //! Bảng phím đọc từ `$VKBD_KEYMAP`, mặc định `~/us.xkb` (`xkbcli compile-keymap --layout us`).
@@ -86,6 +86,13 @@ fn code(name: &str) -> Option<(u32, bool)> {
         "Down" => 108,
         "equal" => 13,
         "minus" => 12,
+        // Phím âm lượng / độ sáng (mã evdev trong linux/input-event-codes.h).
+        "XF86AudioMute" => 113,
+        "XF86AudioLowerVolume" => 114,
+        "XF86AudioRaiseVolume" => 115,
+        "XF86MonBrightnessDown" => 224,
+        "XF86MonBrightnessUp" => 225,
+        "XF86AudioMicMute" => 248,
         _ => return None,
     };
     Some((code, false))
@@ -197,6 +204,11 @@ fn main() {
                         ptr.axis_discrete(t, Axis::VerticalScroll, 15.0 * n as f64, n);
                         ptr.frame();
                     }
+                    // Nhấn giữ / thả một phím (thử phím lặp khi giữ).
+                    Some(dir @ ("keydown" | "keyup")) if w.len() == 2 => match code(w[1]) {
+                        Some((c, _)) => kb.key(t, c, (dir == "keydown") as u32),
+                        None => eprintln!("không biết phím {}", w[1]),
+                    },
                     Some("key") => {
                         for chord in &w[1..] {
                             send_chord(&kb, chord, &mut t);

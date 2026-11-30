@@ -12,8 +12,13 @@ pub struct System {
     pub wifi: Option<Wifi>,
     pub bluetooth: Option<Bluetooth>,
     pub audio: Option<Audio>,
+    /// Micro mặc định đang tắt tiếng; `None` nếu không có micro.
+    pub mic_muted: Option<bool>,
     /// Độ sáng màn hình, 0 tới 1.
     pub brightness: Option<f32>,
+    /// Mức thật lớn nhất của đèn nền (`max_brightness`), để bước độ sáng khớp các mức thật; 0 nếu
+    /// không biết.
+    pub backlight_max: u64,
     pub battery: Option<Battery>,
     /// Việc đang làm, ví dụ "Đang kết nối tới Nhà…".
     pub busy: Option<String>,
@@ -98,6 +103,8 @@ pub enum Action {
     PairBt(String),
     SetVolume(f32),
     ToggleMute,
+    SetMute(bool),
+    SetMicMute(bool),
     SetBrightness(f32),
     Suspend,
     Reboot,
@@ -218,7 +225,9 @@ pub fn sample() -> System {
             ],
         }),
         audio: Some(Audio { volume: 0.62, muted: false }),
+        mic_muted: Some(false),
         brightness: Some(0.45),
+        backlight_max: 0,
         battery: Some(Battery { percent: 87, charging: true, full: false }),
         busy: None,
         message: None,
