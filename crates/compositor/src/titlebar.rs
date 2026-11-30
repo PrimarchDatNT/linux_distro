@@ -8,10 +8,10 @@
 
 use textrender::{Canvas, Font, Renderer, Rgb, Settings};
 
-/// Chiều cao thanh tiêu đề, pixel logic.
-pub const TITLE_H: i32 = 28;
+/// Chiều cao thanh tiêu đề, pixel logic (gọn như Breeze của KDE ở cỡ chữ thường).
+pub const TITLE_H: i32 = 24;
 /// Bề rộng mỗi nút.
-pub const BUTTON_W: i32 = 36;
+pub const BUTTON_W: i32 = 32;
 
 const BG: Rgb = [0x2d, 0x2d, 0x2d];
 const BG_UNFOCUSED: Rgb = [0x23, 0x23, 0x23];
@@ -115,7 +115,7 @@ pub fn draw(fonts: Option<&mut Fonts>, spec: &Spec, scale: f32) -> Canvas {
             (false, true) => MUTED,
             (false, false) => DIM,
         };
-        let size = 15.0;
+        let size = 13.0;
         let iw = r.measure(icon, size * k);
         let cx = (spec.width - i as i32 * BUTTON_W - BUTTON_W / 2) as f32 * k;
         canvas.draw_text_with(r, icon, size * k, (cx - iw / 2.0).round(), baseline(r, size), color);

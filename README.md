@@ -75,7 +75,7 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 
 | Phím | Việc |
 |---|---|
-| `Super+Enter` | Mở terminal |
+| `Super+Enter` | Mở terminal (`terminal =` trong cấu hình, không có thì terminal mặc định của KDE, rồi ghostty, konsole, foot, alacritty…) |
 | `Super+1` / `Super+2` / `Super+3` | Desktop 1 / 2 / 3 |
 | `Super+Shift+1` / `2` / `3` | Chuyển cửa sổ đang chọn sang Desktop 1 / 2 / 3 |
 | `Super+M` | Chuyển cửa sổ sang desktop kế tiếp (1 → 2 → 3 → 1) |
@@ -90,8 +90,16 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 | `Ctrl+Alt+F2`… | Sang TTY khác (khi bị kẹt, kể cả lúc đang khoá) |
 
 Log của phiên nằm ở `~/.local/state/linux-distro/session.log` (lần trước: `session.log.old`).
-Tự khởi động app: mỗi dòng một lệnh trong `~/.config/linux-distro/autostart`; không có file này
-thì phiên tự mở `fcitx5` nếu máy có cài.
+Tự khởi động app:
+- Theo chuẩn freedesktop: các mục trong `~/.config/autostart` và `/etc/xdg/autostart`, như khay cập
+  nhật của CachyOS hay KDE Connect. Mục dành riêng cho desktop khác (`OnlyShowIn=KDE`…) thì bỏ qua;
+  tắt một mục bằng file cùng tên có `Hidden=true` trong `~/.config/autostart`.
+- Bộ gõ `fcitx5` luôn được mở nếu máy có cài. Nếu phiên khác của bạn (Plasma ở VT khác) đang giữ
+  fcitx5 thì phiên này lấy lại, để gõ được tiếng Việt.
+- Thêm lệnh riêng: mỗi dòng một lệnh trong `~/.config/linux-distro/autostart`.
+
+App Qt (konsole, Dolphin…) dùng theme, màu, font đã chọn trong KDE nếu máy có plasma-integration,
+và gõ tiếng Việt qua fcitx5-qt.
 
 **Desktop 3 (cửa sổ tự do).** App mới mở ở cỡ nó tự chọn, đặt vào chỗ ít đè lên cửa sổ khác nhất
 (màn hình trống thì ở giữa). Bấm vào cửa sổ nào thì nó lên trên cùng. Mỗi cửa sổ có thanh tiêu đề mảnh theo màu của distro
@@ -170,6 +178,7 @@ scale = 1.5              # tỉ lệ cho mọi màn hình; "auto" (mặc định
 scale.HDMI-A-1 = 1       # riêng một màn hình (tên màn hình có trong session.log)
 lock-after = 10          # khoá sau chừng này phút không dùng; 0 = không tự khoá
 lock-command = swaylock  # dùng chương trình khoá khác thay cho linux-distro-lock
+terminal = konsole       # terminal mở bằng Super+Enter / nút +, có thể kèm tham số
 ```
 
 **Màn hình tỉ lệ cao (HiDPI).** Lúc cắm màn hình, compositor tính mật độ điểm ảnh từ cỡ (mm) và độ

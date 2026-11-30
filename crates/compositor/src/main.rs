@@ -17,6 +17,7 @@
 //! linux-distro --no-bar -c foot     # không mở thanh bar, mở sẵn foot
 //! ```
 
+mod apps;
 mod children;
 mod config;
 mod cursor;
@@ -76,22 +77,32 @@ fn start_xwayland_satellite() {
     }
 }
 
-/// Chạy các lệnh trong ~/.config/linux-distro/autostart (mỗi dòng một lệnh). Không có file đó
-/// thì mở bộ gõ fcitx5 nếu máy có cài.
+/// App tự khởi động khi vào phiên:
+///
+/// - theo chuẩn freedesktop (`~/.config/autostart`, `/etc/xdg/autostart`), bỏ mục dành riêng cho
+///   desktop khác (`OnlyShowIn=KDE`…), ví dụ khay cập nhật của CachyOS, KDE Connect;
+/// - bộ gõ fcitx5 (trừ khi người dùng tắt mục tự khởi động của nó): compositor tự mở, và nếu một
+///   phiên khác của cùng người dùng đang giữ fcitx5 (Plasma ở VT khác) thì bảo bản đó thoát trước;
+/// - các lệnh trong `~/.config/linux-distro/autostart`, mỗi dòng một lệnh.
 #[cfg(target_os = "linux")]
 fn autostart() {
+    let sh = std::path::Path::new("sh");
+    let mut want_fcitx = find_in_path("fcitx5").is_some();
+    for (name, entry) in apps::collect(&apps::autostart_dirs()) {
+        let run = entry.should_run(apps::DESKTOP, apps::program_exists);
+        if entry.program() == "fcitx5" {
+            want_fcitx &= run;
+        } else if run {
+            eprintln!("Tự khởi động: {name}");
+            spawn(sh, &["-c", &entry.command()]);
+        }
+    }
+    if want_fcitx {
+        spawn(sh, &["-c", "fcitx5-remote -e >/dev/null 2>&1; sleep 0.5; exec fcitx5 -d -r"]);
+    }
     let text = config::dir().and_then(|d| std::fs::read_to_string(d.join("autostart")).ok());
-    match text {
-        Some(text) => {
-            for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-                spawn(std::path::Path::new("sh"), &["-c", line]);
-            }
-        }
-        None => {
-            if let Some(fcitx) = find_in_path("fcitx5") {
-                spawn(&fcitx, &["-d"]);
-            }
-        }
+    for line in text.iter().flat_map(|t| t.lines()).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        spawn(sh, &["-c", line]);
     }
 }
 

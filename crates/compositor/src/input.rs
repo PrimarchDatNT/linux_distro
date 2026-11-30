@@ -101,17 +101,25 @@ fn binding(sym: Option<Keysym>, shift: bool, ctrl: bool) -> Option<Action> {
     })
 }
 
-pub fn spawn_terminal() {
-    let candidates = std::env::var("TERMINAL")
-        .ok()
-        .into_iter()
-        .chain(["ghostty", "foot", "alacritty", "kitty", "konsole", "weston-terminal"].map(String::from));
-    for cmd in candidates {
-        if crate::children::spawn(&mut std::process::Command::new(&cmd)).is_ok() {
+/// Mở terminal: `terminal =` trong cấu hình (`configured`), biến `TERMINAL`, terminal mặc định của
+/// KDE, rồi ghostty, konsole, foot, alacritty… (xem apps.rs). Lệnh có thể kèm tham số.
+pub fn spawn_terminal(configured: Option<&str>) {
+    let kde = crate::config::dir()
+        .and_then(|d| d.parent().map(|c| c.join("kdeglobals")))
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| crate::apps::kde_terminal(&t));
+    let env = std::env::var("TERMINAL").ok();
+    for cand in crate::apps::terminal_candidates(configured, env.as_deref(), kde.as_deref()) {
+        let mut parts = cand.split_whitespace();
+        let Some(prog) = parts.next() else { continue };
+        if !crate::apps::program_exists(prog) {
+            continue;
+        }
+        if crate::children::spawn(std::process::Command::new(prog).args(parts)).is_ok() {
             return;
         }
     }
-    eprintln!("Không mở được terminal nào. Đặt biến TERMINAL hoặc cài foot/alacritty.");
+    eprintln!("Không mở được terminal nào. Đặt `terminal = …` trong cấu hình hoặc cài konsole/foot.");
 }
 
 /// Nút chuột trái và phải (BTN_LEFT, BTN_RIGHT trong linux/input-event-codes.h).
@@ -204,7 +212,7 @@ impl Comp {
         let out = self.usable_rect();
         match action {
             Action::Desk(d) => self.desks.desk = d,
-            Action::Terminal => spawn_terminal(),
+            Action::Terminal => spawn_terminal(self.config.terminal.as_deref()),
             Action::Close => {
                 // Chỉ xin app đóng; cửa sổ bị bỏ khỏi bố cục khi app thật sự huỷ nó.
                 if let Some(t) = self.desks.focused().and_then(|id| self.desks.window(id)).and_then(|w| w.toplevel()) {

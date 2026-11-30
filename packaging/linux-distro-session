@@ -14,8 +14,19 @@ export SDL_VIDEODRIVER="wayland,x11"
 export _JAVA_AWT_WM_NONREPARENTING=1
 export ELECTRON_OZONE_PLATFORM_HINT=auto
 
-# Gõ tiếng Việt: fcitx5 chạy qua input-method của compositor; app X11 cần XMODIFIERS.
+# Gõ tiếng Việt: fcitx5 chạy qua input-method của compositor; app X11 cần XMODIFIERS. App Qt
+# (konsole…) gõ qua fcitx5-qt nếu máy có, không phụ thuộc giao thức của compositor.
 export XMODIFIERS=@im=fcitx
+export SDL_IM_MODULE=fcitx
+if [ -e /usr/lib/qt6/plugins/platforminputcontexts/libfcitx5platforminputcontextplugin.so ]; then
+    export QT_IM_MODULE=fcitx
+fi
+
+# App Qt dùng theme, màu, font, biểu tượng đã chọn trong KDE (kdeglobals) nếu máy có
+# plasma-integration, để konsole, Dolphin… trông như trong Plasma.
+if [ -z "$QT_QPA_PLATFORMTHEME" ] && [ -e /usr/lib/qt6/plugins/platformthemes/KDEPlasmaPlatformTheme6.so ]; then
+    export QT_QPA_PLATFORMTHEME=kde
+fi
 
 log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/linux-distro"
 mkdir -p "$log_dir"

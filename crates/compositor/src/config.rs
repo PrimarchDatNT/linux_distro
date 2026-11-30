@@ -6,6 +6,7 @@
 //! scale.HDMI-A-1 = 1       # riêng một màn hình (tên màn hình có trong session.log)
 //! lock-after = 10          # khoá màn hình sau chừng này phút không dùng; 0 = không tự khoá
 //! lock-command = swaylock  # dùng chương trình khoá khác thay cho linux-distro-lock
+//! terminal = konsole       # terminal mở bằng Super+Enter / nút +, có thể kèm tham số
 //! ```
 //!
 //! Module này không phụ thuộc Smithay nên test chạy được trên mọi máy (`cargo test -p compositor`).
@@ -31,11 +32,13 @@ pub struct Config {
     pub lock_after_secs: u64,
     /// Lệnh khoá màn hình thay cho linux-distro-lock (chạy qua `sh -c`).
     pub lock_command: Option<String>,
+    /// Terminal mở bằng Super+Enter / nút + trên thanh bar; `None` = tự chọn (xem apps.rs).
+    pub terminal: Option<String>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { scale: None, output_scale: HashMap::new(), lock_after_secs: 10 * 60, lock_command: None }
+        Self { scale: None, output_scale: HashMap::new(), lock_after_secs: 10 * 60, lock_command: None, terminal: None }
     }
 }
 
@@ -101,6 +104,10 @@ impl Config {
                     c.lock_command = Some(value.to_string()).filter(|v| !v.is_empty());
                     Ok(())
                 }
+                "terminal" => {
+                    c.terminal = Some(value.to_string()).filter(|v| !v.is_empty());
+                    Ok(())
+                }
                 _ => Err(format!("dòng {}: không hiểu khoá '{key}'", n + 1)),
             };
             if let Err(w) = result {
@@ -163,7 +170,8 @@ mod tests {
              scale = 1.5\n\
              scale.HDMI-A-1 = 1   # màn phụ\n\
              lock-after = 5\n\
-             lock-command = swaylock -f\n",
+             lock-command = swaylock -f\n\
+             terminal = konsole --profile datnt\n",
         );
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(c.scale, Some(1.5));
@@ -171,6 +179,7 @@ mod tests {
         assert_eq!(c.scale_for("eDP-1"), Some(1.5));
         assert_eq!(c.lock_after_secs, 300);
         assert_eq!(c.lock_command.as_deref(), Some("swaylock -f"));
+        assert_eq!(c.terminal.as_deref(), Some("konsole --profile datnt"));
     }
 
     #[test]

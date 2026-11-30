@@ -157,7 +157,7 @@ impl Comp {
                     t.send_close();
                 }
             }
-            Command::Terminal => crate::input::spawn_terminal(),
+            Command::Terminal => crate::input::spawn_terminal(self.config.terminal.as_deref()),
             Command::Lock => {
                 self.spawn_locker();
                 return;
