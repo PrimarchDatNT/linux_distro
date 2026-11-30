@@ -1,27 +1,34 @@
 #![cfg(target_os = "linux")]
 //! Những gì vẽ lên một màn hình, dùng chung cho hai backend (winit và phần cứng).
+//!
+//! Tự ghép cảnh thay vì dùng `space_render_elements` của Smithay, để chen thanh tiêu đề và viền
+//! của cửa sổ tự do vào đúng chỗ trong thứ tự chồng: ngay dưới cửa sổ của nó, trên các cửa sổ
+//! nằm dưới. Thứ tự (trên cùng trước): vạch trên khe, lớp layer-shell Overlay/Top (thanh bar),
+//! các cửa sổ kèm thanh tiêu đề, lớp Bottom/Background.
 
 use std::time::Duration;
 
-use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree};
+use smithay::backend::renderer::element::{AsRenderElements, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
-use smithay::desktop::space::{Space, SpaceRenderElements, space_render_elements};
+use smithay::desktop::space::Space;
 use smithay::desktop::utils::send_frames_surface_tree;
-use smithay::desktop::{Window, layer_map_for_output};
+use smithay::desktop::{LayerSurface, Window, layer_map_for_output};
 use smithay::output::Output;
-use smithay::utils::{Point, Scale};
+use smithay::utils::{Logical, Point, Rectangle, Scale};
+use smithay::wayland::shell::wlr_layer::Layer;
 
+use crate::decor::{DecoFrame, Decorations, TITLE_H};
 use crate::lock::Lock;
 use crate::state::Comp;
 
 smithay::backend::renderer::element::render_elements! {
-    /// Mọi thứ vẽ lên một màn hình: cửa sổ và thanh bar, con trỏ, vạch trên khe, màn khoá.
+    /// Mọi thứ vẽ lên một màn hình: bề mặt của app (cửa sổ, thanh bar, màn khoá, con trỏ của app),
+    /// ảnh trong bộ nhớ (con trỏ theo theme, thanh tiêu đề), khối màu (vạch trên khe, viền).
     pub OutputElement<=GlesRenderer>;
-    Space = SpaceRenderElements<GlesRenderer, WaylandSurfaceRenderElement<GlesRenderer>>,
-    Pointer = MemoryRenderBufferRenderElement<GlesRenderer>,
+    Memory = MemoryRenderBufferRenderElement<GlesRenderer>,
     Surface = WaylandSurfaceRenderElement<GlesRenderer>,
     Solid = SolidColorRenderElement,
 }
@@ -31,23 +38,24 @@ smithay::backend::renderer::element::render_elements! {
 pub const CLEAR: [f32; 4] = [0.106, 0.110, 0.106, 1.0];
 
 /// Phần cảnh của màn hình `output` (chưa có con trỏ). Đang khoá thì chỉ có bề mặt của chương
-/// trình khoá; còn lại là vạch trên khe (`overlay`), cửa sổ và thanh bar.
+/// trình khoá.
 pub fn scene_elements(
     renderer: &mut GlesRenderer,
     output: &Output,
     space: &Space<Window>,
     lock: &Lock,
     overlay: Vec<SolidColorRenderElement>,
+    decor: &Decorations,
 ) -> Result<Vec<OutputElement>, String> {
+    let scale = output.current_scale().fractional_scale();
     let mut elements = Vec::new();
     if lock.active() {
         if let Some(surface) = lock.surface_on(output) {
-            let scale = Scale::from(output.current_scale().fractional_scale());
             let surface_elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = render_elements_from_surface_tree(
                 renderer,
                 surface.wl_surface(),
                 Point::from((0, 0)),
-                scale,
+                Scale::from(scale),
                 1.0,
                 Kind::Unspecified,
             );
@@ -55,11 +63,64 @@ pub fn scene_elements(
         }
         return Ok(elements);
     }
+    let out = space
+        .output_geometry(output)
+        .ok_or_else(|| format!("màn hình {} chưa có chế độ hiển thị", output.name()))?;
     elements.extend(overlay.into_iter().map(OutputElement::Solid));
-    let space = space_render_elements::<_, Window, _>(renderer, [space], output, 1.0)
-        .map_err(|e| format!("màn hình {} chưa có chế độ hiển thị: {e:?}", output.name()))?;
-    elements.extend(space.into_iter().map(OutputElement::Space));
+
+    let layers = layer_map_for_output(output);
+    let (lower, upper): (Vec<&LayerSurface>, Vec<&LayerSurface>) =
+        layers.layers().rev().partition(|l| matches!(l.layer(), Layer::Background | Layer::Bottom));
+    let layer_elements = |renderer: &mut GlesRenderer, list: Vec<&LayerSurface>, elements: &mut Vec<OutputElement>| {
+        for layer in list {
+            let Some(geo) = layers.layer_geometry(layer) else { continue };
+            let els: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                layer.render_elements(renderer, geo.loc.to_physical_precise_round(scale), Scale::from(scale), 1.0);
+            elements.extend(els.into_iter().map(OutputElement::Surface));
+        }
+    };
+    layer_elements(renderer, upper, &mut elements);
+
+    for window in space.elements().rev() {
+        let (Some(loc), Some(bbox)) = (space.element_location(window), space.element_bbox(window)) else { continue };
+        let deco = decor.frame_for(window);
+        let reach = deco.map_or(bbox, |d| bbox.merge(d.frame));
+        if !reach.overlaps(out) {
+            continue;
+        }
+        let origin = loc - window.geometry().loc - out.loc;
+        let els: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            window.render_elements(renderer, origin.to_physical_precise_round(scale), Scale::from(scale), 1.0);
+        elements.extend(els.into_iter().map(OutputElement::Surface));
+        if let Some(d) = deco {
+            elements.extend(deco_elements(renderer, d, out.loc, scale));
+        }
+    }
+
+    layer_elements(renderer, lower, &mut elements);
     Ok(elements)
+}
+
+/// Thanh tiêu đề và viền của một cửa sổ, `out_loc` là góc màn hình.
+fn deco_elements(renderer: &mut GlesRenderer, d: &DecoFrame, out_loc: Point<i32, Logical>, scale: f64) -> Vec<OutputElement> {
+    let mut elements = Vec::new();
+    if let Some((buffer, (w, h))) = &d.title {
+        let at = (d.frame.loc - out_loc).to_physical_precise_round::<f64, i32>(scale).to_f64();
+        // Ảnh đã vẽ đúng số pixel thật; giãn đúng bằng cỡ logic của thanh tiêu đề.
+        let src = Rectangle::<f64, Logical>::from_size((*w as f64, *h as f64).into());
+        let size = (d.frame.size.w, TITLE_H).into();
+        match MemoryRenderBufferRenderElement::from_buffer(renderer, at, buffer, None, Some(src), Some(size), Kind::Unspecified) {
+            Ok(el) => elements.push(OutputElement::Memory(el)),
+            Err(e) => eprintln!("Không vẽ được thanh tiêu đề: {e:?}"),
+        }
+    }
+    if !d.maximized {
+        for (buffer, rect) in d.borders.iter().zip(d.border_rects()) {
+            let at = (rect.loc - out_loc).to_physical_precise_round(scale);
+            elements.push(OutputElement::Solid(SolidColorRenderElement::from_buffer(buffer, at, scale, 1.0, Kind::Unspecified)));
+        }
+    }
+    elements
 }
 
 impl Comp {

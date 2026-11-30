@@ -238,28 +238,16 @@ impl Comp {
         }
     }
 
-    /// Chuyển cửa sổ sang desktop `to`, đổi chế độ viền cho hợp desktop mới.
+    /// Chuyển cửa sổ sang desktop `to`.
     pub fn move_window(&mut self, id: WinId, to: Desk) {
         let usable = self.usable_rect();
-        if !self.desks.move_to(id, to, usable) {
-            return;
-        }
-        let Some(toplevel) = self.desks.window(id).and_then(|w| w.toplevel()).cloned() else { return };
-        // Chỉ app đã nói chuyện về viền (xdg-decoration) mới được báo đổi.
-        if toplevel.with_pending_state(|s| s.decoration_mode.is_some()) {
-            self.apply_decoration_mode(&toplevel);
-        }
+        self.desks.move_to(id, to, usable);
     }
 
-    /// Desktop 1, 2: xin app bỏ thanh tiêu đề (cửa sổ xếp sát nhau, đóng cửa sổ đã có trên bar).
-    /// Desktop 3: để app tự vẽ thanh tiêu đề và viền, để có chỗ nắm kéo.
-    fn decoration_mode(&self, toplevel: &ToplevelSurface) -> DecorationMode {
-        let desk = self
-            .desks
-            .id_of(toplevel.wl_surface())
-            .and_then(|id| self.desks.desk_of(id))
-            .unwrap_or(self.desks.desk);
-        if desk == Desk::Three { DecorationMode::ClientSide } else { DecorationMode::ServerSide }
+    /// Luôn xin app để compositor lo viền: ở Desktop 1, 2 không có viền nào (cửa sổ xếp sát nhau,
+    /// đóng cửa sổ đã có trên bar); ở Desktop 3 compositor vẽ thanh tiêu đề (decor.rs).
+    fn decoration_mode(&self, _toplevel: &ToplevelSurface) -> DecorationMode {
+        DecorationMode::ServerSide
     }
 
     fn apply_decoration_mode(&self, toplevel: &ToplevelSurface) {
@@ -278,7 +266,7 @@ delegate_xdg_shell!(Comp);
 /// Ở Desktop 1 và 2, cửa sổ được xếp sát nhau và việc đóng cửa sổ đã có trên thanh bar, nên
 /// compositor xin app đừng tự vẽ thanh tiêu đề và viền (chế độ "server-side"; compositor cũng không
 /// vẽ viền). Một số app (GTK) vẫn tự vẽ, nhưng nhờ trạng thái "tiled" chúng bỏ bóng đổ và bo góc.
-/// Ở Desktop 3 (cửa sổ tự do) thì để app tự vẽ ("client-side"). Xem `Comp::decoration_mode`.
+/// Ở Desktop 3 (cửa sổ tự do) compositor vẽ thanh tiêu đề cho các app này (decor.rs).
 impl XdgDecorationHandler for Comp {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
         self.apply_decoration_mode(&toplevel);

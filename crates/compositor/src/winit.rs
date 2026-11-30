@@ -75,9 +75,10 @@ pub fn init_winit(event_loop: &mut EventLoop<LoopData>, data: &mut LoopData) -> 
                 let damage = Rectangle::from_size(size);
                 // Vạch xanh trên khe đang kéo hoặc đang rê chuột, vẽ đè lên cửa sổ.
                 let overlay = state.overlay_elements();
+                state.prepare_decorations();
                 {
                     let (renderer, mut framebuffer) = backend.bind().expect("gắn bộ vẽ");
-                    let elements = match scene_elements(renderer, &output, &state.space, &state.lock, overlay) {
+                    let elements = match scene_elements(renderer, &output, &state.space, &state.lock, overlay, &state.decor) {
                         Ok(elements) => elements,
                         Err(e) => {
                             eprintln!("Không vẽ được: {e}");

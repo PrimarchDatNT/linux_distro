@@ -1,8 +1,16 @@
 [package]
 name = "compositor"
-description = "Compositor Wayland tự viết trên Smithay: hai desktop (toàn màn hình kèm tab, tự chia ô)"
+description = "Compositor Wayland tự viết trên Smithay: ba desktop (toàn màn hình kèm tab, tự chia ô, cửa sổ tự do)"
 version.workspace = true
 edition.workspace = true
+
+[dependencies]
+# Vẽ chữ trên thanh tiêu đề của cửa sổ tự do (Desktop 3).
+textrender = { path = "../textrender" }
+
+# Chỉ để xuất ảnh xem trước thanh tiêu đề trên máy không phải Linux (`compositor --preview-titlebar`).
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+png = "0.18.1"
 
 # Smithay chỉ chạy trên Linux. Trên macOS crate này biên dịch thành một chương trình báo lỗi,
 # để `cargo build --workspace` vẫn chạy được trên máy phát triển.

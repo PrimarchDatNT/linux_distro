@@ -42,7 +42,7 @@ use crate::LoopData;
 use crate::config::guess_scale;
 use crate::cursor::Cursor;
 use crate::render::{CLEAR, OutputElement, scene_elements};
-use crate::state::Comp;
+use crate::state::{Comp, CursorShape};
 
 type Allocator = GbmAllocator<DrmDeviceFd>;
 type Exporter = GbmFramebufferExporter<DrmDeviceFd>;
@@ -65,8 +65,8 @@ pub struct UdevData {
     scanner: DrmScanner,
     screens: HashMap<crtc::Handle, Screen>,
     cursor: Cursor,
-    /// Ảnh con trỏ đã nạp lên GPU, theo tỉ lệ nguyên của màn hình.
-    cursor_buffers: HashMap<u32, MemoryRenderBuffer>,
+    /// Ảnh con trỏ đã nạp lên GPU, theo hình và tỉ lệ nguyên của màn hình.
+    cursor_buffers: HashMap<(CursorShape, u32), MemoryRenderBuffer>,
 }
 
 impl UdevData {
@@ -334,6 +334,8 @@ impl Comp {
     pub fn render_screen(&mut self, crtc: crtc::Handle) {
         let pointer_pos = self.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
         let overlay = self.overlay_elements();
+        self.prepare_decorations();
+        let shape = self.cursor;
         let Some(udev) = self.udev.as_mut() else { return };
         let UdevData { renderer, screens, cursor, cursor_buffers, .. } = udev;
         let Some(screen) = screens.get_mut(&crtc) else { return };
@@ -366,11 +368,12 @@ impl Comp {
                     elements.extend(surface_elements.into_iter().map(OutputElement::Surface));
                 }
                 _ => {
-                    // Ảnh con trỏ ở tỉ lệ nguyên gần nhất (đủ nét), vẽ ra đúng cỡ logic của con trỏ.
+                    // Hình theo việc đang làm (co giãn, di chuyển…), ảnh ở tỉ lệ nguyên gần nhất (đủ
+                    // nét), vẽ ra đúng cỡ logic của con trỏ.
                     let int_scale = output.current_scale().integer_scale().max(1) as u32;
-                    let image = cursor.image(int_scale);
+                    let image = cursor.image(shape, int_scale);
                     let per_px = cursor.size() as f64 / image.size.max(1) as f64;
-                    let buffer = cursor_buffers.entry(int_scale).or_insert_with(|| {
+                    let buffer = cursor_buffers.entry((shape, int_scale)).or_insert_with(|| {
                         MemoryRenderBuffer::from_slice(
                             &image.pixels_rgba,
                             Fourcc::Argb8888,
@@ -397,7 +400,7 @@ impl Comp {
                         Some(size),
                         Kind::Cursor,
                     ) {
-                        Ok(el) => elements.push(OutputElement::Pointer(el)),
+                        Ok(el) => elements.push(OutputElement::Memory(el)),
                         Err(e) => eprintln!("Không vẽ được con trỏ: {e:?}"),
                     }
                 }
@@ -406,7 +409,7 @@ impl Comp {
         // Vạch xanh trên khe đang kéo: desktop nằm trên màn hình đầu tiên (toạ độ 0, 0).
         let overlay = if out_geo.loc == (0, 0).into() { overlay } else { Vec::new() };
         // Cửa sổ và thanh bar, hoặc màn khoá.
-        match scene_elements(renderer, &output, &self.space, &self.lock, overlay) {
+        match scene_elements(renderer, &output, &self.space, &self.lock, overlay, &self.decor) {
             Ok(scene) => elements.extend(scene),
             Err(e) => {
                 eprintln!("Không vẽ được: {e}");

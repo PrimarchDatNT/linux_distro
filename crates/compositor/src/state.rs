@@ -37,6 +37,7 @@ use smithay::wayland::socket::ListeningSocketSource;
 
 use crate::LoopData;
 use crate::config::Config;
+use crate::decor::{DecoHit, Decorations};
 use crate::desks::{Desk, Desks, Rectangle32, float_area, tile_area};
 use crate::ipc_server::Ipc;
 use crate::lock::{Lock, LockCommand};
@@ -48,8 +49,9 @@ pub enum Mod {
     Super,
 }
 
-/// Hình con trỏ compositor muốn hiện. Backend winit đổi con trỏ của cửa sổ theo giá trị này.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Hình con trỏ compositor muốn hiện (khi chuột không nằm trên app). Backend winit đổi con trỏ
+/// của cửa sổ theo giá trị này; backend phần cứng vẽ hình tương ứng trong theme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CursorShape {
     Default,
     /// Mũi tên co giãn trái/phải (khe giữa hai ô đặt cạnh nhau).
@@ -121,6 +123,8 @@ pub struct Comp {
     pub resizing: Option<WinId>,
     /// Đã hẹn xếp lại cửa sổ ở vòng sự kiện tới (xem `arrange_soon`).
     arrange_queued: bool,
+    /// Thanh tiêu đề và viền của cửa sổ tự do (Desktop 3).
+    pub decor: Decorations,
     divider_line: SolidColorBuffer,
 
     /// Hình con trỏ app đang yêu cầu (backend phần cứng tự vẽ con trỏ theo đây).
@@ -200,6 +204,7 @@ impl Comp {
             grab_cursor: None,
             resizing: None,
             arrange_queued: false,
+            decor: Decorations::default(),
             divider_line: SolidColorBuffer::new((3, 3), ACCENT),
             cursor_status: CursorImageStatus::default_named(),
             udev: None,
@@ -245,6 +250,10 @@ impl Comp {
     pub fn update_cursor(&mut self) {
         if let Some(shape) = self.grab_cursor {
             self.cursor = shape;
+            return;
+        }
+        if let Some((_, DecoHit::Edge(edges))) = self.decor.hover {
+            self.cursor = edges.cursor();
             return;
         }
         self.cursor = match self.drag.or(self.hover_divider).map(|d| d.dir) {
@@ -324,6 +333,14 @@ impl Comp {
         zone
     }
 
+    /// Có bề mặt layer-shell lớp Overlay/Top (thanh bar) dưới điểm `pos`.
+    pub fn top_layer_under(&self, pos: Point<f64, Logical>) -> bool {
+        let Some(output) = self.space.outputs().next() else { return false };
+        let local = pos - self.output_rect().loc.to_f64();
+        let layers = layer_map_for_output(output);
+        layers.layer_under(Layer::Overlay, local).is_some() || layers.layer_under(Layer::Top, local).is_some()
+    }
+
     /// Bề mặt dưới con trỏ: lớp Overlay/Top (thanh bar) trước, rồi cửa sổ, rồi lớp Bottom/Background.
     /// Đang khoá thì chỉ có bề mặt của chương trình khoá.
     pub fn surface_under(&self, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
@@ -379,6 +396,9 @@ impl Comp {
         for (id, rect) in visible {
             let Some(w) = self.desks.window(id).cloned() else { continue };
             w.set_activated(Some(id) == focused);
+            // Cửa sổ tự do có thanh tiêu đề của compositor: `rect` là cả khung, app chỉ nhận phần dưới.
+            let top = self.deco_top(id);
+            let rect = Rectangle::new((rect.loc.x, rect.loc.y + top).into(), (rect.size.w, (rect.size.h - top).max(1)).into());
             let floating = self.desks.is_floating(id);
             let maximized = floating && self.desks.floating.is_maximized(id);
             let resizing = self.resizing == Some(id);
@@ -412,8 +432,8 @@ impl Comp {
                     tl.send_pending_configure();
                 }
             }
-            let loc = rect.loc - w.geometry().loc;
-            self.space.map_element(w, loc, false);
+            // Vị trí trong Space là góc phần cửa sổ thật (không tính bóng đổ app tự vẽ).
+            self.space.map_element(w, rect.loc, false);
         }
 
         let keyboard = self.seat.get_keyboard().expect("bàn phím");
@@ -444,9 +464,8 @@ impl Comp {
             return;
         }
         let (Some(w), Some(rect)) = (self.desks.window(id).cloned(), self.desks.target(id)) else { return };
-        if self.space.elements().any(|e| *e == w) {
-            let loc = rect.loc - w.geometry().loc;
-            self.space.map_element(w, loc, false);
+        if self.space.element_location(&w).is_some_and(|loc| loc != rect.loc) {
+            self.space.map_element(w, rect.loc, false);
         }
     }
 }
@@ -470,20 +489,23 @@ impl Comp {
     /// lại cả desktop, vì đặt riêng một cửa sổ sẽ đưa nó lên trên cùng, sai thứ tự chồng.
     fn floating_committed(&mut self, id: WinId) {
         let Some(w) = self.desks.window(id).cloned() else { return };
-        let geometry = w.geometry();
+        let size = w.geometry().size;
+        // Mô hình tính theo khung: cộng thêm thanh tiêu đề của compositor (nếu có).
+        let top = self.deco_top(id);
+        let (fw, fh) = (size.w, if size.h > 0 { size.h + top } else { 0 });
         // Desktop 3 đang ẩn: chỉ ghi lần vẽ đầu (để biết cỡ app chọn). Các lần khác có thể là cỡ cũ
         // từ desktop trước, chưa theo cỡ mới (app chưa nhận configure khi đang ẩn).
         if self.desks.desk != Desk::Three {
             if self.desks.floating.geo(id).is_none() {
                 let area = float_area(self.usable_rect());
-                self.desks.floating.committed(id, geometry.size.w, geometry.size.h, area);
+                self.desks.floating.committed(id, fw, fh, area);
             }
             return;
         }
         let area = float_area(self.usable_rect());
-        let changed = self.desks.floating.committed(id, geometry.size.w, geometry.size.h, area);
+        let changed = self.desks.floating.committed(id, fw, fh, area);
         let mapped = self.space.element_location(&w);
-        let wanted = self.desks.floating.geo(id).map(|g| Point::from((g.x, g.y)) - geometry.loc);
+        let wanted = self.desks.floating.geo(id).map(|g| Point::from((g.x, g.y + top)));
         if changed || (mapped.is_some() && mapped != wanted) {
             self.arrange();
         }

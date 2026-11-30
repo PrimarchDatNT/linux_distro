@@ -90,11 +90,17 @@ Tự khởi động app: mỗi dòng một lệnh trong `~/.config/linux-distro/
 thì phiên tự mở `fcitx5` nếu máy có cài.
 
 **Desktop 3 (cửa sổ tự do).** App mới mở ở cỡ nó tự chọn, đặt giữa màn hình (trùng chỗ thì lệch
-xuống). Bấm vào cửa sổ nào thì nó lên trên cùng. Kéo thanh tiêu đề và mép cửa sổ (app tự vẽ: GTK,
-Firefox, Chromium, foot, alacritty…), hoặc `Super+kéo` ở bất kỳ đâu. Nút phóng to / thu nhỏ của app
-dùng được; cửa sổ thu nhỏ vẫn có tab mờ trên bar, bấm vào để hiện lại. Chuyển cửa sổ sang desktop
-khác rồi quay lại thì nó về đúng chỗ cũ. Chưa có (bước sau): thanh tiêu đề do compositor vẽ cho
-mọi app, kéo chạm mép để chiếm nửa màn hình, đặt chỗ thông minh.
+xuống). Bấm vào cửa sổ nào thì nó lên trên cùng. Mỗi cửa sổ có thanh tiêu đề mảnh theo màu của distro
+(foot, alacritty, kitty, app Qt, Chromium…; app GTK và Firefox giữ thanh tiêu đề của chính chúng):
+
+- kéo thanh tiêu đề để di chuyển, bấm đúp để phóng to / thu về;
+- nút thu nhỏ, phóng to, đóng bên phải; cửa sổ thu nhỏ vẫn có tab mờ trên bar, bấm để hiện lại;
+- kéo sát ngoài mép hoặc góc cửa sổ (hay mép trên thanh tiêu đề) để đổi cỡ;
+- `Super+kéo` ở bất kỳ đâu trong cửa sổ cũng di chuyển / đổi cỡ được;
+- cửa sổ đang chọn có viền xanh mảnh; kéo một cửa sổ đang phóng to thì nó thu về dưới con trỏ.
+
+Chuyển cửa sổ sang desktop khác rồi quay lại thì nó về đúng chỗ cũ. Chưa có (bước 3): kéo chạm mép
+để chiếm nửa / một phần tư màn hình, đặt chỗ thông minh.
 
 **Cấu hình** (không bắt buộc), file `~/.config/linux-distro/config`, đọc lúc vào phiên:
 
@@ -135,8 +141,11 @@ code của niri.
 - Desktop 1 và Desktop 2 xếp cửa sổ bằng `layout::Tabs` và `layout::TileTree`, cùng luật với shell.
 - Desktop 3 xếp bằng `layout::Floating`: cửa sổ chồng lên nhau, bấm để đưa lên trên, kéo di chuyển
   và đổi cỡ (theo yêu cầu của app hoặc phím chính + chuột), kéo mép trái/trên thì mép đối diện đứng
-  yên, phóng to / thu nhỏ, nhớ chỗ khi chuyển đi rồi quay lại. Ở đây compositor để app tự vẽ thanh
-  tiêu đề (xdg-decoration client-side) và bỏ trạng thái tiled.
+  yên, phóng to / thu nhỏ, nhớ chỗ khi chuyển đi rồi quay lại.
+- Thanh tiêu đề và viền do compositor vẽ (decor.rs, titlebar.rs) cho app dùng xdg-decoration: ảnh
+  vẽ bằng textrender đúng tỉ lệ màn hình, chỉ vẽ lại khi tên hay trạng thái đổi; chen vào đúng thứ
+  tự chồng khi ghép cảnh (render.rs). Con trỏ đổi hình (co giãn, di chuyển) cả trên máy thật, lấy
+  từ theme xcursor.
 - Báo app biết nó đang được xếp sát cạnh (tiled) để app bỏ bóng đổ, bo góc.
 - Bấm chuột vào cửa sổ để chọn.
 - Kéo khe giữa hai ô ở Desktop 2 để đổi tỉ lệ: con trỏ đổi thành mũi tên co giãn, khe hiện vạch
@@ -183,6 +192,7 @@ rustup target add aarch64-unknown-linux-gnu
 cargo check -p compositor -p bar -p lock --target aarch64-unknown-linux-gnu
 cargo run -p bar -- --preview target/bar.png --scale 1.5    # xem bar trông thế nào, không cần Linux
 cargo run -p lock -- --preview target/lock.png --state wrong # xem màn khoá
+cargo run -p compositor -- --preview-titlebar target/title.png 2   # xem thanh tiêu đề Desktop 3
 ```
 
 Các mốc tiếp theo:
@@ -191,8 +201,8 @@ Các mốc tiếp theo:
 2. ~~Kéo khe chỉnh tỉ lệ, popup grab, xdg-decoration~~: đã làm.
 3. ~~Chạy thẳng trên phần cứng, gõ tiếng Việt, app X11, đóng gói~~: đã làm (chưa thử trên máy thật).
 4. ~~HiDPI, khoá màn hình~~: đã làm (chưa thử trên máy thật).
-5. Desktop 3 (cửa sổ tự do): ~~bước 1, kéo thả cơ bản~~ đã làm; bước 2 thanh tiêu đề do compositor
-   vẽ; bước 3 kéo chạm mép để chiếm nửa/một phần tư màn hình, đặt chỗ thông minh.
+5. Desktop 3 (cửa sổ tự do): ~~bước 1 kéo thả cơ bản, bước 2 thanh tiêu đề do compositor vẽ~~ đã
+   làm; bước 3 kéo chạm mép để chiếm nửa/một phần tư màn hình, đặt chỗ thông minh.
 6. **Sau đó**: khoá trước khi máy ngủ (logind), chia sẻ màn hình (portal), desktop trên nhiều
    màn hình.
 

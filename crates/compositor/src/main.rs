@@ -19,6 +19,7 @@
 
 mod config;
 mod cursor;
+mod decor;
 mod desks;
 mod grabs;
 mod handlers;
@@ -28,6 +29,7 @@ mod lock;
 mod output;
 mod render;
 mod state;
+mod titlebar;
 mod udev;
 mod winit;
 
@@ -213,7 +215,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, path, rest @ ..] = args.as_slice() {
+        if flag == "--preview-titlebar" {
+            let scale = rest.first().and_then(|s| s.parse().ok()).unwrap_or(1.0);
+            preview_titlebar(path, scale);
+            return;
+        }
+    }
     eprintln!("compositor chỉ chạy trên Linux (Smithay cần Linux).");
     eprintln!("Trên máy này dùng `cargo run -p shell` để xem bản xem trước giao diện.");
     std::process::exit(1);
+}
+
+/// Ảnh xem trước các trạng thái của thanh tiêu đề, xếp chồng (chỉ để xem trên máy phát triển).
+#[cfg(not(target_os = "linux"))]
+fn preview_titlebar(path: &str, scale: f32) {
+    use titlebar::{Button, Spec};
+    let mut fonts = titlebar::Fonts::load();
+    let spec = |title: &str, focused, maximized, hover| Spec {
+        title: title.into(),
+        width: 640,
+        focused,
+        maximized,
+        hover,
+        pressed: None,
+    };
+    let rows = [
+        spec("~/dev/linux_distro — foot", true, false, None),
+        spec("~/dev/linux_distro — foot", true, false, Some(Button::Close)),
+        spec("Cài đặt hệ thống", true, true, Some(Button::Maximize)),
+        spec("Một tiêu đề rất dài để xem thanh tiêu đề cắt bớt chữ thế nào khi không đủ chỗ", false, false, None),
+    ];
+    let gap = (8.0 * scale).round() as u32;
+    let canvases: Vec<textrender::Canvas> = rows.iter().map(|s| titlebar::draw(fonts.as_mut(), s, scale)).collect();
+    let width = canvases[0].width + 2 * gap;
+    let height = canvases.iter().map(|c| c.height + gap).sum::<u32>() + gap;
+    let mut out = textrender::Canvas::new(width, height, [0x1b, 0x1c, 0x1b]);
+    let mut y = gap;
+    for c in &canvases {
+        out.blit(c, gap as i32, y as i32);
+        y += c.height + gap;
+    }
+    let file = std::io::BufWriter::new(std::fs::File::create(path).expect("tạo file ảnh"));
+    let mut enc = png::Encoder::new(file, out.width, out.height);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().and_then(|mut w| w.write_image_data(&out.pixels)).expect("ghi PNG");
+    println!("{path}");
 }

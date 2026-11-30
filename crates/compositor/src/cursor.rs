@@ -1,26 +1,58 @@
 #![cfg(target_os = "linux")]
-//! Hình con trỏ mặc định khi chạy trên phần cứng: lấy từ theme xcursor của máy (biến
-//! `XCURSOR_THEME`, `XCURSOR_SIZE`), không có thì tự vẽ một mũi tên đơn giản. Theme thường có
-//! sẵn nhiều cỡ ảnh; màn hình tỉ lệ cao dùng ảnh lớn hơn cho nét.
+//! Hình con trỏ khi chạy trên phần cứng: lấy từ theme xcursor của máy (biến `XCURSOR_THEME`,
+//! `XCURSOR_SIZE`). Có mũi tên thường và các hình co giãn / di chuyển (khe ở Desktop 2, mép và
+//! thanh tiêu đề ở Desktop 3). Theme thiếu hình nào thì dùng mũi tên; không có theme thì tự vẽ một
+//! mũi tên đơn giản. Theme thường có sẵn nhiều cỡ ảnh; màn hình tỉ lệ cao dùng ảnh lớn hơn cho nét.
 
+use std::collections::HashMap;
 use std::io::Read;
 
 use xcursor::CursorTheme;
 use xcursor::parser::{Image, parse_xcursor};
 
+use crate::state::CursorShape;
+
+/// Tên trong theme cho từng hình, tên mới (CSS) trước, tên X11 cũ sau.
+fn names(shape: CursorShape) -> &'static [&'static str] {
+    match shape {
+        CursorShape::Default => &["default", "left_ptr"],
+        CursorShape::ResizeH => &["col-resize", "ew-resize", "sb_h_double_arrow", "h_double_arrow"],
+        CursorShape::ResizeV => &["row-resize", "ns-resize", "sb_v_double_arrow", "v_double_arrow"],
+        CursorShape::Move => &["grabbing", "move", "fleur", "all-scroll"],
+        CursorShape::ResizeNwse => &["nwse-resize", "size_fdiag", "bd_double_arrow", "bottom_right_corner"],
+        CursorShape::ResizeNesw => &["nesw-resize", "size_bdiag", "fd_double_arrow", "bottom_left_corner"],
+    }
+}
+
+const SHAPES: [CursorShape; 6] = [
+    CursorShape::Default,
+    CursorShape::ResizeH,
+    CursorShape::ResizeV,
+    CursorShape::Move,
+    CursorShape::ResizeNwse,
+    CursorShape::ResizeNesw,
+];
+
 pub struct Cursor {
-    images: Vec<Image>,
+    images: HashMap<CursorShape, Vec<Image>>,
     size: u32,
 }
 
 impl Cursor {
     pub fn load() -> Self {
-        let theme = std::env::var("XCURSOR_THEME").unwrap_or_else(|_| "default".into());
+        let theme_name = std::env::var("XCURSOR_THEME").unwrap_or_else(|_| "default".into());
         let size = std::env::var("XCURSOR_SIZE").ok().and_then(|s| s.parse().ok()).unwrap_or(24);
-        let images = load_icon(&CursorTheme::load(&theme)).unwrap_or_else(|| {
-            eprintln!("Không nạp được theme con trỏ '{theme}', dùng mũi tên dự phòng.");
-            vec![fallback(size)]
-        });
+        let theme = CursorTheme::load(&theme_name);
+        let mut images = HashMap::new();
+        for shape in SHAPES {
+            if let Some(found) = names(shape).iter().find_map(|n| load_icon(&theme, n)) {
+                images.insert(shape, found);
+            }
+        }
+        if !images.contains_key(&CursorShape::Default) {
+            eprintln!("Không nạp được theme con trỏ '{theme_name}', dùng mũi tên dự phòng.");
+            images.insert(CursorShape::Default, vec![fallback(size)]);
+        }
         Self { images, size }
     }
 
@@ -29,15 +61,16 @@ impl Cursor {
         self.size
     }
 
-    /// Ảnh con trỏ gần với cỡ mong muốn nhất (bỏ qua hiệu ứng động của con trỏ).
-    pub fn image(&self, scale: u32) -> &Image {
+    /// Ảnh của hình `shape` gần với cỡ mong muốn nhất (bỏ qua hiệu ứng động của con trỏ).
+    pub fn image(&self, shape: CursorShape, scale: u32) -> &Image {
         let want = (self.size * scale.max(1)) as i32;
-        self.images.iter().min_by_key(|i| (i.size as i32 - want).abs()).expect("luôn có ít nhất một ảnh")
+        let list = self.images.get(&shape).or_else(|| self.images.get(&CursorShape::Default)).expect("luôn có mũi tên");
+        list.iter().min_by_key(|i| (i.size as i32 - want).abs()).expect("luôn có ít nhất một ảnh")
     }
 }
 
-fn load_icon(theme: &CursorTheme) -> Option<Vec<Image>> {
-    let path = theme.load_icon("default").or_else(|| theme.load_icon("left_ptr"))?;
+fn load_icon(theme: &CursorTheme, name: &str) -> Option<Vec<Image>> {
+    let path = theme.load_icon(name)?;
     let mut data = Vec::new();
     std::fs::File::open(path).ok()?.read_to_end(&mut data).ok()?;
     parse_xcursor(&data).filter(|images| !images.is_empty())

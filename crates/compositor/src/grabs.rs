@@ -58,7 +58,7 @@ impl Edges {
         e
     }
 
-    fn cursor(self) -> CursorShape {
+    pub fn cursor(self) -> CursorShape {
         match (self.left || self.right, self.top || self.bottom) {
             (true, true) if self.left == self.top => CursorShape::ResizeNwse,
             (true, true) => CursorShape::ResizeNesw,
@@ -71,8 +71,16 @@ impl Edges {
 pub struct MoveGrab {
     start: GrabStartData<Comp>,
     id: WinId,
+    /// Vị trí con trỏ ứng với góc `initial` của khung.
+    origin: Point<f64, Logical>,
     initial: (i32, i32),
+    /// Cửa sổ đang phóng to: chỉ thu về khi con trỏ thật sự kéo đi, để bấm (bấm đúp) thanh tiêu đề
+    /// không làm nó giật.
+    maximized: bool,
 }
+
+/// Kéo xa chừng này pixel thì cửa sổ đang phóng to mới thu về.
+const UNMAXIMIZE_DRAG: f64 = 8.0;
 
 pub struct ResizeGrab {
     start: GrabStartData<Comp>,
@@ -101,28 +109,17 @@ impl Comp {
         Some(GrabStartData { focus: None, button, location: pointer.current_location() })
     }
 
-    /// Bắt đầu kéo di chuyển cửa sổ `id`. Cửa sổ đang phóng to thì thu về cỡ cũ, đặt dưới con trỏ.
+    /// Bắt đầu kéo di chuyển cửa sổ `id`. Cửa sổ đang phóng to thì thu về cỡ cũ khi bắt đầu kéo đi
+    /// (xem `MoveGrab::motion`).
     pub fn start_move(&mut self, id: WinId, start: GrabStartData<Comp>, serial: Serial) {
-        let area = float_area(self.usable_rect());
         let floating = &mut self.desks.floating;
-        if floating.is_maximized(id) {
-            let before = floating.geo(id);
-            floating.set_maximized(id, false, area);
-            if let (Some(before), Some(after)) = (before, floating.geo(id)) {
-                // Giữ con trỏ ở cùng tỉ lệ ngang trên cửa sổ, thanh tiêu đề vẫn dưới con trỏ.
-                let target = floating.visible(area).into_iter().find(|p| p.id == id).map_or(after, |p| p.geo);
-                let fx = (start.location.x - before.x as f64) / before.w.max(1) as f64;
-                let x = start.location.x - fx * target.w as f64;
-                let y = start.location.y - (start.location.y - before.y as f64).min(24.0);
-                floating.move_to(id, x.round() as i32, y.round() as i32, area);
-            }
-        }
         floating.raise(id);
-        let Some(geo) = self.desks.floating.geo(id) else { return };
+        let maximized = floating.is_maximized(id);
+        let Some(geo) = floating.geo(id) else { return };
         self.grab_cursor = Some(CursorShape::Move);
         self.update_cursor();
         self.arrange();
-        let grab = MoveGrab { start, id, initial: (geo.x, geo.y) };
+        let grab = MoveGrab { origin: start.location, start, id, initial: (geo.x, geo.y), maximized };
         if let Some(pointer) = self.seat.get_pointer() {
             pointer.set_grab(self, grab, serial, Focus::Clear);
         }
@@ -148,8 +145,10 @@ impl Comp {
                 })
             })
             .unwrap_or_default();
-        let min = (min.w.max(MIN_W.min(geo.w)), min.h.max(MIN_H.min(geo.h)));
-        let max = (if max.w > 0 { max.w } else { i32::MAX }, if max.h > 0 { max.h } else { i32::MAX });
+        // `geo` là cả khung; cỡ tối thiểu/tối đa của app chỉ tính phần nội dung.
+        let top = self.deco_top(id);
+        let min = (min.w.max(MIN_W.min(geo.w)), (min.h + top).max(MIN_H.min(geo.h)));
+        let max = (if max.w > 0 { max.w } else { i32::MAX }, if max.h > 0 { max.h + top } else { i32::MAX });
         self.resizing = Some(id);
         self.grab_cursor = Some(edges.cursor());
         self.update_cursor();
@@ -251,10 +250,35 @@ impl PointerGrab<Comp> for MoveGrab {
         event: &MotionEvent,
     ) {
         handle.motion(data, None, event);
-        let delta = event.location - self.start.location;
+        let pos = event.location;
+        let area = float_area(data.usable_rect());
+        if self.maximized {
+            let d = pos - self.origin;
+            if d.x.hypot(d.y) < UNMAXIMIZE_DRAG {
+                return;
+            }
+            self.maximized = false;
+            let floating = &mut data.desks.floating;
+            let before = floating.geo(self.id);
+            floating.set_maximized(self.id, false, area);
+            let target = floating.visible(area).into_iter().find(|p| p.id == self.id).map(|p| p.geo);
+            if let (Some(before), Some(target)) = (before, target) {
+                // Giữ con trỏ ở cùng tỉ lệ ngang trên cửa sổ, thanh tiêu đề vẫn dưới con trỏ.
+                let fx = (self.origin.x - before.x as f64) / before.w.max(1) as f64;
+                let x = pos.x - fx * target.w as f64;
+                let y = pos.y - (self.origin.y - before.y as f64).min(20.0);
+                floating.move_to(self.id, x.round() as i32, y.round() as i32, area);
+            }
+            if let Some(g) = floating.geo(self.id) {
+                self.initial = (g.x, g.y);
+            }
+            self.origin = pos;
+            data.arrange_soon();
+            return;
+        }
+        let delta = pos - self.origin;
         let x = (self.initial.0 as f64 + delta.x).round() as i32;
         let y = (self.initial.1 as f64 + delta.y).round() as i32;
-        let area = float_area(data.usable_rect());
         data.desks.floating.move_to(self.id, x, y, area);
         data.arrange_soon();
     }

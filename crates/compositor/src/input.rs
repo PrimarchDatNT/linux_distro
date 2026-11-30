@@ -11,6 +11,7 @@ use smithay::backend::input::{
 };
 use smithay::backend::session::Session;
 use smithay::input::keyboard::{FilterResult, Keysym, keysyms};
+use smithay::input::pointer::CursorImageStatus;
 use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 
@@ -123,11 +124,18 @@ impl Comp {
             self.arrange();
             None
         } else {
-            // Menu đang mở (giữ chuột) thì khe không nhận chuột: bấm ra ngoài là để đóng menu.
+            // Menu đang mở (giữ chuột) thì khe và thanh tiêu đề không nhận chuột: bấm ra ngoài là
+            // để đóng menu.
             let grabbed = self.seat.get_pointer().is_some_and(|p| p.is_grabbed());
             self.hover_divider = if grabbed { None } else { self.divider_at(pos) };
-            if self.hover_divider.is_some() { None } else { self.surface_under(pos) }
+            self.decor.hover = if grabbed { None } else { self.deco_at(pos) };
+            if self.hover_divider.is_some() || self.decor.hover.is_some() { None } else { self.surface_under(pos) }
         };
+        // Chuột không nằm trên app nào (nền, khe, thanh tiêu đề, đang kéo): dùng hình con trỏ của
+        // compositor, không giữ hình app đặt lần trước (ví dụ con trỏ chữ I).
+        if under.is_none() || self.grab_cursor.is_some() {
+            self.cursor_status = CursorImageStatus::default_named();
+        }
         self.update_cursor();
         let serial = SERIAL_COUNTER.next_serial();
         let pointer = self.seat.get_pointer().expect("chuột");
@@ -335,6 +343,17 @@ impl Comp {
                 let state = event.state();
                 if event.button_code() == BTN_LEFT && self.divider_button(state) {
                     return; // cú bấm dành cho khe, không gửi cho app
+                }
+                // Thanh tiêu đề, nút, mép cửa sổ tự do. Không app nào đang nhận chuột ở đó, nên cú bấm
+                // vẫn chuyển tiếp như thường (đi vào thao tác kéo nếu vừa bắt đầu kéo).
+                let on_deco = match state {
+                    ButtonState::Pressed => !pointer.is_grabbed() && self.deco_button(event.button_code(), state, serial),
+                    ButtonState::Released => self.deco_button(event.button_code(), state, serial),
+                };
+                if on_deco {
+                    pointer.button(self, &ButtonEvent { button: event.button_code(), state, serial, time: event.time_msec() });
+                    pointer.frame(self);
+                    return;
                 }
                 // Phím chính + kéo ở Desktop 3. Cú bấm vẫn đi qua thao tác kéo vừa bắt đầu (không
                 // app nào nhận); thả nút thì thao tác kéo tự kết thúc.
