@@ -1,0 +1,25 @@
+#!/bin/sh
+# Phiên desktop linux-distro: đặt biến môi trường rồi chạy compositor thẳng trên phần cứng.
+# Màn hình đăng nhập (SDDM, GDM…) gọi script này qua /usr/share/wayland-sessions/linux-distro.desktop.
+# Chạy tay từ TTY cũng được: đăng nhập ở TTY rồi gõ `linux-distro-session`.
+
+export XDG_CURRENT_DESKTOP=linux-distro
+export XDG_SESSION_DESKTOP=linux-distro
+export XDG_SESSION_TYPE=wayland
+
+# App ưu tiên chạy Wayland gốc.
+export MOZ_ENABLE_WAYLAND=1
+export QT_QPA_PLATFORM="wayland;xcb"
+export SDL_VIDEODRIVER="wayland,x11"
+export _JAVA_AWT_WM_NONREPARENTING=1
+export ELECTRON_OZONE_PLATFORM_HINT=auto
+
+# Gõ tiếng Việt: fcitx5 chạy qua input-method của compositor; app X11 cần XMODIFIERS.
+export XMODIFIERS=@im=fcitx
+
+log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/linux-distro"
+mkdir -p "$log_dir"
+# Giữ log của lần chạy trước để xem lỗi nếu phiên vừa rồi bị sập.
+[ -f "$log_dir/session.log" ] && mv -f "$log_dir/session.log" "$log_dir/session.log.old"
+
+exec linux-distro --backend udev "$@" >"$log_dir/session.log" 2>&1

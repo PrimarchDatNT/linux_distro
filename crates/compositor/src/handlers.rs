@@ -10,6 +10,14 @@ use smithay::input::pointer::Focus;
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
 use smithay::delegate_xdg_decoration;
+use smithay::backend::allocator::dmabuf::Dmabuf;
+use smithay::desktop::PopupManager;
+use smithay::utils::{Logical, Rectangle};
+use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier};
+use smithay::wayland::input_method::{InputMethodHandler, PopupSurface as ImePopupSurface};
+use smithay::{
+    delegate_dmabuf, delegate_input_method_manager, delegate_text_input_manager, delegate_viewporter,
+};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_output;
 use smithay::wayland::shell::wlr_layer::{
@@ -326,7 +334,9 @@ impl SeatHandler for Comp {
         &mut self.seat_state
     }
 
-    fn cursor_image(&mut self, _seat: &Seat<Self>, _image: smithay::input::pointer::CursorImageStatus) {}
+    fn cursor_image(&mut self, _seat: &Seat<Self>, image: smithay::input::pointer::CursorImageStatus) {
+        self.cursor_status = image;
+    }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
         let dh = &self.display_handle;
@@ -354,3 +364,51 @@ delegate_data_device!(Comp);
 
 impl OutputHandler for Comp {}
 delegate_output!(Comp);
+
+// ----- dmabuf: app gửi ảnh nằm sẵn trên GPU (chỉ khi chạy trên phần cứng) -----
+
+impl DmabufHandler for Comp {
+    fn dmabuf_state(&mut self) -> &mut DmabufState {
+        &mut self.dmabuf.as_mut().expect("chỉ có global dmabuf khi chạy trên phần cứng").0
+    }
+
+    fn dmabuf_imported(&mut self, _global: &DmabufGlobal, dmabuf: Dmabuf, notifier: ImportNotifier) {
+        if self.udev.as_mut().is_some_and(|u| u.import_dmabuf(&dmabuf)) {
+            let _ = notifier.successful::<Comp>();
+        } else {
+            notifier.failed();
+        }
+    }
+}
+
+delegate_dmabuf!(Comp);
+
+// ----- gõ tiếng Việt: text-input (app) và input-method (bộ gõ như fcitx5) -----
+
+impl InputMethodHandler for Comp {
+    fn new_popup(&mut self, surface: ImePopupSurface) {
+        if let Err(e) = self.popups.track_popup(PopupKind::from(surface)) {
+            eprintln!("Không hiện được cửa sổ gợi ý của bộ gõ: {e}");
+        }
+    }
+
+    fn popup_repositioned(&mut self, _surface: ImePopupSurface) {}
+
+    fn dismiss_popup(&mut self, surface: ImePopupSurface) {
+        if let Some(parent) = surface.get_parent().map(|p| p.surface.clone()) {
+            let _ = PopupManager::dismiss_popup(&parent, &PopupKind::from(surface));
+        }
+    }
+
+    fn parent_geometry(&self, parent: &WlSurface) -> Rectangle<i32, Logical> {
+        self.desks
+            .id_of(parent)
+            .and_then(|id| self.desks.window(id))
+            .and_then(|w| self.space.element_geometry(w))
+            .unwrap_or_default()
+    }
+}
+
+delegate_input_method_manager!(Comp);
+delegate_text_input_manager!(Comp);
+delegate_viewporter!(Comp);

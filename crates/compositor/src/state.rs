@@ -24,6 +24,11 @@ use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::shell::wlr_layer::{Layer, WlrLayerShellState};
 use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
+use smithay::input::pointer::CursorImageStatus;
+use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
+use smithay::wayland::input_method::InputMethodManagerState;
+use smithay::wayland::text_input::TextInputManagerState;
+use smithay::wayland::viewporter::ViewporterState;
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::socket::ListeningSocketSource;
 
@@ -94,6 +99,13 @@ pub struct Comp {
     /// Cú bấm vừa rồi do compositor dùng (bấm vào khe), nên lần thả nút cũng không gửi cho app.
     pub swallow_release: bool,
     divider_line: SolidColorBuffer,
+
+    /// Hình con trỏ app đang yêu cầu (backend phần cứng tự vẽ con trỏ theo đây).
+    pub cursor_status: CursorImageStatus,
+    /// Backend phần cứng, khi chạy thẳng trên màn hình thật.
+    pub udev: Option<crate::udev::UdevData>,
+    /// Cho app gửi ảnh nằm sẵn trên GPU (chỉ có khi chạy trên phần cứng).
+    pub dmabuf: Option<(DmabufState, DmabufGlobal)>,
 }
 
 impl Comp {
@@ -107,6 +119,12 @@ impl Comp {
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&dh);
         let mut seat_state = SeatState::new();
         let data_device_state = DataDeviceState::new::<Self>(&dh);
+
+        // Gõ tiếng Việt: bộ gõ (fcitx5) nói chuyện qua input-method, app nhận chữ qua text-input.
+        TextInputManagerState::new::<Self>(&dh);
+        InputMethodManagerState::new::<Self, _>(&dh, |_client| true);
+        // xwayland-satellite và nhiều app cần viewporter để co giãn ảnh.
+        ViewporterState::new::<Self>(&dh);
 
         let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "seat0");
         // Bàn phím và chuột luôn có. Compositor thật trên phần cứng sẽ theo dõi thiết bị cắm/rút.
@@ -141,7 +159,25 @@ impl Comp {
             last_divider_click: None,
             swallow_release: false,
             divider_line: SolidColorBuffer::new((3, 3), ACCENT),
+            cursor_status: CursorImageStatus::default_named(),
+            udev: None,
+            dmabuf: None,
         }
+    }
+
+    /// Giữ con trỏ trong phạm vi các màn hình (khi chuột di chuyển tương đối, trên phần cứng).
+    pub fn clamp_to_outputs(&self, pos: Point<f64, Logical>) -> Point<f64, Logical> {
+        let geos: Vec<Rectangle32> = self.space.outputs().filter_map(|o| self.space.output_geometry(o)).collect();
+        if geos.is_empty() {
+            return pos;
+        }
+        let max_x = geos.iter().map(|g| g.loc.x + g.size.w).max().unwrap_or(0) as f64;
+        let x = pos.x.clamp(0.0, (max_x - 1.0).max(0.0));
+        let max_y = geos
+            .iter()
+            .find(|g| (g.loc.x as f64..(g.loc.x + g.size.w) as f64).contains(&x))
+            .map_or(geos[0].size.h, |g| g.loc.y + g.size.h) as f64;
+        (x, pos.y.clamp(0.0, (max_y - 1.0).max(0.0))).into()
     }
 
     /// Khe dưới con trỏ, chỉ có ở Desktop 2. Vùng bắt rộng hơn khe 2 px mỗi bên cho dễ trúng.

@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 use layout::{Dir, Direction, Policy};
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent, KeyState,
-    KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+    KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
 };
+use smithay::backend::session::Session;
 use smithay::input::keyboard::{FilterResult, Keysym, keysyms};
 use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
@@ -26,6 +27,8 @@ pub enum Action {
     Equalize,
     TogglePolicy,
     Quit,
+    /// Ctrl+Alt+F1…F12: chuyển sang TTY khác (chỉ khi chạy trên phần cứng).
+    VtSwitch(i32),
 }
 
 /// Phím tắt, khi đang giữ phím chính (Alt hoặc Super):
@@ -62,7 +65,7 @@ pub fn spawn_terminal() {
     let candidates = std::env::var("TERMINAL")
         .ok()
         .into_iter()
-        .chain(["foot", "alacritty", "kitty", "weston-terminal"].map(String::from));
+        .chain(["ghostty", "foot", "alacritty", "kitty", "konsole", "weston-terminal"].map(String::from));
     for cmd in candidates {
         if std::process::Command::new(&cmd).spawn().is_ok() {
             return;
@@ -161,6 +164,14 @@ impl Comp {
                 };
             }
             Action::Quit => self.loop_signal.stop(),
+            Action::VtSwitch(vt) => {
+                if let Some(udev) = self.udev.as_mut() {
+                    if let Err(e) = udev.session.change_vt(vt) {
+                        eprintln!("Không chuyển được sang TTY {vt}: {e}");
+                    }
+                }
+                return;
+            }
         }
         self.arrange();
     }
@@ -180,11 +191,25 @@ impl Comp {
                     serial,
                     time,
                     |_, mods, handle| {
+                        if !pressed {
+                            return FilterResult::Forward;
+                        }
+                        let sym = handle.modified_sym().raw();
+                        // Ctrl+Alt+F1…F12 cho ra các keysym XF86Switch_VT_1…12.
+                        if (keysyms::KEY_XF86Switch_VT_1..=keysyms::KEY_XF86Switch_VT_12).contains(&sym) {
+                            return FilterResult::Intercept(Action::VtSwitch(
+                                (sym - keysyms::KEY_XF86Switch_VT_1 + 1) as i32,
+                            ));
+                        }
+                        // Lối thoát khẩn cấp, dùng được kể cả khi phím chính bị cấu hình sai.
+                        if mods.ctrl && mods.alt && sym == keysyms::KEY_BackSpace {
+                            return FilterResult::Intercept(Action::Quit);
+                        }
                         let held = match mod_key {
                             Mod::Alt => mods.alt,
                             Mod::Super => mods.logo,
                         };
-                        if !pressed || !held {
+                        if !held {
                             return FilterResult::Forward;
                         }
                         match binding(handle.raw_latin_sym_or_raw_current_sym(), mods.shift) {
@@ -197,7 +222,12 @@ impl Comp {
                     self.run_action(a);
                 }
             }
-            InputEvent::PointerMotion { .. } => {}
+            InputEvent::PointerMotion { event, .. } => {
+                // Chuột thật (libinput) báo độ dời; cộng dồn và giữ trong phạm vi màn hình.
+                let current = self.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
+                let pos = self.clamp_to_outputs(current + event.delta());
+                self.pointer_moved(pos, event.time_msec());
+            }
             InputEvent::PointerMotionAbsolute { event, .. } => {
                 let out = self.output_rect();
                 let pos = event.position_transformed(out.size) + out.loc.to_f64();

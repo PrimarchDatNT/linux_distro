@@ -9,5 +9,21 @@ edition.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 layout.workspace = true
 ipc = { path = "../ipc" }
-smithay = { version = "0.7.0", default-features = false, features = ["backend_winit", "wayland_frontend", "desktop"] }
+smithay = { version = "0.7.0", default-features = false, features = [
+    "desktop",
+    "wayland_frontend",
+    # Chạy lồng trong một cửa sổ, để phát triển.
+    "backend_winit",
+    # Chạy thẳng trên phần cứng: màn hình (DRM/KMS + GBM), bàn phím chuột (libinput),
+    # phiên đăng nhập (libseat), dò thiết bị (udev), vẽ bằng OpenGL ES.
+    "backend_drm",
+    "backend_gbm",
+    "backend_egl",
+    "backend_libinput",
+    "backend_udev",
+    "backend_session_libseat",
+    "renderer_gl",
+] }
+smithay-drm-extras = { version = "0.1.0", default-features = false }
+xcursor = "0.3.11"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }

@@ -1,30 +1,91 @@
-//! Compositor Wayland của distro, tự viết trên Smithay (khung lấy từ ví dụ smallvil của Smithay).
+//! Compositor Wayland của distro, tự viết trên Smithay.
 //!
-//! - Chạy lồng trong một cửa sổ (backend winit) trên một desktop Linux có sẵn, để phát triển.
+//! - Hai backend: chạy lồng trong một cửa sổ (winit, để phát triển) hoặc chạy thẳng trên phần
+//!   cứng (udev: DRM/KMS, libinput, libseat) như một desktop thật.
 //! - Hai desktop xếp cửa sổ bằng crate `layout`: Desktop 1 mỗi cửa sổ toàn màn hình (tab),
-//!   Desktop 2 tự chia ô.
-//! - Hỗ trợ layer-shell: thanh bar (crate `bar`) giữ riêng một dải trên cùng, cửa sổ xếp vào
-//!   phần còn lại. Bar nhận danh sách cửa sổ và gửi lệnh qua IPC (crate `ipc`).
-//!
-//! Chạy trên Linux:
+//!   Desktop 2 tự chia ô, kéo khe để đổi tỉ lệ.
+//! - Layer-shell cho thanh bar (crate `bar`), IPC cho bar (crate `ipc`), menu của app,
+//!   gõ tiếng Việt qua input-method (fcitx5), app X11 qua xwayland-satellite.
 //!
 //! ```sh
-//! cargo build -p bar && cargo run -p compositor   # compositor tự mở bar nằm cạnh nó
-//! cargo run -p compositor -- --mod super          # dùng phím Super thay cho Alt
-//! cargo run -p compositor -- --no-bar -c foot     # không mở bar, mở sẵn foot
+//! linux-distro                      # đang ở trong một desktop khác: chạy lồng; ở TTY: chạy thật
+//! linux-distro --backend udev       # ép chạy trên phần cứng (thường do linux-distro-session gọi)
+//! linux-distro --backend winit      # ép chạy lồng
+//! linux-distro --mod alt|super      # phím chính cho phím tắt
+//! linux-distro --no-bar -c foot     # không mở thanh bar, mở sẵn foot
 //! ```
 
+mod cursor;
 mod desks;
 mod handlers;
 mod input;
 mod ipc_server;
 mod state;
+mod udev;
 mod winit;
 
 #[cfg(target_os = "linux")]
 pub struct LoopData {
     pub state: state::Comp,
     pub display_handle: smithay::reexports::wayland_server::DisplayHandle,
+}
+
+#[cfg(target_os = "linux")]
+fn find_in_path(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+#[cfg(target_os = "linux")]
+fn spawn(cmd: &std::path::Path, args: &[&str]) {
+    if let Err(e) = std::process::Command::new(cmd).args(args).spawn() {
+        eprintln!("Không chạy được {}: {e}", cmd.display());
+    }
+}
+
+/// App X11 chạy qua xwayland-satellite (nếu máy có cài), trên một số DISPLAY còn trống.
+#[cfg(target_os = "linux")]
+fn start_xwayland_satellite() {
+    let Some(bin) = find_in_path("xwayland-satellite") else {
+        // Không để app X11 lọt sang X server của desktop bên ngoài (khi chạy lồng).
+        unsafe { std::env::remove_var("DISPLAY") };
+        eprintln!("Không có xwayland-satellite: app X11 sẽ không chạy được.");
+        return;
+    };
+    let free = |n: &u32| {
+        !std::path::Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
+            && !std::path::Path::new(&format!("/tmp/.X{n}-lock")).exists()
+    };
+    let n = (1..64).find(free).unwrap_or(1);
+    let display = format!(":{n}");
+    match std::process::Command::new(&bin).arg(&display).spawn() {
+        // An toàn: chương trình vẫn chỉ có một luồng.
+        Ok(_) => unsafe { std::env::set_var("DISPLAY", &display) },
+        Err(e) => eprintln!("Không chạy được xwayland-satellite: {e}"),
+    }
+}
+
+/// Chạy các lệnh trong ~/.config/linux-distro/autostart (mỗi dòng một lệnh). Không có file đó
+/// thì mở bộ gõ fcitx5 nếu máy có cài.
+#[cfg(target_os = "linux")]
+fn autostart() {
+    use std::path::PathBuf;
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+    let text = config.and_then(|c| std::fs::read_to_string(c.join("linux-distro/autostart")).ok());
+    match text {
+        Some(text) => {
+            for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+                spawn(std::path::Path::new("sh"), &["-c", line]);
+            }
+        }
+        None => {
+            if let Some(fcitx) = find_in_path("fcitx5") {
+                spawn(&fcitx, &["-d"]);
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -39,16 +100,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing_subscriber::fmt().init();
     }
 
-    let mut mod_key = state::Mod::Alt;
+    let nested = std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
+    let mut hardware = !nested;
+    let mut mod_key = None;
     let mut command = None;
-    let mut bar: Option<PathBuf> =
-        std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("bar"))).filter(|p| p.exists());
+    let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from));
+    let mut bar: Option<PathBuf> = exe_dir
+        .as_ref()
+        .map(|d| d.join("linux-distro-bar"))
+        .filter(|p| p.is_file())
+        .or_else(|| find_in_path("linux-distro-bar"))
+        .or_else(|| exe_dir.as_ref().map(|d| d.join("bar")).filter(|p| p.is_file()));
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
+            "--backend" => match args.next().as_deref() {
+                Some("udev") => hardware = true,
+                Some("winit") => hardware = false,
+                other => return Err(format!("--backend cần 'udev' hoặc 'winit', nhận được {other:?}").into()),
+            },
             "--mod" => match args.next().as_deref() {
-                Some("super") => mod_key = state::Mod::Super,
-                Some("alt") => mod_key = state::Mod::Alt,
+                Some("super") => mod_key = Some(state::Mod::Super),
+                Some("alt") => mod_key = Some(state::Mod::Alt),
                 other => return Err(format!("--mod cần 'alt' hoặc 'super', nhận được {other:?}").into()),
             },
             "-c" | "--command" => command = args.next(),
@@ -57,6 +130,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             other => return Err(format!("Không hiểu tham số: {other}").into()),
         }
     }
+    // Chạy lồng thì desktop bên ngoài giữ phím Super, nên mặc định dùng Alt.
+    let mod_key = mod_key.unwrap_or(if hardware { state::Mod::Super } else { state::Mod::Alt });
 
     let mut event_loop: EventLoop<'static, LoopData> = EventLoop::try_new()?;
     let display: Display<state::Comp> = Display::new()?;
@@ -64,25 +139,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut state = state::Comp::new(&mut event_loop, display, mod_key);
 
     let ipc_path = ipc_server::init(&mut event_loop, &mut state)?;
-    // An toàn: lúc này chương trình mới chạy một luồng. Mọi app mở từ đây đều thấy socket IPC.
+    // An toàn: lúc này chương trình mới chạy một luồng. Mọi app mở từ đây đều thấy các biến này.
     unsafe { std::env::set_var(ipc::ENV, &ipc_path) };
 
     let mut data = LoopData { state, display_handle };
-    winit::init_winit(&mut event_loop, &mut data)?;
-
-    match &bar {
-        Some(path) => {
-            if let Err(e) = std::process::Command::new(path).spawn() {
-                eprintln!("Không mở được thanh bar {}: {e}", path.display());
+    if hardware {
+        udev::init_udev(&mut event_loop, &mut data)?;
+        unsafe {
+            std::env::set_var("WAYLAND_DISPLAY", &data.state.socket_name);
+            if std::env::var_os("XDG_CURRENT_DESKTOP").is_none() {
+                std::env::set_var("XDG_CURRENT_DESKTOP", "linux-distro");
             }
         }
-        None => eprintln!("Không mở thanh bar (không tìm thấy file `bar` cạnh compositor, hoặc có --no-bar)."),
+    } else {
+        // init_winit tự đặt WAYLAND_DISPLAY sau khi đã kết nối tới desktop bên ngoài.
+        winit::init_winit(&mut event_loop, &mut data)?;
     }
-    if let Some(cmd) = command {
-        std::process::Command::new(cmd).spawn().ok();
+    eprintln!("Compositor chạy trên WAYLAND_DISPLAY={}", data.state.socket_name.to_string_lossy());
+
+    start_xwayland_satellite();
+    if hardware {
+        // Cho các dịch vụ dbus/systemd (portal, thông báo…) biết phiên Wayland mới.
+        if let Some(bin) = find_in_path("dbus-update-activation-environment") {
+            spawn(&bin, &["--systemd", "WAYLAND_DISPLAY", "DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", ipc::ENV]);
+        }
     }
 
-    event_loop.run(None, &mut data, |_| {})?;
+    match &bar {
+        Some(path) => spawn(path, &[]),
+        None => eprintln!("Không mở thanh bar (không tìm thấy linux-distro-bar, hoặc có --no-bar)."),
+    }
+    if hardware {
+        autostart();
+    }
+    if let Some(cmd) = command {
+        spawn(std::path::Path::new("sh"), &["-c", &cmd]);
+    }
+
+    event_loop.run(None, &mut data, |data| {
+        data.state.space.refresh();
+        data.state.popups.cleanup();
+        let _ = data.display_handle.flush_clients();
+    })?;
     let _ = std::fs::remove_file(&ipc_path);
     Ok(())
 }

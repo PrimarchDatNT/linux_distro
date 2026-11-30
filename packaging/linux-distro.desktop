@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=linux-distro
+Comment=Desktop thử nghiệm: compositor tự viết, hai desktop, thanh bar
+Exec=linux-distro-session
+Type=Application
+DesktopNames=linux-distro

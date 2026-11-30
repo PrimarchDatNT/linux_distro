@@ -1,0 +1,36 @@
+# Dựng gói pacman x86_64 cho Arch/CachyOS trên một máy Arch sạch, mỗi lần đẩy lên main.
+# Gói nằm ở mục Artifacts của lần chạy; tải về rồi cài bằng `sudo pacman -U <file>.pkg.tar.zst`.
+name: Dựng gói Arch
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Cài công cụ và thư viện
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git rust pkgconf \
+            libinput libxkbcommon libdrm mesa libglvnd seatd systemd-libs wayland
+
+      - name: Lấy mã nguồn
+        uses: actions/checkout@v4
+
+      - name: Dựng gói (biên dịch, chạy test, đóng gói)
+        run: |
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          cd packaging/arch
+          # Thư viện đã cài ở bước trên; font và các gói chỉ cần lúc chạy thì bỏ qua khi dựng.
+          sudo -u builder makepkg --nodeps --noconfirm
+
+      - name: Đưa gói lên mục Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-distro-desktop-x86_64
+          path: packaging/arch/*.pkg.tar.zst
+          if-no-files-found: error

@@ -28,6 +28,49 @@ crates/
 prototype/  Bản mô phỏng HTML ban đầu, mở bằng trình duyệt.
 ```
 
+## Cài lên CachyOS / Arch để thử
+
+Cài xong, màn hình đăng nhập có thêm phiên **linux-distro**. Hệ thống đang có giữ nguyên, muốn quay
+lại thì đăng xuất và chọn phiên cũ.
+
+**Cách 1: gói dựng sẵn.** Mỗi lần đẩy lên `main`, GitHub Actions dựng gói x86_64 trên một máy Arch
+sạch. Vào tab Actions của repo, mở lần chạy mới nhất, tải `linux-distro-desktop-x86_64` ở mục
+Artifacts (hoặc `gh run download -n linux-distro-desktop-x86_64`), giải nén rồi:
+
+```sh
+sudo pacman -U linux-distro-desktop-*.pkg.tar.zst
+```
+
+**Cách 2: tự dựng trên máy.**
+
+```sh
+git clone https://github.com/PrimarchDatNT/linux_distro.git
+cd linux_distro/packaging/arch
+makepkg -si
+```
+
+Nên cài thêm: `foot` (terminal), `xwayland-satellite` (app X11), `fcitx5 fcitx5-unikey` hoặc
+`fcitx5-bamboo` (gõ tiếng Việt), `adwaita-cursors` (con trỏ).
+
+**Khi đang trong phiên:**
+
+| Phím | Việc |
+|---|---|
+| `Super+Enter` | Mở terminal |
+| `Super+1` / `Super+2` | Desktop 1 / Desktop 2 |
+| `Super+W` | Đóng cửa sổ |
+| `Super+M` | Chuyển cửa sổ sang desktop kia |
+| `Super+mũi tên` | Chuyển tab (Desktop 1) hoặc chuyển ô (Desktop 2) |
+| `Super+Shift+E` hoặc `Ctrl+Alt+Backspace` | Thoát phiên |
+| `Ctrl+Alt+F2`… | Sang TTY khác (khi bị kẹt) |
+
+Log của phiên nằm ở `~/.local/state/linux-distro/session.log` (lần trước: `session.log.old`).
+Tự khởi động app: mỗi dòng một lệnh trong `~/.config/linux-distro/autostart`; không có file này
+thì phiên tự mở `fcitx5` nếu máy có cài.
+
+Hạn chế hiện tại: chỉ dùng GPU chính; màn hình thứ hai đặt bên phải nhưng desktop chỉ nằm trên màn
+hình đầu; chưa có chỉnh tỉ lệ (HiDPI), khoá màn hình, chia sẻ màn hình, khay hệ thống.
+
 ## Compositor
 
 Compositor là phần quản lý cửa sổ thật: nhận cửa sổ từ app, quyết định vị trí và kích thước,
@@ -36,7 +79,10 @@ code của niri.
 
 Đã có:
 
-- Chạy lồng trong một cửa sổ (backend winit) trên một desktop Linux có sẵn.
+- Hai backend: chạy lồng trong một cửa sổ (winit) để phát triển, hoặc chạy thẳng trên phần cứng
+  (udev: DRM/KMS, libinput, libseat) như một desktop thật, tự vẽ con trỏ theo theme xcursor.
+- Gõ tiếng Việt qua input-method/text-input (fcitx5); app X11 qua xwayland-satellite; app vẽ bằng
+  GPU qua dmabuf.
 - Desktop 1 và Desktop 2 xếp cửa sổ bằng `layout::Tabs` và `layout::TileTree`, cùng luật với shell.
 - Báo app biết nó đang được xếp sát cạnh (tiled) để app bỏ bóng đổ, bo góc.
 - Bấm chuột vào cửa sổ để chọn.
@@ -82,9 +128,8 @@ Các mốc tiếp theo:
 
 1. ~~Thanh bar thật (layer-shell)~~ và ~~kênh IPC compositor ↔ bar~~: đã làm.
 2. ~~Kéo khe chỉnh tỉ lệ, popup grab, xdg-decoration~~: đã làm.
-3. **Chạy thẳng trên phần cứng**: backend udev/DRM, libinput, libseat, nhiều màn hình.
-4. **Gõ tiếng Việt**: text-input-v3 và input-method-v2 cho fcitx5.
-5. **App X11** qua XWayland.
+3. ~~Chạy thẳng trên phần cứng, gõ tiếng Việt, app X11, đóng gói~~: đã làm (chưa thử trên máy thật).
+4. **Tiếp theo**: HiDPI, khoá màn hình, chia sẻ màn hình (portal), desktop trên nhiều màn hình.
 
 ## Chạy
 
