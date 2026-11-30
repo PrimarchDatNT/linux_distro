@@ -34,13 +34,22 @@ limactl copy ld:/home/$USER.guest/ld-test/thu.png /tmp/thu.png
 limactl shell ld -- $T log                # nhật ký của compositor
 ```
 
+**Tự tay thử trên Mac.** Bật màn hình cho máy ảo (một lần):
+`limactl stop ld && limactl edit ld --set '.video.display = "vz"' && limactl start ld`. Trên Mac hiện
+cửa sổ "Lima: ld" là màn hình của máy ảo. Chạy `limactl shell ld -- $T desktop`: compositor chạy
+thật trên màn hình đó (DRM/KMS, libinput, logind; như phiên đăng nhập trên máy thật), bấm vào cửa sổ
+để dùng chuột và bàn phím, phím chính là Option (Alt). Sửa code xong thì `$T build` rồi `$T desktop`
+để chạy bản mới; `$T desktop stop` trả lại màn hình đăng nhập. `limactl screenshot ld -o anh.png`
+chụp màn hình máy ảo.
+
 Màn khoá kiểm tra mật khẩu thật qua PAM: đặt một mật khẩu thử cho người dùng trong máy ảo
 (`echo "$USER:matkhauthu" | sudo chpasswd`), rồi `key alt+l`, `type matkhauthu`, `key Return`.
 
 ## Giới hạn
 
-- Máy ảo không có GPU hay màn hình thật: chỉ thử được backend chạy lồng (winit). Phần chạy thẳng
-  trên phần cứng (DRM/KMS, libinput, chuyển TTY, NVIDIA) vẫn phải thử trên máy thật.
+- Máy ảo không có GPU thật (vẽ bằng CPU). Với `desktop`, đường chạy trên phần cứng (DRM/KMS,
+  libinput, logind) được thử trên card màn hình ảo; card thật (NVIDIA, AMD, Intel), nhiều màn
+  hình, chuyển TTY vẫn phải thử trên máy thật.
 - Máy ảo là ARM (aarch64), gói pacman là x86_64: hai bản dựng riêng, cùng mã nguồn.
 - wtype không dùng được (nó tự tạo bảng phím riêng nên compositor lồng hiểu sai phím); lệnh con
   trỏ của sway cũng không (sway không màn hình không có thiết bị chuột). Vì thế mới có `vkbd`.

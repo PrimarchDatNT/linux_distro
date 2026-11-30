@@ -13,6 +13,9 @@
 #   t.sh dblclick X Y                           bấm đúp
 #   t.sh shot [tên]                             chụp màn hình → ~/ld-test/<tên>.png
 #   t.sh log [số dòng] | state | alive | stop
+#   t.sh desktop [stop]                         chạy thật trên màn hình của máy ảo (tty1, cần
+#                                               video.display của Lima), stop: trả lại màn hình
+#                                               đăng nhập
 set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 D=$HOME/ld-test
@@ -134,8 +137,43 @@ stop)
     pkill -f "vkbd daemon"
     pkill -x sway
     ;;
+desktop)
+    # Phiên thật trên tty1 của máy ảo: đăng nhập qua PAM như người dùng, compositor điều khiển màn
+    # hình (DRM/KMS) và bàn phím, chuột (libinput) qua logind. Xem trong cửa sổ "Lima: …" trên Mac.
+    if [ "${1:-}" = "stop" ]; then
+        sudo systemctl stop ld-desktop
+        sudo systemctl start getty@tty1
+        exit 0
+    fi
+    sudo tee /etc/systemd/system/ld-desktop.service > /dev/null <<EOF
+[Unit]
+Description=linux-distro trên màn hình của máy ảo (tty1)
+After=systemd-user-sessions.service
+Conflicts=getty@tty1.service
+
+[Service]
+User=$(id -un)
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+UtmpIdentifier=tty1
+UtmpMode=user
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+WorkingDirectory=$HOME
+Environment=XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=linux-distro RUST_LOG=warn RUST_BACKTRACE=1
+ExecStart=$BIN/compositor --backend udev --mod alt
+EOF
+    sudo systemctl daemon-reload
+    sudo systemctl stop ld-session 2>/dev/null
+    sudo systemctl restart ld-desktop
+    sleep 3
+    systemctl is-active ld-desktop && journalctl -u ld-desktop --no-pager -o cat -n 6 | grep -v '^$'
+    ;;
 *)
-    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
