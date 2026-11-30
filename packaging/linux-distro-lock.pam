@@ -1,0 +1,6 @@
+#
+# PAM cho màn hình khoá linux-distro-lock. Mặc định dùng đúng cấu hình đăng nhập của máy
+# (/etc/pam.d/login), giống swaylock.
+#
+
+auth include login

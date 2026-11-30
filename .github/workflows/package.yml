@@ -15,7 +15,7 @@ jobs:
       - name: Cài công cụ và thư viện
         run: |
           pacman -Syu --noconfirm --needed base-devel git rust pkgconf \
-            libinput libxkbcommon libdrm mesa libglvnd seatd systemd-libs wayland
+            libinput libxkbcommon libdrm mesa libglvnd seatd systemd-libs wayland pam
 
       - name: Lấy mã nguồn
         uses: actions/checkout@v4

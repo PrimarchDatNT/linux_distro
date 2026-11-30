@@ -24,6 +24,8 @@ crates/
             sổ bằng crate layout, hỗ trợ layer-shell. Chỉ chạy trên Linux.
   bar/      Thanh bar thật: client layer-shell (smithay-client-toolkit), tự vẽ bằng CPU với
             textrender. `bar --preview anh.png` xuất ảnh xem trước, chạy được cả trên macOS.
+  lock/     Màn hình khoá (`linux-distro-lock`): client ext-session-lock, kiểm tra mật khẩu qua
+            PAM, tự vẽ bằng textrender. `lock --preview anh.png` chạy được cả trên macOS.
   ipc/      Giao thức compositor ↔ bar: mỗi dòng một tin JSON qua Unix socket.
 prototype/  Bản mô phỏng HTML ban đầu, mở bằng trình duyệt.
 ```
@@ -57,6 +59,10 @@ chạy lồng trong một cửa sổ (phím chính là Alt), không đụng gì 
 và chọn phiên linux-distro. Cũng có thể thử phiên thật từ TTY: `Ctrl+Alt+F3`, đăng nhập, gõ
 `linux-distro-session`.
 
+**Thử khoá màn hình an toàn:** chạy `linux-distro-lock --check` trong terminal, gõ mật khẩu. Ra
+"Đúng mật khẩu" thì màn khoá chắc chắn mở được. Sau đó thử khoá trong bản chạy lồng (`Alt+L`): có
+kẹt thì chỉ cần đóng cửa sổ đó.
+
 **Card NVIDIA (driver độc quyền):** cần bật kernel mode setting, `nvidia-drm.modeset=1` (CachyOS
 thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/modeset`, phải ra `Y`).
 
@@ -69,15 +75,38 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 | `Super+W` | Đóng cửa sổ |
 | `Super+M` | Chuyển cửa sổ sang desktop kia |
 | `Super+mũi tên` | Chuyển tab (Desktop 1) hoặc chuyển ô (Desktop 2) |
-| `Super+Shift+E` hoặc `Ctrl+Alt+Backspace` | Thoát phiên |
-| `Ctrl+Alt+F2`… | Sang TTY khác (khi bị kẹt) |
+| `Super+L` | Khoá màn hình |
+| `Super+Ctrl+=` / `Super+Ctrl+-` / `Super+Ctrl+0` | Phóng to / thu nhỏ / về tỉ lệ mặc định |
+| `Super+Shift+E` hoặc `Ctrl+Alt+Backspace` | Thoát phiên (không dùng được khi đang khoá) |
+| `Ctrl+Alt+F2`… | Sang TTY khác (khi bị kẹt, kể cả lúc đang khoá) |
 
 Log của phiên nằm ở `~/.local/state/linux-distro/session.log` (lần trước: `session.log.old`).
 Tự khởi động app: mỗi dòng một lệnh trong `~/.config/linux-distro/autostart`; không có file này
 thì phiên tự mở `fcitx5` nếu máy có cài.
 
+**Cấu hình** (không bắt buộc), file `~/.config/linux-distro/config`, đọc lúc vào phiên:
+
+```text
+scale = 1.5              # tỉ lệ cho mọi màn hình; "auto" (mặc định) = tự đoán theo cỡ màn hình
+scale.HDMI-A-1 = 1       # riêng một màn hình (tên màn hình có trong session.log)
+lock-after = 10          # khoá sau chừng này phút không dùng; 0 = không tự khoá
+lock-command = swaylock  # dùng chương trình khoá khác thay cho linux-distro-lock
+```
+
+**Màn hình tỉ lệ cao (HiDPI).** Lúc cắm màn hình, compositor tính mật độ điểm ảnh từ cỡ (mm) và độ
+phân giải rồi chọn tỉ lệ theo bậc 0,25 (ví dụ laptop 14" 2880×1800 → 1,75; 13,3" Full HD → 1,25;
+màn 27" 2K → 1). Tỉ lệ đã chọn ghi trong session.log; chưa vừa mắt thì chỉnh bằng phím
+`Super+Ctrl+=`/`-` rồi ghi vào file cấu hình. App mới (GTK4, Qt6, Firefox, Chromium, foot) vẽ sắc nét
+ở cả tỉ lệ lẻ; app cũ vẽ ở tỉ lệ nguyên lớn hơn rồi được thu nhỏ. Thanh bar và màn khoá luôn nét.
+
+**Khoá màn hình.** `Super+L`, nút ổ khoá cạnh đồng hồ, hoặc tự khoá sau 10 phút không dùng (trừ khi
+app đang hiện xin giữ màn hình, như trình xem video). Gõ mật khẩu đăng nhập rồi Enter; `Esc` xoá
+những gì đã gõ. Màn khoá kiểm tra mật khẩu qua PAM (`/etc/pam.d/linux-distro-lock`, giống swaylock).
+Lúc khoá, compositor không vẽ gì của app và không gửi phím chuột cho app; chương trình khoá có chết
+thì màn hình vẫn che, bấm một phím bất kỳ để mở lại nó.
+
 Hạn chế hiện tại: chỉ dùng GPU chính; màn hình thứ hai đặt bên phải nhưng desktop chỉ nằm trên màn
-hình đầu; chưa có chỉnh tỉ lệ (HiDPI), khoá màn hình, chia sẻ màn hình, khay hệ thống.
+hình đầu; chưa tự khoá trước khi máy ngủ (gập máy); chưa có chia sẻ màn hình, khay hệ thống.
 
 ## Compositor
 
@@ -107,6 +136,12 @@ code của niri.
   vào biến `LINUX_DISTRO_SOCKET`, gửi danh sách cửa sổ mỗi khi có thay đổi (mở, đóng, đổi tiêu đề,
   đổi desktop) và nhận lệnh từ bar: chuyển desktop, chọn cửa sổ, đóng cửa sổ, mở terminal.
 - Tự mở thanh bar nằm cạnh file chạy của compositor.
+- HiDPI: tỉ lệ tự đoán theo cỡ màn hình hoặc đặt trong cấu hình, đổi được lúc đang chạy; báo cho app
+  qua fractional-scale (tỉ lệ lẻ) và preferred_buffer_scale (tỉ lệ nguyên); con trỏ và vạch trên
+  khe vẽ đúng cỡ ở mọi tỉ lệ.
+- Khoá màn hình qua ext-session-lock: chỉ báo "đã khoá" khi mọi màn hình đã hiện khung che kín; chỉ
+  chương trình đang giữ khoá mới mở được (chương trình khác xin mở hộ hoặc xin hiện màn khoá giả thì
+  bị ngắt kết nối); tự khoá khi không dùng máy, tôn trọng idle-inhibit.
 
 Chạy trên Linux (cần một phiên desktop đồ hoạ, và một terminal Wayland như foot hoặc alacritty):
 
@@ -122,14 +157,15 @@ bấm `+` để mở terminal.
 
 Phím tắt (giữ phím chính): `1`/`2` chuyển desktop, `Enter` mở terminal, `W`/`Q` đóng cửa sổ,
 `M` chuyển cửa sổ sang desktop kia, mũi tên chuyển tab hoặc chuyển ô, `R` chia đều, `P` đổi kiểu
-chia, `Shift+E` thoát.
+chia, `L` khoá màn hình, `Ctrl+=`/`Ctrl+-`/`Ctrl+0` đổi tỉ lệ, `Shift+E` thoát.
 
 Kiểm tra biên dịch cho Linux ngay trên Mac:
 
 ```sh
 rustup target add aarch64-unknown-linux-gnu
-cargo check -p compositor -p bar --target aarch64-unknown-linux-gnu
-cargo run -p bar -- --preview target/bar.png   # xem bar trông thế nào, không cần Linux
+cargo check -p compositor -p bar -p lock --target aarch64-unknown-linux-gnu
+cargo run -p bar -- --preview target/bar.png --scale 1.5    # xem bar trông thế nào, không cần Linux
+cargo run -p lock -- --preview target/lock.png --state wrong # xem màn khoá
 ```
 
 Các mốc tiếp theo:
@@ -137,7 +173,9 @@ Các mốc tiếp theo:
 1. ~~Thanh bar thật (layer-shell)~~ và ~~kênh IPC compositor ↔ bar~~: đã làm.
 2. ~~Kéo khe chỉnh tỉ lệ, popup grab, xdg-decoration~~: đã làm.
 3. ~~Chạy thẳng trên phần cứng, gõ tiếng Việt, app X11, đóng gói~~: đã làm (chưa thử trên máy thật).
-4. **Tiếp theo**: HiDPI, khoá màn hình, chia sẻ màn hình (portal), desktop trên nhiều màn hình.
+4. ~~HiDPI, khoá màn hình~~: đã làm (chưa thử trên máy thật).
+5. **Tiếp theo**: khoá trước khi máy ngủ (logind), chia sẻ màn hình (portal), desktop trên nhiều
+   màn hình.
 
 ## Chạy
 

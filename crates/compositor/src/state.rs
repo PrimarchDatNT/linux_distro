@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Trạng thái của compositor và việc đặt cửa sổ lên màn hình.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::sync::Arc;
 use std::time::Instant;
@@ -17,7 +17,7 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
-use smithay::utils::{Logical, Physical, Point, Rectangle, SERIAL_COUNTER};
+use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
@@ -26,15 +26,20 @@ use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::input::pointer::CursorImageStatus;
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
+use smithay::wayland::fractional_scale::FractionalScaleManagerState;
+use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
 use smithay::wayland::input_method::InputMethodManagerState;
+use smithay::wayland::session_lock::SessionLockManagerState;
 use smithay::wayland::text_input::TextInputManagerState;
 use smithay::wayland::viewporter::ViewporterState;
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::socket::ListeningSocketSource;
 
 use crate::LoopData;
+use crate::config::Config;
 use crate::desks::{Desk, Desks, Rectangle32, tile_area};
 use crate::ipc_server::Ipc;
+use crate::lock::{Lock, LockCommand};
 
 /// Phím chính cho phím tắt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,8 +87,14 @@ pub struct Comp {
     pub output_manager_state: OutputManagerState,
     pub seat_state: SeatState<Comp>,
     pub data_device_state: DataDeviceState,
+    pub session_lock_state: SessionLockManagerState,
     pub popups: PopupManager,
     pub seat: Seat<Self>,
+
+    pub config: Config,
+    /// Tỉ lệ tự đoán cho từng màn hình (theo tên), dùng khi cấu hình không đặt tỉ lệ.
+    pub auto_scale: HashMap<String, f64>,
+    pub lock: Lock,
 
     pub desks: Desks,
     pub mod_key: Mod,
@@ -109,7 +120,13 @@ pub struct Comp {
 }
 
 impl Comp {
-    pub fn new(event_loop: &mut EventLoop<'static, LoopData>, display: Display<Self>, mod_key: Mod) -> Self {
+    pub fn new(
+        event_loop: &mut EventLoop<'static, LoopData>,
+        display: Display<Self>,
+        mod_key: Mod,
+        config: Config,
+        lock_command: Option<LockCommand>,
+    ) -> Self {
         let dh = display.handle();
         let compositor_state = CompositorState::new::<Self>(&dh);
         let xdg_shell_state = XdgShellState::new::<Self>(&dh);
@@ -123,8 +140,14 @@ impl Comp {
         // Gõ tiếng Việt: bộ gõ (fcitx5) nói chuyện qua input-method, app nhận chữ qua text-input.
         TextInputManagerState::new::<Self>(&dh);
         InputMethodManagerState::new::<Self, _>(&dh, |_client| true);
-        // xwayland-satellite và nhiều app cần viewporter để co giãn ảnh.
+        // xwayland-satellite và nhiều app cần viewporter để co giãn ảnh; app vẽ sắc nét ở tỉ lệ lẻ
+        // (1,25; 1,5…) nhờ fractional-scale cùng viewporter.
         ViewporterState::new::<Self>(&dh);
+        FractionalScaleManagerState::new::<Self>(&dh);
+        // Khoá màn hình (chương trình khoá nào hỗ trợ ext-session-lock cũng dùng được), và cho app
+        // xin giữ màn hình không tự khoá khi đang xem video.
+        let session_lock_state = SessionLockManagerState::new::<Self, _>(&dh, |_client| true);
+        IdleInhibitManagerState::new::<Self>(&dh);
 
         let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "seat0");
         // Bàn phím và chuột luôn có. Compositor thật trên phần cứng sẽ theo dõi thiết bị cắm/rút.
@@ -148,8 +171,12 @@ impl Comp {
             output_manager_state,
             seat_state,
             data_device_state,
+            session_lock_state,
             popups: PopupManager::default(),
             seat,
+            config,
+            auto_scale: HashMap::new(),
+            lock: Lock::new(lock_command),
             desks: Desks::new(),
             mod_key,
             ipc: Ipc::default(),
@@ -227,12 +254,11 @@ impl Comp {
             return Vec::new();
         }
         self.divider_line.update((w.round() as i32, h.round() as i32), ACCENT);
-        // Toạ độ trong màn hình; backend winit có tỉ lệ 1 nên logic = vật lý.
-        let loc = Point::<i32, Physical>::from((
-            (x - out.loc.x as f32).round() as i32,
-            (y - out.loc.y as f32).round() as i32,
-        ));
-        vec![SolidColorRenderElement::from_buffer(&self.divider_line, loc, 1.0, 1.0, Kind::Unspecified)]
+        // Toạ độ trong màn hình, đổi ra pixel thật theo tỉ lệ của màn hình desktop.
+        let scale = self.main_output().map_or(1.0, |o| o.current_scale().fractional_scale());
+        let loc = Point::<f64, Logical>::from(((x - out.loc.x as f32) as f64, (y - out.loc.y as f32) as f64))
+            .to_physical_precise_round(scale);
+        vec![SolidColorRenderElement::from_buffer(&self.divider_line, loc, scale, 1.0, Kind::Unspecified)]
     }
 
     fn init_wayland_listener(display: Display<Comp>, event_loop: &mut EventLoop<'static, LoopData>) -> OsString {
@@ -280,7 +306,11 @@ impl Comp {
     }
 
     /// Bề mặt dưới con trỏ: lớp Overlay/Top (thanh bar) trước, rồi cửa sổ, rồi lớp Bottom/Background.
+    /// Đang khoá thì chỉ có bề mặt của chương trình khoá.
     pub fn surface_under(&self, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
+        if self.lock.active() {
+            return self.lock_surface_under(pos);
+        }
         let output = self.space.outputs().next()?;
         let out_loc = self.output_rect().loc;
         let layers = layer_map_for_output(output);
@@ -306,6 +336,9 @@ impl Comp {
     }
 
     pub fn window_id_under(&self, pos: Point<f64, Logical>) -> Option<WinId> {
+        if self.lock.active() {
+            return None;
+        }
         let (window, _) = self.space.element_under(pos)?;
         self.desks.id_of_window(window)
     }
@@ -349,8 +382,14 @@ impl Comp {
         }
 
         let keyboard = self.seat.get_keyboard().expect("bàn phím");
-        // Menu (popup) đang giữ bàn phím thì để yên, nếu không menu sẽ mất phím và tự đóng.
-        if !keyboard.is_grabbed() {
+        if self.lock.active() {
+            // Đang khoá: bàn phím chỉ đến chương trình khoá.
+            let target = self.lock_focus();
+            if keyboard.current_focus() != target {
+                keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
+            }
+        } else if !keyboard.is_grabbed() {
+            // Menu (popup) đang giữ bàn phím thì để yên, nếu không menu sẽ mất phím và tự đóng.
             let target = focused
                 .and_then(|id| self.desks.window(id))
                 .and_then(|w| w.toplevel())
@@ -359,6 +398,7 @@ impl Comp {
                 keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
             }
         }
+        self.refresh_scales();
         self.broadcast();
     }
 

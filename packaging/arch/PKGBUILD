@@ -3,9 +3,9 @@
 # Sau khi cài: đăng xuất, chọn phiên "linux-distro" ở màn hình đăng nhập.
 
 pkgname=linux-distro-desktop
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
-pkgdesc="Desktop thử nghiệm: compositor Wayland tự viết, hai desktop, thanh bar"
+pkgdesc="Desktop thử nghiệm: compositor Wayland tự viết, hai desktop, thanh bar, màn khoá"
 arch=('x86_64' 'aarch64')
 url="https://github.com/PrimarchDatNT/linux_distro"
 license=('LicenseRef-unspecified')
@@ -18,6 +18,7 @@ depends=(
   'seatd'
   'systemd-libs'
   'wayland'
+  'pam'
   'ttf-roboto-mono-nerd'
 )
 makedepends=('rust' 'pkgconf')
@@ -28,25 +29,28 @@ optdepends=(
   'adwaita-cursors: hình con trỏ'
 )
 options=('!lto')
+backup=('etc/pam.d/linux-distro-lock')
 
 _root() { cd "$startdir/../.."; }
 
 build() {
   _root
   export CARGO_TARGET_DIR="$srcdir/target"
-  cargo build --release --locked -p compositor -p bar
+  cargo build --release --locked -p compositor -p bar -p lock
 }
 
 check() {
   _root
   export CARGO_TARGET_DIR="$srcdir/target"
-  cargo test --release --locked -p layout -p ipc -p textrender
+  cargo test --release --locked -p layout -p ipc -p textrender -p compositor
 }
 
 package() {
   _root
   install -Dm755 "$srcdir/target/release/compositor" "$pkgdir/usr/bin/linux-distro"
   install -Dm755 "$srcdir/target/release/bar" "$pkgdir/usr/bin/linux-distro-bar"
+  install -Dm755 "$srcdir/target/release/lock" "$pkgdir/usr/bin/linux-distro-lock"
+  install -Dm644 packaging/linux-distro-lock.pam "$pkgdir/etc/pam.d/linux-distro-lock"
   install -Dm755 packaging/linux-distro-session "$pkgdir/usr/bin/linux-distro-session"
   install -Dm644 packaging/linux-distro.desktop "$pkgdir/usr/share/wayland-sessions/linux-distro.desktop"
   install -Dm644 README.md "$pkgdir/usr/share/doc/linux-distro/README.md"

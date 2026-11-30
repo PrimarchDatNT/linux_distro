@@ -14,6 +14,7 @@ use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 
 use crate::desks::{Desk, tile_area};
+use crate::output::ScaleStep;
 use crate::state::{Comp, Mod};
 
 /// Việc compositor làm khi bấm phím tắt.
@@ -26,6 +27,10 @@ pub enum Action {
     Arrow(Direction),
     Equalize,
     TogglePolicy,
+    /// Khoá màn hình.
+    Lock,
+    /// Đổi tỉ lệ của màn hình đang có con trỏ.
+    Scale(ScaleStep),
     Quit,
     /// Ctrl+Alt+F1…F12: chuyển sang TTY khác (chỉ khi chạy trên phần cứng).
     VtSwitch(i32),
@@ -42,9 +47,20 @@ pub enum Action {
 /// | Mũi tên | Desktop 1: tab trước/sau. Desktop 2: chuyển ô |
 /// | `R` | Chia đều các ô |
 /// | `P` | Đổi kiểu chia: thông minh / cột chính + phụ |
+/// | `L` | Khoá màn hình |
+/// | `Ctrl+=` `Ctrl+-` `Ctrl+0` | Phóng to / thu nhỏ / về tỉ lệ mặc định (màn hình có con trỏ) |
 /// | `Shift+E` | Thoát compositor |
-fn binding(sym: Option<Keysym>, shift: bool) -> Option<Action> {
-    Some(match sym?.raw() {
+fn binding(sym: Option<Keysym>, shift: bool, ctrl: bool) -> Option<Action> {
+    let sym = sym?.raw();
+    if ctrl {
+        return Some(match sym {
+            keysyms::KEY_equal | keysyms::KEY_plus | keysyms::KEY_KP_Add => Action::Scale(ScaleStep::Up),
+            keysyms::KEY_minus | keysyms::KEY_KP_Subtract => Action::Scale(ScaleStep::Down),
+            keysyms::KEY_0 | keysyms::KEY_KP_0 => Action::Scale(ScaleStep::Reset),
+            _ => return None,
+        });
+    }
+    Some(match sym {
         keysyms::KEY_1 => Action::Desk(Desk::One),
         keysyms::KEY_2 => Action::Desk(Desk::Two),
         keysyms::KEY_Return => Action::Terminal,
@@ -52,6 +68,7 @@ fn binding(sym: Option<Keysym>, shift: bool) -> Option<Action> {
         keysyms::KEY_m => Action::Move,
         keysyms::KEY_r => Action::Equalize,
         keysyms::KEY_p => Action::TogglePolicy,
+        keysyms::KEY_l => Action::Lock,
         keysyms::KEY_e if shift => Action::Quit,
         keysyms::KEY_Left => Action::Arrow(Direction::Left),
         keysyms::KEY_Right => Action::Arrow(Direction::Right),
@@ -83,7 +100,9 @@ impl Comp {
     /// Con trỏ di chuyển tới `pos`. Đang kéo khe thì đổi tỉ lệ ngay; con trỏ trên khe thì app
     /// bên dưới không nhận chuột (để con trỏ hiện hình co giãn).
     fn pointer_moved(&mut self, pos: Point<f64, Logical>, time: u32) {
-        let under = if let Some(drag) = self.drag {
+        let under = if self.lock.active() {
+            self.surface_under(pos)
+        } else if let Some(drag) = self.drag {
             let along = match drag.dir {
                 Dir::Row => pos.x,
                 Dir::Col => pos.y,
@@ -105,9 +124,20 @@ impl Comp {
         pointer.frame(self);
     }
 
+    /// Gửi lại vị trí con trỏ hiện tại, để bề mặt dưới con trỏ (và hình con trỏ) được cập nhật
+    /// sau khi cảnh thay đổi mà chuột không động đậy (khoá, mở khoá).
+    pub fn refresh_pointer_focus(&mut self) {
+        let Some(pointer) = self.seat.get_pointer() else { return };
+        let time = self.start_time.elapsed().as_millis() as u32;
+        self.pointer_moved(pointer.current_location(), time);
+    }
+
     /// Nút trái được bấm hoặc thả. Trả về `true` nếu compositor dùng cú bấm này cho khe:
     /// bấm để bắt đầu kéo, bấm đúp để chia đều hai ô, thả để kết thúc kéo.
     fn divider_button(&mut self, state: ButtonState) -> bool {
+        if self.lock.active() {
+            return false;
+        }
         match state {
             ButtonState::Pressed => {
                 let Some(divider) = self.hover_divider else { return false };
@@ -163,6 +193,14 @@ impl Comp {
                     Policy::MasterStack => Policy::Smart,
                 };
             }
+            Action::Lock => {
+                self.spawn_locker();
+                return;
+            }
+            Action::Scale(step) => {
+                self.change_scale(step); // tự xếp lại mọi thứ
+                return;
+            }
             Action::Quit => self.loop_signal.stop(),
             Action::VtSwitch(vt) => {
                 if let Some(udev) = self.udev.as_mut() {
@@ -177,12 +215,14 @@ impl Comp {
     }
 
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
+        self.note_activity();
         match event {
             InputEvent::Keyboard { event, .. } => {
                 let serial = SERIAL_COUNTER.next_serial();
                 let time = Event::time_msec(&event);
                 let pressed = event.state() == KeyState::Pressed;
                 let mod_key = self.mod_key;
+                let locked = self.lock.active();
                 let keyboard = self.seat.get_keyboard().expect("bàn phím");
                 let action = keyboard.input::<Action, _>(
                     self,
@@ -201,6 +241,10 @@ impl Comp {
                                 (sym - keysyms::KEY_XF86Switch_VT_1 + 1) as i32,
                             ));
                         }
+                        // Đang khoá: mọi phím khác chỉ đến chương trình khoá, phím tắt không chạy.
+                        if locked {
+                            return FilterResult::Forward;
+                        }
                         // Lối thoát khẩn cấp, dùng được kể cả khi phím chính bị cấu hình sai.
                         if mods.ctrl && mods.alt && sym == keysyms::KEY_BackSpace {
                             return FilterResult::Intercept(Action::Quit);
@@ -212,7 +256,7 @@ impl Comp {
                         if !held {
                             return FilterResult::Forward;
                         }
-                        match binding(handle.raw_latin_sym_or_raw_current_sym(), mods.shift) {
+                        match binding(handle.raw_latin_sym_or_raw_current_sym(), mods.shift, mods.ctrl) {
                             Some(a) => FilterResult::Intercept(a),
                             None => FilterResult::Forward,
                         }
@@ -220,6 +264,9 @@ impl Comp {
                 );
                 if let Some(a) = action {
                     self.run_action(a);
+                } else if locked && pressed && !self.lock.owner_alive() {
+                    // Chương trình khoá đã chết, màn hình vẫn che: bấm phím bất kỳ để mở lại nó.
+                    self.spawn_locker();
                 }
             }
             InputEvent::PointerMotion { event, .. } => {
@@ -240,7 +287,7 @@ impl Comp {
                 if event.button_code() == BTN_LEFT && self.divider_button(state) {
                     return; // cú bấm dành cho khe, không gửi cho app
                 }
-                if state == ButtonState::Pressed && !pointer.is_grabbed() {
+                if state == ButtonState::Pressed && !pointer.is_grabbed() && !self.lock.active() {
                     // Bấm vào cửa sổ nào thì chọn cửa sổ đó (đổi ô đang chọn, chuyển bàn phím).
                     if let Some(id) = self.window_id_under(pointer.current_location()) {
                         if self.desks.focused() != Some(id) {

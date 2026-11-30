@@ -1,23 +1,22 @@
 #![cfg(target_os = "linux")]
 //! Backend winit: compositor chạy lồng trong một cửa sổ của desktop Linux đang có, để phát triển
-//! mà không phải đăng xuất. Sau này thêm backend udev/DRM để chạy thẳng trên phần cứng.
-
-use std::time::Duration;
+//! và thử mà không phải đăng xuất. Tỉ lệ lấy theo cửa sổ (desktop bên ngoài đặt tỉ lệ 2 thì bên
+//! trong cũng 2), trừ khi cấu hình có `scale` hoặc `scale.winit`.
 
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::{self, WinitEvent};
-use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
+use smithay::output::{Mode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::calloop::EventLoop;
 use smithay::reexports::winit::window::CursorIcon;
 use smithay::utils::{Rectangle, Transform};
 
 use crate::LoopData;
+use crate::render::{CLEAR, scene_elements};
 use crate::state::{Comp, CursorShape};
 
-/// Màu nền giống hình nền của shell (#1b1c1b).
-const CLEAR: [f32; 4] = [0.106, 0.110, 0.106, 1.0];
+/// Tên màn hình của backend winit (dùng được trong cấu hình: `scale.winit = 1.5`).
+const NAME: &str = "winit";
 
 pub fn init_winit(event_loop: &mut EventLoop<LoopData>, data: &mut LoopData) -> Result<(), Box<dyn std::error::Error>> {
     let display_handle = &mut data.display_handle;
@@ -26,14 +25,16 @@ pub fn init_winit(event_loop: &mut EventLoop<LoopData>, data: &mut LoopData) -> 
     let (mut backend, winit) = winit::init::<GlesRenderer>()?;
     let mode = Mode { size: backend.window_size(), refresh: 60_000 };
     let output = Output::new(
-        "winit".to_string(),
+        NAME.to_string(),
         PhysicalProperties { size: (0, 0).into(), subpixel: Subpixel::Unknown, make: "linux_distro".into(), model: "winit".into() },
     );
     let _global = output.create_global::<Comp>(display_handle);
-    output.change_current_state(Some(mode), Some(Transform::Flipped180), None, Some((0, 0).into()));
+    state.auto_scale.insert(NAME.to_string(), backend.window().scale_factor());
+    let scale = crate::config::normalize_scale(state.preferred_scale(&output));
+    output.change_current_state(Some(mode), Some(Transform::Flipped180), Some(Scale::Fractional(scale)), Some((0, 0).into()));
     output.set_preferred(mode);
     state.space.map_output(&output, (0, 0));
-    state.arrange();
+    state.outputs_changed();
 
     let mut damage_tracker = OutputDamageTracker::from_output(&output);
     let mut applied_cursor = CursorShape::Default;
@@ -46,11 +47,16 @@ pub fn init_winit(event_loop: &mut EventLoop<LoopData>, data: &mut LoopData) -> 
         let display = &mut data.display_handle;
         let state = &mut data.state;
         match event {
-            WinitEvent::Resized { size, .. } => {
+            WinitEvent::Resized { size, scale_factor } => {
                 output.change_current_state(Some(Mode { size, refresh: 60_000 }), None, None, None);
-                // Màn hình đổi cỡ: xếp lại thanh bar (báo bề rộng mới) rồi xếp lại cửa sổ.
-                smithay::desktop::layer_map_for_output(&output).arrange();
-                state.arrange();
+                // Cửa sổ đổi cỡ hoặc chuyển sang màn hình có tỉ lệ khác.
+                state.auto_scale.insert(NAME.to_string(), scale_factor);
+                let scale = state.preferred_scale(&output);
+                if (output.current_scale().fractional_scale() - scale).abs() > 1e-9 {
+                    state.set_output_scale(&output, scale);
+                } else {
+                    state.outputs_changed();
+                }
             }
             WinitEvent::Input(event) => state.process_input_event(event),
             WinitEvent::Redraw => {
@@ -68,26 +74,21 @@ pub fn init_winit(event_loop: &mut EventLoop<LoopData>, data: &mut LoopData) -> 
                 let overlay = state.overlay_elements();
                 {
                     let (renderer, mut framebuffer) = backend.bind().expect("gắn bộ vẽ");
-                    smithay::desktop::space::render_output::<_, SolidColorRenderElement, _, _>(
-                        &output,
-                        renderer,
-                        &mut framebuffer,
-                        1.0,
-                        0,
-                        [&state.space],
-                        &overlay,
-                        &mut damage_tracker,
-                        CLEAR,
-                    )
-                    .expect("vẽ màn hình");
+                    let elements = match scene_elements(renderer, &output, &state.space, &state.lock, overlay) {
+                        Ok(elements) => elements,
+                        Err(e) => {
+                            eprintln!("Không vẽ được: {e}");
+                            return;
+                        }
+                    };
+                    damage_tracker.render_output(renderer, &mut framebuffer, 0, &elements, CLEAR).expect("vẽ màn hình");
                 }
                 backend.submit(Some(&[damage])).expect("đưa khung hình lên");
+                if state.lock.awaiting(&output) {
+                    state.lock_frame_shown(&output);
+                }
 
-                state.space.elements().for_each(|window| {
-                    window.send_frame(&output, state.start_time.elapsed(), Some(Duration::ZERO), |_, _| {
-                        Some(output.clone())
-                    })
-                });
+                state.send_frames(&output);
                 state.space.refresh();
                 state.popups.cleanup();
                 let _ = display.flush_clients();

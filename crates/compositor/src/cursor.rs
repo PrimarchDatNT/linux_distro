@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Hình con trỏ mặc định khi chạy trên phần cứng: lấy từ theme xcursor của máy (biến
-//! `XCURSOR_THEME`, `XCURSOR_SIZE`), không có thì tự vẽ một mũi tên đơn giản.
+//! `XCURSOR_THEME`, `XCURSOR_SIZE`), không có thì tự vẽ một mũi tên đơn giản. Theme thường có
+//! sẵn nhiều cỡ ảnh; màn hình tỉ lệ cao dùng ảnh lớn hơn cho nét.
 
 use std::io::Read;
 
@@ -21,6 +22,11 @@ impl Cursor {
             vec![fallback(size)]
         });
         Self { images, size }
+    }
+
+    /// Cỡ con trỏ tính bằng pixel logic (`XCURSOR_SIZE`, mặc định 24).
+    pub fn size(&self) -> u32 {
+        self.size
     }
 
     /// Ảnh con trỏ gần với cỡ mong muốn nhất (bỏ qua hiệu ứng động của con trỏ).

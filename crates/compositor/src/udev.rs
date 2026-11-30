@@ -17,7 +17,6 @@ use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmNode};
 use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
 use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
 use smithay::backend::renderer::element::memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement};
-use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree};
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -25,11 +24,8 @@ use smithay::backend::renderer::{ImportDma, ImportMemWl};
 use smithay::backend::session::libseat::LibSeatSession;
 use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu};
-use smithay::desktop::layer_map_for_output;
-use smithay::desktop::space::{SpaceRenderElements, space_render_elements};
-use smithay::desktop::Window;
 use smithay::input::pointer::{CursorImageAttributes, CursorImageStatus};
-use smithay::output::{Mode as WlMode, Output, PhysicalProperties};
+use smithay::output::{Mode as WlMode, Output, PhysicalProperties, Scale as OutputScale};
 use smithay::reexports::calloop::EventLoop;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::drm::Device as _;
@@ -37,29 +33,19 @@ use smithay::reexports::drm::control::{ModeTypeFlags, connector, crtc};
 use smithay::reexports::input::Libinput;
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::reexports::wayland_server::backend::GlobalId;
-use smithay::utils::{DeviceFd, IsAlive, Point, Scale, Transform};
+use smithay::utils::{DeviceFd, IsAlive, Logical, Point, Rectangle, Scale, Size, Transform};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::dmabuf::DmabufState;
 use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
 
 use crate::LoopData;
+use crate::config::guess_scale;
 use crate::cursor::Cursor;
+use crate::render::{CLEAR, OutputElement, scene_elements};
 use crate::state::Comp;
-
-smithay::backend::renderer::element::render_elements! {
-    /// Mọi thứ vẽ lên một màn hình: cửa sổ và thanh bar, con trỏ, vạch trên khe.
-    pub OutputElement<=GlesRenderer>;
-    Space = SpaceRenderElements<GlesRenderer, WaylandSurfaceRenderElement<GlesRenderer>>,
-    Pointer = MemoryRenderBufferRenderElement<GlesRenderer>,
-    Surface = WaylandSurfaceRenderElement<GlesRenderer>,
-    Solid = SolidColorRenderElement,
-}
 
 type Allocator = GbmAllocator<DrmDeviceFd>;
 type Exporter = GbmFramebufferExporter<DrmDeviceFd>;
-
-/// Màu nền giống hình nền của shell (#1b1c1b).
-const CLEAR: [f32; 4] = [0.106, 0.110, 0.106, 1.0];
 
 /// Một màn hình đang chạy.
 struct Screen {
@@ -68,6 +54,8 @@ struct Screen {
     drm: DrmOutput<Allocator, Exporter, (), DrmDeviceFd>,
     /// Đã đưa một khung hình lên, đang chờ màn hình làm mới (vblank).
     frame_pending: bool,
+    /// Khung hình đang chờ vblank là khung đã che kín (lúc đang khoá): hiện xong thì báo cho khoá.
+    lock_frame_pending: bool,
 }
 
 pub struct UdevData {
@@ -77,7 +65,8 @@ pub struct UdevData {
     scanner: DrmScanner,
     screens: HashMap<crtc::Handle, Screen>,
     cursor: Cursor,
-    cursor_buffer: Option<MemoryRenderBuffer>,
+    /// Ảnh con trỏ đã nạp lên GPU, theo tỉ lệ nguyên của màn hình.
+    cursor_buffers: HashMap<u32, MemoryRenderBuffer>,
 }
 
 impl UdevData {
@@ -195,7 +184,7 @@ pub fn init_udev(event_loop: &mut EventLoop<'static, LoopData>, data: &mut LoopD
         scanner: DrmScanner::new(),
         screens: HashMap::new(),
         cursor: Cursor::load(),
-        cursor_buffer: None,
+        cursor_buffers: HashMap::new(),
     });
     data.state.scan_connectors();
     if data.state.space.outputs().next().is_none() {
@@ -222,11 +211,7 @@ impl Comp {
                 _ => {}
             }
         }
-        let outputs: Vec<Output> = self.space.outputs().cloned().collect();
-        for o in &outputs {
-            layer_map_for_output(o).arrange();
-        }
-        self.arrange();
+        self.outputs_changed();
     }
 
     fn connector_connected(&mut self, connector: connector::Info, crtc: crtc::Handle) {
@@ -249,10 +234,19 @@ impl Comp {
             },
         );
         let global = output.create_global::<Comp>(&self.display_handle);
-        // Màn hình mới đặt bên phải các màn hình đã có.
+        // Tỉ lệ: trong cấu hình, không có thì đoán theo cỡ và độ phân giải màn hình.
+        let guess = guess_scale((phys_w as i32, phys_h as i32), (wl_mode.size.w, wl_mode.size.h));
+        self.auto_scale.insert(name.clone(), guess);
+        let scale = crate::config::normalize_scale(self.preferred_scale(&output));
+        // Màn hình mới đặt bên phải các màn hình đã có (outputs_changed xếp lại theo cỡ logic).
         let x = self.space.outputs().fold(0, |acc, o| acc + self.space.output_geometry(o).map_or(0, |g| g.size.w));
         output.set_preferred(wl_mode);
-        output.change_current_state(Some(wl_mode), Some(Transform::Normal), None, Some((x, 0).into()));
+        output.change_current_state(
+            Some(wl_mode),
+            Some(Transform::Normal),
+            Some(OutputScale::Fractional(scale)),
+            Some((x, 0).into()),
+        );
         self.space.map_output(&output, (x, 0));
 
         let Some(udev) = self.udev.as_mut() else { return };
@@ -284,8 +278,13 @@ impl Comp {
                 return;
             }
         };
-        eprintln!("Màn hình {name}: {}×{} @ {} Hz", wl_mode.size.w, wl_mode.size.h, wl_mode.refresh / 1000);
-        udev.screens.insert(crtc, Screen { output, global, drm, frame_pending: false });
+        eprintln!(
+            "Màn hình {name}: {}×{} @ {} Hz, {phys_w}×{phys_h} mm, tỉ lệ {scale} (tự đoán {guess})",
+            wl_mode.size.w,
+            wl_mode.size.h,
+            wl_mode.refresh / 1000
+        );
+        udev.screens.insert(crtc, Screen { output, global, drm, frame_pending: false, lock_frame_pending: false });
         self.loop_handle.insert_idle(move |data| data.state.render_screen(crtc));
     }
 
@@ -313,6 +312,10 @@ impl Comp {
             eprintln!("Lỗi sau khi hiện khung hình: {e:?}");
         }
         let refresh = screen.output.current_mode().map_or(60_000, |m| m.refresh.max(1));
+        let shown_locked = std::mem::take(&mut screen.lock_frame_pending).then(|| screen.output.clone());
+        if let Some(output) = shown_locked {
+            self.lock_frame_shown(&output);
+        }
         self.schedule_render(crtc, Duration::from_secs_f64(0.6 * 1000.0 / refresh as f64));
     }
 
@@ -332,7 +335,7 @@ impl Comp {
         let pointer_pos = self.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
         let overlay = self.overlay_elements();
         let Some(udev) = self.udev.as_mut() else { return };
-        let UdevData { renderer, screens, cursor, cursor_buffer, .. } = udev;
+        let UdevData { renderer, screens, cursor, cursor_buffers, .. } = udev;
         let Some(screen) = screens.get_mut(&crtc) else { return };
         if screen.frame_pending {
             return; // đang chờ vblank; frame_finish sẽ hẹn lần vẽ sau
@@ -363,8 +366,11 @@ impl Comp {
                     elements.extend(surface_elements.into_iter().map(OutputElement::Surface));
                 }
                 _ => {
-                    let image = cursor.image(scale.x.round() as u32);
-                    let buffer = cursor_buffer.get_or_insert_with(|| {
+                    // Ảnh con trỏ ở tỉ lệ nguyên gần nhất (đủ nét), vẽ ra đúng cỡ logic của con trỏ.
+                    let int_scale = output.current_scale().integer_scale().max(1) as u32;
+                    let image = cursor.image(int_scale);
+                    let per_px = cursor.size() as f64 / image.size.max(1) as f64;
+                    let buffer = cursor_buffers.entry(int_scale).or_insert_with(|| {
                         MemoryRenderBuffer::from_slice(
                             &image.pixels_rgba,
                             Fourcc::Argb8888,
@@ -374,8 +380,23 @@ impl Comp {
                             None,
                         )
                     });
-                    let at = (pos - Point::from((image.xhot as f64, image.yhot as f64))).to_physical(scale);
-                    match MemoryRenderBufferRenderElement::from_buffer(renderer, at, buffer, None, None, None, Kind::Cursor) {
+                    let src = Rectangle::<f64, Logical>::from_size((image.width as f64, image.height as f64).into());
+                    let size: Size<i32, Logical> = (
+                        (image.width as f64 * per_px).round() as i32,
+                        (image.height as f64 * per_px).round() as i32,
+                    )
+                        .into();
+                    let hotspot = Point::<f64, Logical>::from((image.xhot as f64 * per_px, image.yhot as f64 * per_px));
+                    let at = (pos - hotspot).to_physical(scale);
+                    match MemoryRenderBufferRenderElement::from_buffer(
+                        renderer,
+                        at,
+                        buffer,
+                        None,
+                        Some(src),
+                        Some(size),
+                        Kind::Cursor,
+                    ) {
                         Ok(el) => elements.push(OutputElement::Pointer(el)),
                         Err(e) => eprintln!("Không vẽ được con trỏ: {e:?}"),
                     }
@@ -383,22 +404,24 @@ impl Comp {
             }
         }
         // Vạch xanh trên khe đang kéo: desktop nằm trên màn hình đầu tiên (toạ độ 0, 0).
-        if out_geo.loc == (0, 0).into() {
-            elements.extend(overlay.into_iter().map(OutputElement::Solid));
-        }
-        // Cửa sổ và thanh bar.
-        match space_render_elements::<_, Window, _>(renderer, [&self.space], &output, 1.0) {
-            Ok(space) => elements.extend(space.into_iter().map(OutputElement::Space)),
+        let overlay = if out_geo.loc == (0, 0).into() { overlay } else { Vec::new() };
+        // Cửa sổ và thanh bar, hoặc màn khoá.
+        match scene_elements(renderer, &output, &self.space, &self.lock, overlay) {
+            Ok(scene) => elements.extend(scene),
             Err(e) => {
-                eprintln!("Màn hình {} chưa có chế độ hiển thị: {e:?}", output.name());
+                eprintln!("Không vẽ được: {e}");
                 return;
             }
         }
 
+        let locking = self.lock.awaiting(&output);
+        let mut shown_locked = false;
         let retry = match screen.drm.render_frame(renderer, &elements, CLEAR, FrameFlags::DEFAULT) {
             Ok(result) if !result.is_empty => match screen.drm.queue_frame(()) {
                 Ok(()) => {
                     screen.frame_pending = true;
+                    // Khung che kín chỉ tính là đã hiện khi màn hình làm mới xong (frame_finish).
+                    screen.lock_frame_pending = locking;
                     false
                 }
                 Err(e) => {
@@ -406,20 +429,20 @@ impl Comp {
                     true
                 }
             },
-            Ok(_) => true, // không có gì đổi
+            Ok(_) => {
+                // Không có gì đổi so với khung đang hiện: nếu đang khoá thì màn hình đã che kín.
+                shown_locked = locking;
+                true
+            }
             Err(e) => {
                 eprintln!("Lỗi khi vẽ: {e:?}");
                 true
             }
         };
 
-        // Báo app được vẽ khung tiếp theo.
-        let now = self.start_time.elapsed();
-        for window in self.space.elements() {
-            window.send_frame(&output, now, Some(Duration::ZERO), |_, _| Some(output.clone()));
-        }
-        for layer in layer_map_for_output(&output).layers() {
-            layer.send_frame(&output, now, Some(Duration::ZERO), |_, _| Some(output.clone()));
+        self.send_frames(&output);
+        if shown_locked {
+            self.lock_frame_shown(&output);
         }
         if retry {
             self.schedule_render(crtc, frame_time);

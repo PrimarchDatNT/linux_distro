@@ -139,6 +139,10 @@ impl XdgShellHandler for Comp {
     /// App mở menu (chuột phải, menu thả xuống) và xin giữ chuột/bàn phím: bấm ra ngoài thì
     /// menu đóng, phím đi vào menu. Làm theo anvil của Smithay.
     fn grab(&mut self, surface: PopupSurface, seat: wl_seat::WlSeat, serial: Serial) {
+        // Đang khoá: app không được giữ chuột hay bàn phím.
+        if self.lock.active() {
+            return;
+        }
         let Some(seat) = Seat::<Self>::from_resource(&seat) else { return };
         let kind = PopupKind::Xdg(surface);
         let Ok(root) = find_popup_root_surface(&kind) else { return };

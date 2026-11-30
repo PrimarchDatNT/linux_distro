@@ -24,6 +24,7 @@ const RED: Rgb = [0xe6, 0x4e, 0x42];
 const ICON_FULL: &str = "\u{f2d0}";
 const ICON_SPLIT: &str = "\u{f0db}";
 const ICON_CLOSE: &str = "\u{f00d}";
+const ICON_LOCK: &str = "\u{f023}";
 
 const PILL_H: f32 = 24.0;
 const PILL_Y: f32 = (HEIGHT as f32 - 1.0 - PILL_H) / 2.0;
@@ -36,6 +37,7 @@ pub enum Hit {
     Tab(u64),
     Close(u64),
     Terminal,
+    Lock,
 }
 
 /// Một vùng bấm được, theo chiều ngang (bar cao một hàng nên không cần chiều dọc).
@@ -188,12 +190,21 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
     }
     x += 7.0;
 
-    // Bên phải: đồng hồ và nút mở terminal.
+    // Bên phải: đồng hồ, nút khoá màn hình, nút mở terminal.
     let clock_w = p.measure(regular, f.clock, 12.0);
     let clock_x = width as f32 - 12.0 - clock_w;
     p.text(regular, f.clock, 12.0, clock_x, MUTED);
+    let lock_w = 26.0;
+    let lock_x = clock_x - 8.0 - lock_w;
+    let lock_hover = f.hover == Some(Hit::Lock);
+    if lock_hover {
+        p.pill(lock_x, PILL_Y, lock_w, PILL_H, 5.0, HOVER);
+    }
+    let lock_text_w = p.measure(regular, ICON_LOCK, 12.0);
+    p.text(regular, ICON_LOCK, 12.0, lock_x + (lock_w - lock_text_w) / 2.0, if lock_hover { FG } else { MUTED });
+    regions.push(Region { x0: lock_x, x1: lock_x + lock_w, hit: Hit::Lock });
     let plus_w = 26.0;
-    let plus_x = clock_x - 10.0 - plus_w;
+    let plus_x = lock_x - 2.0 - plus_w;
     if f.hover == Some(Hit::Terminal) {
         p.pill(plus_x, PILL_Y, plus_w, PILL_H, 5.0, HOVER);
     }

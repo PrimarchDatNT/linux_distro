@@ -1,0 +1,17 @@
+[package]
+name = "lock"
+description = "Màn hình khoá: giao thức ext-session-lock, kiểm tra mật khẩu bằng PAM, tự vẽ bằng textrender"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+textrender = { path = "../textrender" }
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+# Tên người dùng, tắt hiện chữ khi gõ mật khẩu trong terminal (--check).
+libc = "0.2.191"
+# Chỉ để xuất ảnh xem trước (`lock --preview anh.png`), dùng được cả trên macOS.
+png = "0.18.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# "xkbcommon": đổi phím bấm ra chữ theo kiểu bàn phím đang dùng.
+smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop", "xkbcommon"] }

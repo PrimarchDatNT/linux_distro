@@ -137,6 +137,10 @@ impl Comp {
     }
 
     fn run_command(&mut self, cmd: Command) {
+        // Đang khoá thì không làm gì theo lệnh từ bên ngoài (bar cũng không hiện lúc này).
+        if self.lock.active() {
+            return;
+        }
         match cmd {
             Command::Desk { desk } => self.desks.desk = if desk == 1 { Desk::One } else { Desk::Two },
             Command::Activate { id } => self.desks.focus(id),
@@ -146,6 +150,10 @@ impl Comp {
                 }
             }
             Command::Terminal => crate::input::spawn_terminal(),
+            Command::Lock => {
+                self.spawn_locker();
+                return;
+            }
         }
         self.arrange();
     }

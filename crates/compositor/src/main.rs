@@ -6,6 +6,8 @@
 //!   Desktop 2 tự chia ô, kéo khe để đổi tỉ lệ.
 //! - Layer-shell cho thanh bar (crate `bar`), IPC cho bar (crate `ipc`), menu của app,
 //!   gõ tiếng Việt qua input-method (fcitx5), app X11 qua xwayland-satellite.
+//! - Màn hình tỉ lệ cao (HiDPI, cả tỉ lệ lẻ), khoá màn hình (crate `lock`, giao thức
+//!   ext-session-lock) và tự khoá khi không dùng máy. Cấu hình ở `~/.config/linux-distro/config`.
 //!
 //! ```sh
 //! linux-distro                      # đang ở trong một desktop khác: chạy lồng; ở TTY: chạy thật
@@ -15,11 +17,15 @@
 //! linux-distro --no-bar -c foot     # không mở thanh bar, mở sẵn foot
 //! ```
 
+mod config;
 mod cursor;
 mod desks;
 mod handlers;
 mod input;
 mod ipc_server;
+mod lock;
+mod output;
+mod render;
 mod state;
 mod udev;
 mod winit;
@@ -69,11 +75,7 @@ fn start_xwayland_satellite() {
 /// thì mở bộ gõ fcitx5 nếu máy có cài.
 #[cfg(target_os = "linux")]
 fn autostart() {
-    use std::path::PathBuf;
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
-    let text = config.and_then(|c| std::fs::read_to_string(c.join("linux-distro/autostart")).ok());
+    let text = config::dir().and_then(|d| std::fs::read_to_string(d.join("autostart")).ok());
     match text {
         Some(text) => {
             for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
@@ -105,12 +107,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut mod_key = None;
     let mut command = None;
     let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from));
-    let mut bar: Option<PathBuf> = exe_dir
-        .as_ref()
-        .map(|d| d.join("linux-distro-bar"))
-        .filter(|p| p.is_file())
-        .or_else(|| find_in_path("linux-distro-bar"))
-        .or_else(|| exe_dir.as_ref().map(|d| d.join("bar")).filter(|p| p.is_file()));
+    // Chương trình đi kèm: cạnh file chạy này (bản cài), trong PATH, hoặc tên lúc dựng (cargo).
+    let companion = |installed: &str, dev: &str| -> Option<PathBuf> {
+        exe_dir
+            .as_ref()
+            .map(|d| d.join(installed))
+            .filter(|p| p.is_file())
+            .or_else(|| find_in_path(installed))
+            .or_else(|| exe_dir.as_ref().map(|d| d.join(dev)).filter(|p| p.is_file()))
+    };
+    let mut bar = companion("linux-distro-bar", "bar");
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -133,10 +139,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Chạy lồng thì desktop bên ngoài giữ phím Super, nên mặc định dùng Alt.
     let mod_key = mod_key.unwrap_or(if hardware { state::Mod::Super } else { state::Mod::Alt });
 
+    let config = config::Config::load();
+    let lock_command = match &config.lock_command {
+        Some(cmd) => Some(lock::LockCommand::Shell(cmd.clone())),
+        None => companion("linux-distro-lock", "lock").map(lock::LockCommand::Program),
+    };
+    let lock_after = config.lock_after_secs;
+
     let mut event_loop: EventLoop<'static, LoopData> = EventLoop::try_new()?;
     let display: Display<state::Comp> = Display::new()?;
     let display_handle = display.handle();
-    let mut state = state::Comp::new(&mut event_loop, display, mod_key);
+    let mut state = state::Comp::new(&mut event_loop, display, mod_key, config, lock_command);
 
     let ipc_path = ipc_server::init(&mut event_loop, &mut state)?;
     // An toàn: lúc này chương trình mới chạy một luồng. Mọi app mở từ đây đều thấy các biến này.
@@ -171,6 +184,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if hardware {
         autostart();
+        // Tự khoá khi không dùng máy (chạy lồng thì để desktop bên ngoài lo việc này).
+        if lock_after > 0 {
+            use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+            let every = std::time::Duration::from_secs(15);
+            let timer = event_loop.handle().insert_source(Timer::from_duration(every), move |_, _, data| {
+                data.state.idle_tick();
+                TimeoutAction::ToDuration(every)
+            });
+            if timer.is_err() {
+                eprintln!("Không hẹn được giờ tự khoá màn hình.");
+            }
+        }
     }
     if let Some(cmd) = command {
         spawn(std::path::Path::new("sh"), &["-c", &cmd]);

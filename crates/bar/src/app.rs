@@ -1,12 +1,17 @@
 #![cfg(target_os = "linux")]
 //! Client layer-shell: một bề mặt neo trên cùng màn hình, giữ riêng 34 px, vẽ bằng bộ nhớ dùng
 //! chung (wl_shm). Vòng lặp calloop nhận ba nguồn: sự kiện Wayland, tin IPC từ compositor, đồng hồ.
+//!
+//! Màn hình tỉ lệ cao: compositor báo tỉ lệ lẻ qua wp_fractional_scale, bar vẽ ảnh đúng số pixel
+//! thật rồi dùng viewport đặt cỡ logic, nên chữ nét ở cả 1,25 hay 1,5. Compositor không có hai
+//! giao thức đó thì dùng tỉ lệ nguyên (wl_surface.preferred_buffer_scale).
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
+use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::channel::{self, Channel};
 use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -14,7 +19,14 @@ use smithay_client_toolkit::reexports::calloop::EventLoop;
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
 use smithay_client_toolkit::reexports::client::protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
-use smithay_client_toolkit::reexports::client::{Connection, QueueHandle};
+use smithay_client_toolkit::reexports::client::{Connection, Proxy, QueueHandle};
+use smithay_client_toolkit::reexports::protocols::wp::fractional_scale::v1::client::{
+    wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+    wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+};
+use smithay_client_toolkit::reexports::protocols::wp::viewporter::client::{
+    wp_viewport::WpViewport, wp_viewporter::WpViewporter,
+};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
@@ -39,10 +51,13 @@ struct Bar {
     pool: SlotPool,
     layer: LayerSurface,
     pointer: Option<wl_pointer::WlPointer>,
+    /// Có cả hai thì vẽ được ở tỉ lệ lẻ.
+    viewport: Option<WpViewport>,
+    fractional: Option<WpFractionalScaleV1>,
 
     configured: bool,
     width: u32,
-    scale: i32,
+    scale: f32,
     exit: bool,
 
     fonts: Fonts,
@@ -66,6 +81,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let shm = Shm::bind(&globals, &qh)?;
 
     let surface = compositor.create_surface(&qh);
+    let viewporter = globals.bind::<WpViewporter, _, _>(&qh, 1..=1, ScaleData).ok();
+    let fractional_manager = globals.bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ScaleData).ok();
+    let (viewport, fractional) = match (&viewporter, &fractional_manager) {
+        (Some(vp), Some(fm)) => (
+            Some(vp.get_viewport(&surface, &qh, ScaleData)),
+            Some(fm.get_fractional_scale(&surface, &qh, ScaleData)),
+        ),
+        _ => (None, None),
+    };
     let layer = layer_shell.create_layer_surface(&qh, surface, Layer::Top, Some("bar"), None);
     layer.set_anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
     layer.set_size(0, HEIGHT);
@@ -86,9 +110,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         pool,
         layer,
         pointer: None,
+        viewport,
+        fractional,
         configured: false,
         width: 0,
-        scale: 1,
+        scale: 1.0,
         exit: false,
         fonts,
         state: ipc::State { desk: 2, ..Default::default() },
@@ -163,7 +189,7 @@ impl Bar {
             return;
         }
         let frame = Frame { state: &self.state, clock: &self.clock, hover: self.hover };
-        let (canvas, regions) = draw::draw(&mut self.fonts, &frame, self.width, self.scale as f32);
+        let (canvas, regions) = draw::draw(&mut self.fonts, &frame, self.width, self.scale);
         self.regions = regions;
         let (w, h) = (canvas.width as i32, canvas.height as i32);
         let Ok((buffer, data)) = self.pool.create_buffer(w, h, w * 4, wl_shm::Format::Xrgb8888) else {
@@ -175,7 +201,13 @@ impl Bar {
             dst.copy_from_slice(&[src[2], src[1], src[0], 0xff]);
         }
         let surface = self.layer.wl_surface();
-        surface.set_buffer_scale(self.scale);
+        match &self.viewport {
+            Some(vp) => {
+                surface.set_buffer_scale(1);
+                vp.set_destination(self.width as i32, HEIGHT as i32);
+            }
+            None => surface.set_buffer_scale(self.scale as i32),
+        }
         surface.damage_buffer(0, 0, w, h);
         if buffer.attach_to(surface).is_ok() {
             self.layer.commit();
@@ -197,15 +229,18 @@ impl Bar {
             Hit::Tab(id) => ipc::Command::Activate { id },
             Hit::Close(id) => ipc::Command::Close { id },
             Hit::Terminal => ipc::Command::Terminal,
+            Hit::Lock => ipc::Command::Lock,
         };
         self.send(cmd);
     }
 }
 
 impl CompositorHandler for Bar {
+    /// Tỉ lệ nguyên, chỉ dùng khi compositor không có fractional-scale.
     fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, factor: i32) {
-        if factor != self.scale {
-            self.scale = factor.max(1);
+        let factor = factor.max(1) as f32;
+        if self.fractional.is_none() && factor != self.scale {
+            self.scale = factor;
             self.draw();
         }
     }
@@ -312,6 +347,42 @@ impl PointerHandler for Bar {
 impl ShmHandler for Bar {
     fn shm_state(&mut self) -> &mut Shm {
         &mut self.shm
+    }
+}
+
+/// Dữ liệu cho các đối tượng viewporter / fractional-scale (sctk không có sẵn).
+struct ScaleData;
+
+impl Dispatch2<WpViewporter, Bar> for ScaleData {
+    fn event(&self, _: &mut Bar, _: &WpViewporter, _: <WpViewporter as Proxy>::Event, _: &Connection, _: &QueueHandle<Bar>) {}
+}
+
+impl Dispatch2<WpViewport, Bar> for ScaleData {
+    fn event(&self, _: &mut Bar, _: &WpViewport, _: <WpViewport as Proxy>::Event, _: &Connection, _: &QueueHandle<Bar>) {}
+}
+
+impl Dispatch2<WpFractionalScaleManagerV1, Bar> for ScaleData {
+    fn event(
+        &self,
+        _: &mut Bar,
+        _: &WpFractionalScaleManagerV1,
+        _: <WpFractionalScaleManagerV1 as Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<Bar>,
+    ) {
+    }
+}
+
+impl Dispatch2<WpFractionalScaleV1, Bar> for ScaleData {
+    /// Compositor báo tỉ lệ, đơn vị 1/120.
+    fn event(&self, bar: &mut Bar, _: &WpFractionalScaleV1, event: wp_fractional_scale_v1::Event, _: &Connection, _: &QueueHandle<Bar>) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            let scale = scale as f32 / 120.0;
+            if scale != bar.scale {
+                bar.scale = scale;
+                bar.draw();
+            }
+        }
     }
 }
 
