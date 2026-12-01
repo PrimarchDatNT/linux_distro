@@ -27,7 +27,6 @@ pub fn grabbed_except_ime(keyboard: &KeyboardHandle<Comp>) -> bool {
 impl Comp {
     /// Đặt mọi cửa sổ theo mô hình hai desktop: hiện cửa sổ cần hiện ở đúng chỗ, báo kích thước
     /// cho app, ẩn phần còn lại, chuyển bàn phím sang cửa sổ đang chọn, rồi báo cho thanh bar.
-
     pub fn arrange(&mut self) {
         self.queue_redraw();
         // Khe giữa các ô theo cỡ màn hình (hoặc cấu hình): đặt trước khi tính bố cục.
@@ -39,6 +38,14 @@ impl Comp {
             self.desks.windows().filter(|(id, _)| !shown.contains(id)).map(|(_, w)| w.clone()).collect();
         for w in hidden {
             self.space.unmap_elem(&w);
+            // Cửa sổ bị che (tab khác, desktop khác) không còn là cửa sổ đang chọn: báo cho app. Thiếu
+            // bước này thì lúc hiện lại trạng thái "đang chọn" coi như không đổi, không có configure
+            // nào; Chromium, Electron đã tự thu nhỏ (nút thu nhỏ) sẽ đứng hình mãi.
+            if w.set_activated(false) {
+                if let Some(tl) = w.toplevel().filter(|t| t.is_initial_configure_sent()) {
+                    tl.send_pending_configure();
+                }
+            }
         }
 
         let focused = self.desks.focused();
@@ -104,7 +111,6 @@ impl Comp {
     /// Hẹn xếp lại cửa sổ ở cuối vòng sự kiện này. Dùng trong lúc kéo chuột: khi đó Smithay đang
     /// giữ khoá của chuột, mà `arrange` có thể hỏi vị trí chuột (đang khoá màn hình) và sẽ treo.
     /// Nhiều lần hẹn trong một vòng chỉ xếp một lần.
-
     pub fn arrange_soon(&mut self) {
         if self.arrange_queued {
             return;
@@ -118,7 +124,6 @@ impl Comp {
 
     /// Bề mặt layer-shell lớp Overlay/Top đang xin giữ bàn phím độc quyền (ví dụ trung tâm điều
     /// khiển của thanh bar khi mở).
-
     fn exclusive_layer(&self) -> Option<WlSurface> {
         self.space.outputs().find_map(|o| {
             let map = layer_map_for_output(o);
@@ -132,7 +137,6 @@ impl Comp {
 
     /// Chuyển bàn phím cho đúng chỗ: chương trình khoá (đang khoá), bề mặt layer-shell xin giữ bàn
     /// phím, rồi mới tới cửa sổ đang chọn.
-
     pub fn update_keyboard_focus(&mut self) {
         let keyboard = self.seat.get_keyboard().expect("bàn phím");
         let target = if self.lock.active() {
@@ -156,7 +160,6 @@ impl Comp {
     }
 
     /// Đặt lại vị trí một cửa sổ sau khi app commit (viền của app có thể đổi theo kích thước mới).
-
     pub fn reposition(&mut self, id: WinId) {
         // Cửa sổ tự do đang toàn màn hình: đặt theo màn hình, không theo chỗ của nó ở Desktop 3.
         if self.desks.float_of(id).is_some() && !self.desks.is_fullscreen(id) {
@@ -172,7 +175,6 @@ impl Comp {
     /// Cửa sổ tự do (Desktop 3 hoặc lớp nổi) vừa vẽ: cập nhật cỡ thật (lần đầu thì đặt vào chỗ
     /// trống; hộp thoại thì vào giữa cửa sổ cha). Vị trí đổi thì xếp lại cả desktop, vì đặt riêng
     /// một cửa sổ sẽ đưa nó lên trên cùng, sai thứ tự chồng.
-
     fn floating_committed(&mut self, id: WinId) {
         let Some(w) = self.desks.window(id).cloned() else { return };
         let size = w.geometry().size;
@@ -205,7 +207,6 @@ impl Comp {
     }
 
     /// Khung đang hiện của cửa sổ cha (hộp thoại), nếu cửa sổ cha đang hiện.
-
     fn parent_frame(&self, window: &Window) -> Option<Rectangle<i32, Logical>> {
         let parent = window.toplevel()?.parent()?;
         let pid = self.desks.id_of(&parent)?;
@@ -217,7 +218,6 @@ impl Comp {
     }
 
     /// Chuyển cửa sổ sang desktop `to`.
-
     pub fn move_window(&mut self, id: WinId, to: Desk) {
         let usable = self.usable_rect();
         self.desks.move_to(id, to, usable);

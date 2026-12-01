@@ -16,7 +16,6 @@ use crate::state::desks::Rectangle32;
 
 impl Comp {
     /// Vùng của màn hình đầu tiên.
-
     pub fn output_rect(&self) -> Rectangle32 {
         self.space
             .outputs()
@@ -26,7 +25,6 @@ impl Comp {
     }
 
     /// Vùng còn lại cho cửa sổ: màn hình trừ chỗ thanh bar (và bề mặt layer-shell khác) giữ riêng.
-
     pub fn usable_rect(&self) -> Rectangle32 {
         let out = self.output_rect();
         let Some(output) = self.space.outputs().next() else { return out };
@@ -39,7 +37,6 @@ impl Comp {
     }
 
     /// Giữ con trỏ trong phạm vi các màn hình (khi chuột di chuyển tương đối, trên phần cứng).
-
     pub fn clamp_to_outputs(&self, pos: Point<f64, Logical>) -> Point<f64, Logical> {
         let geos: Vec<Rectangle32> = self.space.outputs().filter_map(|o| self.space.output_geometry(o)).collect();
         if geos.is_empty() {
@@ -55,7 +52,6 @@ impl Comp {
     }
 
     /// Có bề mặt layer-shell lớp Overlay/Top (thanh bar) dưới điểm `pos`.
-
     pub fn top_layer_under(&self, pos: Point<f64, Logical>) -> bool {
         let Some(output) = self.space.outputs().next() else { return false };
         let local = pos - self.output_rect().loc.to_f64();
@@ -66,14 +62,12 @@ impl Comp {
     }
 
     /// Thanh bar đang bị cửa sổ toàn màn hình che (không vẽ, không nhận chuột).
-
     pub fn bar_hidden(&self) -> bool {
         self.desks.shown_fullscreen().is_some()
     }
 
     /// Bề mặt dưới con trỏ: lớp Overlay/Top (thanh bar) trước, rồi cửa sổ, rồi lớp Bottom/Background.
     /// Đang khoá thì chỉ có bề mặt của chương trình khoá.
-
     pub fn surface_under(&self, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
         if self.lock.active() {
             return self.lock_surface_under(pos);

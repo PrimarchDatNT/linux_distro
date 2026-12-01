@@ -39,6 +39,11 @@ impl Switcher {
     }
 
     /// Cửa sổ đã đóng.
+    /// Cửa sổ dùng gần nhất trong `wins` (chưa từng chọn cái nào thì cái đầu).
+    pub fn most_recent(&self, wins: &[WinId]) -> Option<WinId> {
+        wins.iter().copied().min_by_key(|id| self.recent.iter().position(|w| w == id).unwrap_or(usize::MAX))
+    }
+
     pub fn forget(&mut self, id: WinId) {
         self.recent.retain(|&w| w != id);
     }
@@ -94,6 +99,15 @@ mod tests {
             s.focused(id);
         }
         s
+    }
+
+    #[test]
+    fn most_recent_among_some_windows() {
+        let s = used(&[1, 4, 2, 3]);
+        assert_eq!(s.most_recent(&[1, 4, 2]), Some(2));
+        assert_eq!(s.most_recent(&[1, 9]), Some(1));
+        assert_eq!(s.most_recent(&[8, 9]), Some(8), "chưa chọn cái nào: cái đầu");
+        assert_eq!(s.most_recent(&[]), None);
     }
 
     #[test]

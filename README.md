@@ -333,6 +333,9 @@ code của niri.
 - Chỉ vẽ khi có thay đổi (app vẽ khung mới, bàn phím/chuột, thanh bar ra lệnh, xếp lại cửa sổ…),
   tối đa theo tần số quét của màn hình; không ai làm gì thì compositor không tốn CPU.
 - Desktop 1 và Desktop 2 xếp cửa sổ bằng `layout::Tabs` và `layout::TileTree`.
+- Nút thu nhỏ của app: cửa sổ tự do (Desktop 3, lớp nổi) ẩn đi, bấm tab trên thanh bar để hiện lại;
+  ở Desktop 1 chuyển sang tab dùng gần nhất (tab vẫn ở trên thanh bar); một ô ở Desktop 2 hay tab
+  duy nhất thì cửa sổ vẫn hiện. App như Brave, Slack không còn đứng hình sau khi bấm thu nhỏ.
 - Desktop 3 xếp bằng `layout::Floating`: cửa sổ chồng lên nhau, bấm để đưa lên trên, kéo di chuyển
   và đổi cỡ (theo yêu cầu của app hoặc phím chính + chuột), kéo mép trái/trên thì mép đối diện đứng
   yên, phóng to / thu nhỏ, nhớ chỗ khi chuyển đi rồi quay lại.

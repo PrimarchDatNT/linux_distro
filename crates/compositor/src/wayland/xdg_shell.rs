@@ -11,6 +11,7 @@ use smithay::reexports::wayland_server::protocol::wl_output;
 use smithay::input::Seat;
 use smithay::reexports::wayland_server::protocol::wl_seat;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::Serial;
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::xdg::{
@@ -26,6 +27,10 @@ use layout::WinId;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 
 // ----- xdg-shell -----
+
+/// App xin thu nhỏ mà không thu nhỏ được: chờ chừng này (để trả lời `wl_display.sync` của nó trước)
+/// rồi mới báo lại trạng thái.
+const UNMINIMIZE_AFTER: std::time::Duration = std::time::Duration::from_millis(30);
 
 impl XdgShellHandler for Comp {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
@@ -161,11 +166,26 @@ impl XdgShellHandler for Comp {
     }
 
     /// Nút thu nhỏ của app: cửa sổ ẩn, bấm tab trên thanh bar để hiện lại (chỉ cửa sổ tự do).
+    /// Nút thu nhỏ của app. Không thu nhỏ được ở chỗ của nó (một ô ở Desktop 2, tab duy nhất ở
+    /// Desktop 1) thì cửa sổ vẫn hiện, nhưng phải báo lại trạng thái: app tự coi mình đã thu nhỏ ngay
+    /// khi xin. Chromium, Electron (Brave, Slack…) ngừng vẽ, trông như treo, cho tới khi nhận một
+    /// configure có `activated` gửi *sau* khi compositor trả lời `wl_display.sync` mà nó gửi ngay sau
+    /// `set_minimized` (configure tới trước đó bị coi là cũ). Nên hẹn gửi sau một chút.
     fn minimize_request(&mut self, surface: ToplevelSurface) {
         let Some(id) = self.desks.id_of(surface.wl_surface()) else { return };
-        if let Some(f) = self.desks.float_of_mut(id) {
-            f.minimize(id);
+        if self.desks.minimize(id) {
             self.arrange();
+            return;
+        }
+        let timer = Timer::from_duration(UNMINIMIZE_AFTER);
+        let res = self.loop_handle.insert_source(timer, move |_, _, _| {
+            if surface.alive() {
+                surface.send_configure();
+            }
+            TimeoutAction::Drop
+        });
+        if res.is_err() {
+            eprintln!("Không hẹn được lần báo lại trạng thái cửa sổ.");
         }
     }
 }

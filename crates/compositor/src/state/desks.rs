@@ -221,6 +221,24 @@ impl<W> Desks<W> {
         true
     }
 
+    /// App xin thu nhỏ cửa sổ `id`. Cửa sổ tự do (Desktop 3, lớp nổi): ẩn đi, bấm tab trên thanh bar
+    /// để hiện lại. Tab đang mở ở Desktop 1: chuyển sang tab dùng gần nhất trong các tab còn lại
+    /// (tab vẫn ở trên thanh bar). Trả về `false` nếu không thu nhỏ được: một ô ở Desktop 2, hay tab
+    /// duy nhất ở Desktop 1 (cửa sổ vẫn hiện).
+    pub fn minimize(&mut self, id: WinId) -> bool {
+        if let Some(f) = self.float_of_mut(id) {
+            f.minimize(id);
+            return true;
+        }
+        if self.tabs.active() != Some(id) {
+            return false;
+        }
+        let others: Vec<WinId> = self.tabs.list().iter().copied().filter(|&w| w != id).collect();
+        let Some(next) = self.switcher.most_recent(&others) else { return false };
+        self.tabs.activate(next);
+        true
+    }
+
     /// Cửa sổ nằm ở lớp nổi.
     pub fn is_popup(&self, id: WinId) -> bool {
         self.popups.contains(id)
@@ -557,6 +575,28 @@ mod tests {
         d.make_popup(tool);
         assert!(d.move_to(tool, Desk::Two, rect(x, y, w, h)));
         assert!(!d.make_popup(tool));
+    }
+
+    #[test]
+    fn minimize_hides_tabs_and_free_windows_but_not_tiles() {
+        let mut d = Desks::new();
+        let tile = open(&mut d, "ô");
+        assert!(!d.minimize(tile), "Desktop 2 không thu nhỏ: cửa sổ vẫn hiện");
+        d.desk = Desk::One;
+        let a = open(&mut d, "a");
+        assert!(!d.minimize(a), "tab duy nhất: không có gì để hiện thay");
+        let b = open(&mut d, "b");
+        let c = open(&mut d, "c");
+        d.focus(a);
+        d.note_focus();
+        d.focus(c);
+        d.note_focus();
+        assert!(d.minimize(c));
+        assert_eq!(d.focused(), Some(a), "về tab dùng gần nhất, không phải tab kế bên");
+        assert_eq!(d.desk_of(c), Some(Desk::One), "tab vẫn còn trên thanh bar");
+        assert!(!d.minimize(b), "tab đang ẩn thì thôi");
+        d.focus(c);
+        assert_eq!(visible(&mut d)[0].0, c, "bấm tab thì hiện lại");
     }
 
     #[test]
