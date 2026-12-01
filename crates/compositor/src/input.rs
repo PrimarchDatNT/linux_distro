@@ -317,6 +317,8 @@ impl Comp {
 
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
         self.note_activity();
+        // Con trỏ di chuyển, nút trên thanh tiêu đề sáng lên, phím tắt đổi desktop…: vẽ lại.
+        self.queue_redraw();
         match event {
             InputEvent::Keyboard { event, .. } => {
                 let serial = SERIAL_COUNTER.next_serial();

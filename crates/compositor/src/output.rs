@@ -112,7 +112,7 @@ impl Comp {
         self.resize_lock_surfaces();
         self.check_lock_confirmed();
         self.arrange();
-        self.render_all();
+        self.queue_redraw();
     }
 
     /// Báo tỉ lệ cho mọi bề mặt: cửa sổ (cả cửa sổ đang ẩn, để lúc hiện đã đúng tỉ lệ) kèm menu

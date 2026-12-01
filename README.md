@@ -160,7 +160,8 @@ Khay theo chuẩn StatusNotifierItem qua D-Bus (như KDE, waybar): thanh bar t�
 `org.kde.StatusNotifierWatcher`, nếu máy đã có cái khác (KDE đang chạy) thì dùng chung cái đó. Biểu
 tượng lấy từ ảnh app gửi, hoặc tìm theo tên trong theme biểu tượng (theme GTK đang chọn, rồi
 breeze-dark, Papirus, Adwaita, hicolor; đặt `LINUX_DISTRO_ICON_THEME` để chọn theme khác); biểu
-tượng một màu ("-symbolic") được tô sáng cho hợp nền tối.
+tượng một màu ("-symbolic") được tô sáng cho hợp nền tối. Mỗi theme chỉ nhớ danh sách thư mục (theo
+index.theme), không nhớ từng file, nên theme lớn như Papirus (300 nghìn file) không tốn RAM.
 
 **Phím âm lượng và độ sáng.** Các phím trên bàn phím (loa to/nhỏ, tắt tiếng, tắt micro, độ sáng
 màn hình) dùng được ngay, kể cả lúc đang khoá màn hình. Mỗi lần bấm hiện một bảng mức nhỏ ở giữa,
@@ -227,6 +228,8 @@ code của niri.
   Intel HD Graphics 3000 (2011), màn 1366×768.
 - Gõ tiếng Việt qua input-method/text-input (fcitx5); app X11 qua xwayland-satellite; app vẽ bằng
   GPU qua dmabuf.
+- Chỉ vẽ khi có thay đổi (app vẽ khung mới, bàn phím/chuột, thanh bar ra lệnh, xếp lại cửa sổ…),
+  tối đa theo tần số quét của màn hình; không ai làm gì thì compositor không tốn CPU.
 - Desktop 1 và Desktop 2 xếp cửa sổ bằng `layout::Tabs` và `layout::TileTree`, cùng luật với shell.
 - Desktop 3 xếp bằng `layout::Floating`: cửa sổ chồng lên nhau, bấm để đưa lên trên, kéo di chuyển
   và đổi cỡ (theo yêu cầu của app hoặc phím chính + chuột), kéo mép trái/trên thì mép đối diện đứng

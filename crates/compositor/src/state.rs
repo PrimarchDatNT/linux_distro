@@ -323,6 +323,8 @@ impl Comp {
                 unsafe {
                     display.get_mut().dispatch_clients(&mut data.state).expect("xử lý yêu cầu từ client");
                 }
+                // App vẽ khung mới, mở/đóng cửa sổ, đổi tiêu đề, đổi con trỏ…: vẽ lại.
+                data.state.queue_redraw();
                 Ok(PostAction::Continue)
             })
             .expect("đăng ký display");
@@ -399,6 +401,7 @@ impl Comp {
     /// Đặt mọi cửa sổ theo mô hình hai desktop: hiện cửa sổ cần hiện ở đúng chỗ, báo kích thước
     /// cho app, ẩn phần còn lại, chuyển bàn phím sang cửa sổ đang chọn, rồi báo cho thanh bar.
     pub fn arrange(&mut self) {
+        self.queue_redraw();
         // Khe giữa các ô theo cỡ màn hình (hoặc cấu hình): đặt trước khi tính bố cục.
         self.desks.tree.params.gap = crate::config::gap_for(self.output_rect().size.w, self.config.gaps) as f32;
         let usable = self.usable_rect();

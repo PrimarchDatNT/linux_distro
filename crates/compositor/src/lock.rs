@@ -233,7 +233,7 @@ impl Comp {
         self.cursor_status = CursorImageStatus::default_named();
         self.arrange();
         self.refresh_pointer_focus();
-        self.render_all();
+        self.queue_redraw();
     }
 }
 
@@ -275,7 +275,7 @@ impl SessionLockHandler for Comp {
         self.lock.last_activity = Instant::now();
         self.arrange();
         self.refresh_pointer_focus();
-        self.render_all();
+        self.queue_redraw();
     }
 
     fn new_surface(&mut self, surface: LockSurface, wl_output: WlOutput) {

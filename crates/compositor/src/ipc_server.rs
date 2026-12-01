@@ -85,6 +85,7 @@ impl Comp {
                                 None => eprintln!("IPC: bỏ qua tin không hiểu: {line}"),
                             }
                         }
+                        data.state.queue_redraw();
                     }
                     Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(PostAction::Continue),
                     Err(_) => {

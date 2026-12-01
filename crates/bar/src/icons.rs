@@ -2,8 +2,12 @@
 //! PNG hoặc SVG. Dùng cho khay ứng dụng chạy nền, khi app chỉ báo tên biểu tượng (IconName).
 //!
 //! Thứ tự tìm: thư mục riêng của app (IconThemePath), theme đang dùng (`gtk-icon-theme-name` trong
-//! ~/.config/gtk-3.0/settings.ini), rồi breeze, Adwaita, hicolor, và /usr/share/pixmaps. Mỗi theme
-//! được duyệt một lần rồi nhớ lại (tên → các file và cỡ).
+//! ~/.config/gtk-3.0/settings.ini), rồi breeze, Adwaita, hicolor, và /usr/share/pixmaps.
+//!
+//! Mỗi theme chỉ nhớ danh sách thư mục (theo `Directories` trong index.theme), không nhớ từng file:
+//! theme lớn có hàng chục tới hàng trăm nghìn file (breeze 54 nghìn, Papirus 300 nghìn), nhớ hết
+//! tốn cả trăm MB RAM. Tìm một tên là hỏi xem `tên.svg` / `tên.png` có trong từng thư mục không,
+//! như GTK làm khi theme không có icon-theme.cache.
 
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
@@ -12,18 +16,10 @@ use std::path::{Path, PathBuf};
 
 use crate::traymodel::Icon;
 
-#[derive(Clone, Debug)]
-struct Entry {
-    path: PathBuf,
-    /// Cỡ theo tên thư mục (48x48, 22…); 0 nếu là ảnh co giãn (SVG trong "scalable").
-    size: u32,
-    svg: bool,
-}
-
 #[derive(Default)]
 pub struct IconFinder {
-    /// Theo thư mục gốc đã duyệt: tên biểu tượng → các file.
-    indexes: HashMap<PathBuf, HashMap<String, Vec<Entry>>>,
+    /// Theo thư mục gốc (một theme, hoặc thư mục riêng của app): các thư mục có thể chứa ảnh.
+    dirs: HashMap<PathBuf, Vec<PathBuf>>,
     themes: Vec<String>,
 }
 
@@ -72,23 +68,55 @@ fn icon_bases() -> Vec<PathBuf> {
     bases
 }
 
-fn walk(dir: &Path, depth: u32, out: &mut HashMap<String, Vec<Entry>>) {
+/// Các thư mục có thể chứa ảnh trong `root`: theo `Directories` (và `ScaledDirectories`) của
+/// index.theme nếu có; không thì chính nó và các thư mục con, sâu tối đa 4 tầng.
+fn image_dirs(root: &Path) -> Vec<PathBuf> {
+    if let Ok(text) = std::fs::read_to_string(root.join("index.theme")) {
+        let listed: Vec<PathBuf> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("Directories=").or_else(|| l.strip_prefix("ScaledDirectories=")))
+            .flat_map(|v| v.split(','))
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+            .map(|d| root.join(d))
+            .filter(|d| d.is_dir())
+            .collect();
+        if !listed.is_empty() {
+            return listed;
+        }
+    }
+    let mut out = Vec::new();
+    walk_dirs(root, 4, &mut out);
+    out
+}
+
+fn walk_dirs(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+    out.push(dir.to_path_buf());
+    if depth == 0 {
+        return;
+    }
     let Ok(read) = std::fs::read_dir(dir) else { return };
-    for entry in read.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if depth > 0 {
-                walk(&path, depth - 1, out);
-            }
-            continue;
-        }
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-        if ext != "png" && ext != "svg" {
-            continue;
-        }
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
-        let size = size_from_path(&path);
-        out.entry(stem.to_string()).or_default().push(Entry { svg: ext == "svg", size, path });
+    // Loại file theo d_type, không stat từng file; chỉ liên kết mềm mới phải hỏi đích là gì.
+    let mut subdirs: Vec<PathBuf> = read
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir() || (t.is_symlink() && e.path().is_dir())))
+        .map(|e| e.path())
+        .collect();
+    subdirs.sort();
+    for d in subdirs {
+        walk_dirs(&d, depth - 1, out);
+    }
+}
+
+/// Thứ tự ưu tiên (nhỏ hơn là tốt hơn): SVG trước, gần cỡ cần nhất (SVG trong "scalable" coi như
+/// đúng cỡ); rồi ảnh không nhỏ hơn cỡ cần, gần nhất; cuối cùng là ảnh nhỏ hơn, lớn nhất.
+fn rank(svg: bool, size: u32, want: u32) -> (u32, u32) {
+    if svg {
+        (0, if size == 0 { 0 } else { size.abs_diff(want) })
+    } else if size >= want {
+        (1, size - want)
+    } else {
+        (2, want - size)
     }
 }
 
@@ -103,15 +131,7 @@ impl IconFinder {
                 themes.push(t.to_string());
             }
         }
-        Self { indexes: HashMap::new(), themes }
-    }
-
-    fn index(&mut self, dir: &Path) -> &HashMap<String, Vec<Entry>> {
-        self.indexes.entry(dir.to_path_buf()).or_insert_with(|| {
-            let mut map = HashMap::new();
-            walk(dir, 4, &mut map);
-            map
-        })
+        Self { dirs: HashMap::new(), themes }
     }
 
     /// Đường dẫn tới biểu tượng `name` hợp nhất với cỡ `want` (pixel).
@@ -119,31 +139,40 @@ impl IconFinder {
         if name.starts_with('/') {
             return Some(PathBuf::from(name)).filter(|p| p.is_file());
         }
-        let mut dirs: Vec<PathBuf> = extra_dir.map(|d| vec![d.to_path_buf()]).unwrap_or_default();
+        // Vài file .desktop ghi cả đuôi ảnh (Icon=foo.png).
+        let name = name.strip_suffix(".png").or_else(|| name.strip_suffix(".svg")).unwrap_or(name);
+        if name.is_empty() || name.contains('/') {
+            return None;
+        }
+        let mut roots: Vec<PathBuf> = extra_dir.map(|d| vec![d.to_path_buf()]).unwrap_or_default();
         let bases = icon_bases();
-        for theme in self.themes.clone() {
+        for theme in &self.themes {
             for base in &bases {
-                let d = base.join(&theme);
+                let d = base.join(theme);
                 if d.is_dir() {
-                    dirs.push(d);
+                    roots.push(d);
                 }
             }
         }
-        dirs.push(PathBuf::from("/usr/share/pixmaps"));
-        for dir in dirs {
-            let Some(entries) = self.index(&dir).get(name) else { continue };
-            // SVG hoặc ảnh không nhỏ hơn cỡ cần trước; trong đó lấy cỡ gần nhất.
-            let best = entries.iter().min_by_key(|e| {
-                if e.svg {
-                    (0, 0)
-                } else if e.size >= want {
-                    (1, e.size - want)
-                } else {
-                    (2, want - e.size)
+        roots.push(PathBuf::from("/usr/share/pixmaps"));
+        let (svg_file, png_file) = (format!("{name}.svg"), format!("{name}.png"));
+        for root in roots {
+            let dirs = self.dirs.entry(root).or_insert_with_key(|root| image_dirs(root));
+            let mut best: Option<((u32, u32), PathBuf)> = None;
+            for dir in dirs.iter() {
+                for (file, svg) in [(&svg_file, true), (&png_file, false)] {
+                    let path = dir.join(file);
+                    if !path.is_file() {
+                        continue;
+                    }
+                    let key = rank(svg, size_from_path(&path), want);
+                    if best.as_ref().is_none_or(|(k, _)| key < *k) {
+                        best = Some((key, path));
+                    }
                 }
-            });
-            if let Some(e) = best {
-                return Some(e.path.clone());
+            }
+            if let Some((_, path)) = best {
+                return Some(path);
             }
         }
         None
@@ -240,7 +269,7 @@ mod tests {
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#41c77c"/></svg>"##,
         )
         .unwrap();
-        let mut f = IconFinder { indexes: HashMap::new(), themes: vec![] };
+        let mut f = IconFinder { dirs: HashMap::new(), themes: vec![] };
         let red = f.load("do", Some(&dir), 32).unwrap();
         assert_eq!((red.w, red.h, &red.rgba[..4]), (2, 2, &[255, 0, 0, 255][..]));
         let sq = f.load("vuong", Some(&dir), 24).unwrap();
@@ -253,12 +282,56 @@ mod tests {
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#2e3436" fill-opacity="0.5"/></svg>"##,
         )
         .unwrap();
-        // Thư mục đã được duyệt và nhớ lại ở trên: dùng bộ tìm mới để thấy file vừa thêm.
-        let mut f = IconFinder { indexes: HashMap::new(), themes: vec![] };
+        // File mới thêm vào thư mục đã biết cũng tìm thấy (chỉ nhớ thư mục, không nhớ file).
         let sym = f.load("ban-phim-symbolic", Some(&dir), 16).unwrap();
         let a = sym.rgba[3];
         assert!((126..=129).contains(&a), "alpha {a}");
         assert_eq!(sym.rgba[0], ((0xed * a as u32 + 127) / 255) as u8);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn follows_index_theme_and_prefers_the_closest_svg() {
+        let dir = std::env::temp_dir().join(format!("icons-theme-test-{}", std::process::id()));
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"##;
+        for sub in ["apps/16", "apps/32", "khong-khai-bao"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            std::fs::write(dir.join(sub).join("app.svg"), svg).unwrap();
+        }
+        std::fs::write(dir.join("khong-khai-bao/chi-o-day.svg"), svg).unwrap();
+        std::fs::write(dir.join("index.theme"), "[Icon Theme]\nName=Thu\nDirectories=apps/16,apps/32,apps/48\n").unwrap();
+        let mut f = IconFinder { dirs: HashMap::new(), themes: vec![] };
+        assert_eq!(f.find("app", Some(&dir), 32), Some(dir.join("apps/32/app.svg")));
+        assert_eq!(f.find("app", Some(&dir), 16), Some(dir.join("apps/16/app.svg")));
+        assert_eq!(f.find("app.svg", Some(&dir), 16), Some(dir.join("apps/16/app.svg")), "Icon= có đuôi ảnh");
+        assert_eq!(f.find("chi-o-day", Some(&dir), 16), None, "thư mục không khai báo trong index.theme");
+        assert_eq!(f.find("../apps/16/app", Some(&dir), 16), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Đo RAM và thời gian tìm biểu tượng trong các theme thật của máy (một tên không có thì phải
+    /// duyệt hết). Chạy tay: `cargo test -p bar --release icon_lookup_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn icon_lookup_cost() {
+        fn rss_kb() -> i64 {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            status
+                .lines()
+                .find_map(|l| l.strip_prefix("VmRSS:"))
+                .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+                .unwrap_or(0)
+        }
+        let before = rss_kb();
+        let start = std::time::Instant::now();
+        let mut f = IconFinder::new();
+        let names = ["firefox", "org.kde.dolphin", "utilities-terminal", "fcitx", "steam", "khong-co-bieu-tuong-nay"];
+        let found: Vec<Option<PathBuf>> = names.iter().map(|n| f.find(n, None, 32)).collect();
+        let first = start.elapsed();
+        let start = std::time::Instant::now();
+        for n in names {
+            f.find(n, None, 32);
+        }
+        eprintln!("{found:#?}\nlần đầu {first:?}, lần sau {:?}, RAM +{} kB", start.elapsed(), rss_kb() - before);
     }
 }

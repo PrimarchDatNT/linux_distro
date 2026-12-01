@@ -29,7 +29,7 @@ use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu};
 use smithay::input::pointer::{CursorImageAttributes, CursorImageStatus};
 use smithay::output::{Mode as WlMode, Output, PhysicalProperties, Scale as OutputScale};
-use smithay::reexports::calloop::{Dispatcher, EventLoop};
+use smithay::reexports::calloop::{Dispatcher, EventLoop, RegistrationToken};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::drm::Device as _;
 use smithay::reexports::drm::control::{ModeTypeFlags, connector, crtc};
@@ -59,6 +59,22 @@ struct Screen {
     frame_pending: bool,
     /// Khung hình đang chờ vblank là khung đã che kín (lúc đang khoá): hiện xong thì báo cho khoá.
     lock_frame_pending: bool,
+    /// Có thay đổi chưa vẽ (xem `Comp::queue_redraw`).
+    dirty: bool,
+    /// Lần vẽ đã hẹn: ngay, sau vblank, hoặc sau một chu kỳ làm mới khi lần vẽ trước không có gì đổi.
+    scheduled: Option<RegistrationToken>,
+}
+
+impl Screen {
+    fn new(output: Output, global: GlobalId, drm: DrmOutput<Allocator, Exporter, (), DrmDeviceFd>) -> Self {
+        Self { output, global, drm, frame_pending: false, lock_frame_pending: false, dirty: true, scheduled: None }
+    }
+
+    /// Một chu kỳ làm mới của màn hình.
+    fn frame_time(&self) -> Duration {
+        let refresh = self.output.current_mode().map_or(60_000, |m| m.refresh.max(1));
+        Duration::from_secs_f64(1000.0 / refresh as f64)
+    }
 }
 
 pub struct UdevData {
@@ -186,7 +202,7 @@ pub fn init_udev(event_loop: &mut EventLoop<'static, LoopData>, data: &mut LoopD
                     }
                     u.screens.values_mut().for_each(|s| s.frame_pending = false);
                 }
-                data.state.render_all();
+                data.state.queue_redraw();
             }
         })
         .map_err(|e| e.error)?;
@@ -311,8 +327,8 @@ impl Comp {
             wl_mode.size.h,
             wl_mode.refresh / 1000
         );
-        udev.screens.insert(crtc, Screen { output, global, drm, frame_pending: false, lock_frame_pending: false });
-        self.loop_handle.insert_idle(move |data| data.state.render_screen(crtc));
+        udev.screens.insert(crtc, Screen::new(output, global, drm));
+        self.schedule_render(crtc, Duration::ZERO);
     }
 
     fn connector_disconnected(&mut self, crtc: crtc::Handle) {
@@ -322,43 +338,76 @@ impl Comp {
         self.display_handle.remove_global::<Comp>(screen.global);
     }
 
-    /// Vẽ lại mọi màn hình (sau khi quay về từ TTY khác).
-    pub fn render_all(&mut self) {
-        let crtcs: Vec<crtc::Handle> = self.udev.as_ref().map(|u| u.screens.keys().copied().collect()).unwrap_or_default();
-        for crtc in crtcs {
-            self.loop_handle.insert_idle(move |data| data.state.render_screen(crtc));
+    /// Có gì đó trên màn hình có thể đã đổi: hẹn vẽ lại mọi màn hình. Màn hình đang rảnh thì vẽ
+    /// ngay ở cuối vòng sự kiện này; đang chờ khung trước hiện xong thì vẽ sau vblank. Compositor
+    /// chỉ vẽ khi được gọi hàm này (app gửi yêu cầu, bàn phím/chuột, thanh bar ra lệnh, xếp lại cửa
+    /// sổ…), nên lúc không ai làm gì thì không tốn CPU.
+    pub fn queue_redraw(&mut self) {
+        let Some(udev) = self.udev.as_mut() else { return };
+        let mut idle = Vec::new();
+        for (crtc, screen) in udev.screens.iter_mut() {
+            screen.dirty = true;
+            if !screen.frame_pending && screen.scheduled.is_none() {
+                idle.push(*crtc);
+            }
+        }
+        for crtc in idle {
+            self.schedule_render(crtc, Duration::ZERO);
         }
     }
 
-    /// Màn hình đã hiện khung hình vừa đưa lên: hẹn vẽ khung tiếp theo sau ~60% chu kỳ làm mới
-    /// (như anvil), để app kịp vẽ xong.
+    /// Màn hình đã hiện khung hình vừa đưa lên. Còn thay đổi chưa vẽ thì hẹn vẽ sau ~60% chu kỳ
+    /// làm mới (như anvil), để app kịp vẽ xong; không thì nghỉ tới khi có thay đổi.
     fn frame_finish(&mut self, crtc: crtc::Handle) {
         let Some(screen) = self.udev.as_mut().and_then(|u| u.screens.get_mut(&crtc)) else { return };
         screen.frame_pending = false;
         if let Err(e) = screen.drm.frame_submitted() {
             eprintln!("Lỗi sau khi hiện khung hình: {e:?}");
         }
-        let refresh = screen.output.current_mode().map_or(60_000, |m| m.refresh.max(1));
+        let next = screen.dirty.then(|| screen.frame_time().mul_f64(0.6));
         let shown_locked = std::mem::take(&mut screen.lock_frame_pending).then(|| screen.output.clone());
         if let Some(output) = shown_locked {
             self.lock_frame_shown(&output);
         }
-        self.schedule_render(crtc, Duration::from_secs_f64(0.6 * 1000.0 / refresh as f64));
-    }
-
-    fn schedule_render(&mut self, crtc: crtc::Handle, after: Duration) {
-        let timer = Timer::from_duration(after);
-        let res = self.loop_handle.insert_source(timer, move |_, _, data| {
-            data.state.render_screen(crtc);
-            TimeoutAction::Drop
-        });
-        if res.is_err() {
-            eprintln!("Không hẹn được lần vẽ tiếp theo");
+        if let Some(after) = next {
+            self.schedule_render(crtc, after);
         }
     }
 
-    /// Vẽ một màn hình nếu có gì thay đổi. Không có gì đổi thì thử lại ở chu kỳ làm mới sau.
-    pub fn render_screen(&mut self, crtc: crtc::Handle) {
+    /// Hẹn vẽ màn hình `crtc` sau `after` (thay lần hẹn cũ nếu có). Tới giờ mà không còn gì đổi thì
+    /// không vẽ.
+    fn schedule_render(&mut self, crtc: crtc::Handle, after: Duration) {
+        let res = self.loop_handle.insert_source(Timer::from_duration(after), move |_, _, data| {
+            if let Some(screen) = data.state.udev.as_mut().and_then(|u| u.screens.get_mut(&crtc)) {
+                screen.scheduled = None;
+            }
+            data.state.render_screen(crtc);
+            TimeoutAction::Drop
+        });
+        let Ok(token) = res else {
+            eprintln!("Không hẹn được lần vẽ tiếp theo");
+            return;
+        };
+        match self.udev.as_mut().and_then(|u| u.screens.get_mut(&crtc)) {
+            Some(screen) => {
+                if let Some(old) = screen.scheduled.replace(token) {
+                    self.loop_handle.remove(old);
+                }
+            }
+            None => self.loop_handle.remove(token),
+        }
+    }
+
+    /// Vẽ một màn hình nếu có thay đổi chưa vẽ. Vẽ xong mà khung hình không khác gì khung đang
+    /// hiện (hoặc lỗi) thì chờ một chu kỳ làm mới rồi mới vẽ tiếp, để app vẽ liên tục mà không đổi
+    /// gì trên màn hình (cửa sổ bị che…) không kéo compositor chạy vòng vẽ không nghỉ.
+    fn render_screen(&mut self, crtc: crtc::Handle) {
+        let Some(udev) = self.udev.as_ref() else { return };
+        // Đang chờ vblank (frame_finish sẽ hẹn lần vẽ sau), không có gì đổi, hoặc đang ở TTY khác
+        // (quay về thì queue_redraw vẽ lại cả).
+        if !udev.session.is_active() || !udev.screens.get(&crtc).is_some_and(|s| s.dirty && !s.frame_pending) {
+            return;
+        }
         let pointer_pos = self.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
         let overlay = self.overlay_elements();
         self.prepare_decorations();
@@ -366,14 +415,11 @@ impl Comp {
         let Some(udev) = self.udev.as_mut() else { return };
         let UdevData { renderer, screens, cursor, cursor_buffers, .. } = udev;
         let Some(screen) = screens.get_mut(&crtc) else { return };
-        if screen.frame_pending {
-            return; // đang chờ vblank; frame_finish sẽ hẹn lần vẽ sau
-        }
+        screen.dirty = false;
         let output = screen.output.clone();
         let Some(out_geo) = self.space.output_geometry(&output) else { return };
         let scale = Scale::from(output.current_scale().fractional_scale());
-        let refresh = output.current_mode().map_or(60_000, |m| m.refresh.max(1));
-        let frame_time = Duration::from_secs_f64(1000.0 / refresh as f64);
+        let frame_time = screen.frame_time();
 
         let mut elements: Vec<OutputElement> = Vec::new();
         // Con trỏ (vẽ trên cùng).
@@ -440,13 +486,16 @@ impl Comp {
             Ok(scene) => elements.extend(scene),
             Err(e) => {
                 eprintln!("Không vẽ được: {e}");
+                screen.dirty = true;
+                self.schedule_render(crtc, frame_time);
                 return;
             }
         }
 
         let locking = self.lock.awaiting(&output);
         let mut shown_locked = false;
-        let retry = match screen.drm.render_frame(renderer, &elements, CLEAR, FrameFlags::DEFAULT) {
+        // Không đưa được khung lên (khung không đổi gì, hoặc lỗi): chờ một chu kỳ rồi mới vẽ tiếp.
+        let wait = match screen.drm.render_frame(renderer, &elements, CLEAR, FrameFlags::DEFAULT) {
             Ok(result) if !result.is_empty => match screen.drm.queue_frame(()) {
                 Ok(()) => {
                     screen.frame_pending = true;
@@ -456,6 +505,7 @@ impl Comp {
                 }
                 Err(e) => {
                     eprintln!("Không đưa được khung hình lên màn hình: {e:?}");
+                    screen.dirty = true;
                     true
                 }
             },
@@ -466,6 +516,7 @@ impl Comp {
             }
             Err(e) => {
                 eprintln!("Lỗi khi vẽ: {e:?}");
+                screen.dirty = true;
                 true
             }
         };
@@ -474,7 +525,7 @@ impl Comp {
         if shown_locked {
             self.lock_frame_shown(&output);
         }
-        if retry {
+        if wait {
             self.schedule_render(crtc, frame_time);
         }
     }
