@@ -371,7 +371,14 @@ impl Comp {
         let Some(output) = self.space.outputs().next() else { return false };
         let local = pos - self.output_rect().loc.to_f64();
         let layers = layer_map_for_output(output);
-        layers.layer_under(Layer::Overlay, local).is_some() || layers.layer_under(Layer::Top, local).is_some()
+        let hide_bar = self.bar_hidden();
+        layers.layer_under(Layer::Overlay, local).is_some()
+            || layers.layer_under(Layer::Top, local).is_some_and(|l| !crate::render::hidden_layer(l, hide_bar))
+    }
+
+    /// Thanh bar đang bị cửa sổ toàn màn hình che (không vẽ, không nhận chuột).
+    pub fn bar_hidden(&self) -> bool {
+        self.desks.shown_fullscreen().is_some()
     }
 
     /// Bề mặt dưới con trỏ: lớp Overlay/Top (thanh bar) trước, rồi cửa sổ, rồi lớp Bottom/Background.
@@ -384,8 +391,9 @@ impl Comp {
         let out_loc = self.output_rect().loc;
         let layers = layer_map_for_output(output);
         let local = pos - out_loc.to_f64();
+        let hide_bar = self.bar_hidden();
         let in_layer = |layer_kind| {
-            let layer = layers.layer_under(layer_kind, local)?;
+            let layer = layers.layer_under(layer_kind, local).filter(|l| !crate::render::hidden_layer(l, hide_bar))?;
             let loc = layers.layer_geometry(layer)?.loc;
             layer
                 .surface_under(local - loc.to_f64(), WindowSurfaceType::ALL)
@@ -419,7 +427,7 @@ impl Comp {
         // Khe giữa các ô theo cỡ màn hình (hoặc cấu hình): đặt trước khi tính bố cục.
         self.desks.tree.params.gap = crate::config::gap_for(self.output_rect().size.w, self.config.gaps) as f32;
         let usable = self.usable_rect();
-        let visible = self.desks.visible(usable);
+        let visible = self.desks.visible(usable, self.output_rect());
         let shown: HashSet<WinId> = visible.iter().map(|(id, _)| *id).collect();
         let hidden: Vec<Window> =
             self.desks.windows().filter(|(id, _)| !shown.contains(id)).map(|(_, w)| w.clone()).collect();
@@ -439,9 +447,10 @@ impl Comp {
             let rect = Rectangle::new((rect.loc.x, rect.loc.y + top).into(), (rect.size.w, (rect.size.h - top).max(1)).into());
             let floating = self.desks.is_floating(id);
             let snap = if floating { self.desks.float_of(id).and_then(|f| f.snap(id)) } else { None };
-            let maximized = snap == Some(layout::Snap::Maximized);
+            let fullscreen = self.desks.is_fullscreen(id);
+            let maximized = !fullscreen && snap == Some(layout::Snap::Maximized);
             // Cửa sổ tự do xếp nửa / một phần tư màn hình cũng sát cạnh như ô ở Desktop 2.
-            let tiled = !floating || (snap.is_some() && !maximized);
+            let tiled = !fullscreen && (!floating || (snap.is_some() && !maximized));
             let resizing = self.resizing == Some(id);
             if let Some(tl) = w.toplevel() {
                 tl.with_pending_state(|s| {
@@ -460,7 +469,11 @@ impl Comp {
                             s.states.unset(st);
                         }
                     }
-                    for (st, on) in [(xdg_toplevel::State::Maximized, maximized), (xdg_toplevel::State::Resizing, resizing)] {
+                    for (st, on) in [
+                        (xdg_toplevel::State::Maximized, maximized),
+                        (xdg_toplevel::State::Resizing, resizing),
+                        (xdg_toplevel::State::Fullscreen, fullscreen),
+                    ] {
                         if on {
                             s.states.set(st);
                         } else {
@@ -489,6 +502,7 @@ impl Comp {
             let map = layer_map_for_output(o);
             map.layers()
                 .filter(|l| matches!(l.layer(), Layer::Overlay | Layer::Top))
+                .filter(|l| !crate::render::hidden_layer(l, self.bar_hidden()))
                 .find(|l| l.cached_state().keyboard_interactivity == KeyboardInteractivity::Exclusive)
                 .map(|l| l.wl_surface().clone())
         })
@@ -520,7 +534,8 @@ impl Comp {
 
     /// Đặt lại vị trí một cửa sổ sau khi app commit (viền của app có thể đổi theo kích thước mới).
     pub fn reposition(&mut self, id: WinId) {
-        if self.desks.float_of(id).is_some() {
+        // Cửa sổ tự do đang toàn màn hình: đặt theo màn hình, không theo chỗ của nó ở Desktop 3.
+        if self.desks.float_of(id).is_some() && !self.desks.is_fullscreen(id) {
             self.floating_committed(id);
             return;
         }

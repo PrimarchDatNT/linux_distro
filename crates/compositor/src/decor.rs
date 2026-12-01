@@ -174,6 +174,7 @@ impl Comp {
     /// compositor vẽ viền (xdg-decoration).
     pub fn has_ssd(&self, id: WinId) -> bool {
         (self.desks.desk_of(id) == Some(Desk::Three) || self.desks.is_popup(id))
+            && !self.desks.is_fullscreen(id)
             && self
                 .desks
                 .window(id)

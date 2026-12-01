@@ -24,7 +24,7 @@ use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, 
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
-use smithay::backend::renderer::{Bind, ExportMem, ImportDma, ImportMemWl, Offscreen, TextureMapping};
+use smithay::backend::renderer::{Bind, ExportMem, ImportDma, ImportMemWl, Offscreen};
 use smithay::backend::session::libseat::{LibSeatSession, LibSeatSessionNotifier};
 use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu};
@@ -76,6 +76,36 @@ impl Screen {
         let refresh = self.output.current_mode().map_or(60_000, |m| m.refresh.max(1));
         Duration::from_secs_f64(1000.0 / refresh as f64)
     }
+}
+
+/// Vẽ `elements` vào một ảnh ẩn `w×h` pixel thật rồi đọc điểm ảnh ra: mỗi điểm ảnh 4 byte R, G,
+/// B, A, dòng trên cùng trước.
+///
+/// Không đảo dòng: Smithay vẽ vào texture theo chiều của ảnh (dòng trên cùng ở đầu bộ nhớ), nên
+/// `glReadPixels` trả về đúng thứ tự. `TextureMapping::flipped()` của GLES luôn là `true` (đúng khi
+/// đọc thẳng từ màn hình), không dùng được ở đây; test `offscreen_readback_is_upright` kiểm tra.
+pub fn render_to_pixels(
+    renderer: &mut GlesRenderer,
+    elements: &[OutputElement],
+    (w, h): (i32, i32),
+    scale: Scale<f64>,
+) -> Result<Vec<u8>, String> {
+    let size = Size::<i32, BufferCoord>::from((w, h));
+    let err = |what: &str, e: &dyn std::fmt::Debug| format!("{what}: {e:?}");
+    let mut texture: GlesTexture =
+        renderer.create_buffer(Fourcc::Abgr8888, size).map_err(|e| err("không tạo được ảnh ẩn", &e))?;
+    let mut target = renderer.bind(&mut texture).map_err(|e| err("không vẽ được vào ảnh ẩn", &e))?;
+    let mut tracker = OutputDamageTracker::new((w, h), scale, Transform::Normal);
+    tracker.render_output(renderer, &mut target, 0, elements, CLEAR).map_err(|e| err("không vẽ được cảnh", &e))?;
+    let mapping = renderer
+        .copy_framebuffer(&target, Rectangle::from_size(size), Fourcc::Abgr8888)
+        .map_err(|e| err("không đọc được điểm ảnh", &e))?;
+    let data = renderer.map_texture(&mapping).map_err(|e| err("không đọc được điểm ảnh", &e))?;
+    let len = w as usize * 4 * h as usize;
+    if data.len() < len {
+        return Err(format!("ảnh đọc ra thiếu dữ liệu ({} byte, cần {len})", data.len()));
+    }
+    Ok(data[..len].to_vec())
 }
 
 /// Con trỏ cần vẽ: hình app đặt (hoặc ẩn), hình theo việc đang làm, và vị trí.
@@ -464,32 +494,10 @@ impl Comp {
             let pointer = PointerLook { status: &self.cursor_status, shape, pos: pointer_pos };
             elements.extend(cursor_elements(renderer, cursor, cursor_buffers, &pointer, output, out_geo));
         }
-        elements.extend(scene_elements(renderer, output, &self.space, &self.lock, Vec::new(), &self.decor)?);
+        let hide_bar = self.desks.shown_fullscreen().is_some();
+        elements.extend(scene_elements(renderer, output, &self.space, &self.lock, Vec::new(), &self.decor, hide_bar)?);
 
-        let size = Size::<i32, BufferCoord>::from((w, h));
-        let err = |what: &str, e: &dyn std::fmt::Debug| format!("{what}: {e:?}");
-        let mut texture: GlesTexture =
-            renderer.create_buffer(Fourcc::Abgr8888, size).map_err(|e| err("không tạo được ảnh ẩn", &e))?;
-        let mut target = renderer.bind(&mut texture).map_err(|e| err("không vẽ được vào ảnh ẩn", &e))?;
-        let mut tracker = OutputDamageTracker::new((w, h), scale, Transform::Normal);
-        tracker
-            .render_output(renderer, &mut target, 0, &elements, CLEAR)
-            .map_err(|e| err("không vẽ được cảnh", &e))?;
-        let mapping = renderer
-            .copy_framebuffer(&target, Rectangle::from_size(size), Fourcc::Abgr8888)
-            .map_err(|e| err("không đọc được điểm ảnh", &e))?;
-        let flipped = mapping.flipped();
-        let data = renderer.map_texture(&mapping).map_err(|e| err("không đọc được điểm ảnh", &e))?;
-        let stride = w as usize * 4;
-        if data.len() < stride * h as usize {
-            return Err(format!("ảnh đọc ra thiếu dữ liệu ({} byte, cần {})", data.len(), stride * h as usize));
-        }
-        // OpenGL có thể đọc ra dòng dưới cùng trước: đảo lại cho dòng trên cùng đứng trước.
-        let pixels = if flipped {
-            data[..stride * h as usize].chunks_exact(stride).rev().flatten().copied().collect()
-        } else {
-            data[..stride * h as usize].to_vec()
-        };
+        let pixels = render_to_pixels(renderer, &elements, (w, h), scale)?;
         Ok((w, h, pixels))
     }
 
@@ -589,7 +597,8 @@ impl Comp {
         // Vạch xanh trên khe đang kéo: desktop nằm trên màn hình đầu tiên (toạ độ 0, 0).
         let overlay = if out_geo.loc == (0, 0).into() { overlay } else { Vec::new() };
         // Cửa sổ và thanh bar, hoặc màn khoá.
-        match scene_elements(renderer, &output, &self.space, &self.lock, overlay, &self.decor) {
+        let hide_bar = self.desks.shown_fullscreen().is_some();
+        match scene_elements(renderer, &output, &self.space, &self.lock, overlay, &self.decor, hide_bar) {
             Ok(scene) => elements.extend(scene),
             Err(e) => {
                 eprintln!("Không vẽ được: {e}");
@@ -635,5 +644,42 @@ impl Comp {
         if wait {
             self.schedule_render(crtc, frame_time);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smithay::backend::renderer::element::Id;
+    use smithay::backend::renderer::element::solid::SolidColorRenderElement;
+    use smithay::backend::renderer::utils::CommitCounter;
+
+    /// Vẽ nửa trên màu đỏ vào ảnh ẩn trên GPU thật rồi đọc ra: dòng đầu phải đỏ (ảnh không bị lật).
+    /// Cần GPU (`/dev/dri/renderD128`): `cargo test -p compositor -- --ignored offscreen`.
+    #[test]
+    #[ignore]
+    fn offscreen_readback_is_upright() {
+        let file = std::fs::OpenOptions::new().read(true).write(true).open("/dev/dri/renderD128").expect("mở GPU");
+        let fd = DrmDeviceFd::new(DeviceFd::from(std::os::fd::OwnedFd::from(file)));
+        let gbm = GbmDevice::new(fd).expect("gbm");
+        let display = unsafe { EGLDisplay::new(gbm).expect("egl display") };
+        let context = EGLContext::new(&display).expect("egl context");
+        let mut renderer = unsafe { GlesRenderer::new(context).expect("gles") };
+        let (w, h) = (8, 6);
+        let red = SolidColorRenderElement::new(
+            Id::new(),
+            Rectangle::new((0, 0).into(), (w, h / 2).into()),
+            CommitCounter::default(),
+            [1.0, 0.0, 0.0, 1.0],
+            Kind::Unspecified,
+        );
+        let px = render_to_pixels(&mut renderer, &[OutputElement::Solid(red)], (w, h), Scale::from(1.0)).expect("vẽ");
+        let at = |x: i32, y: i32| {
+            let i = ((y * w + x) * 4) as usize;
+            [px[i], px[i + 1], px[i + 2]]
+        };
+        assert_eq!(at(0, 0), [255, 0, 0], "dòng trên cùng phải đỏ");
+        assert_eq!(at(w - 1, h / 2 - 1), [255, 0, 0]);
+        assert_ne!(at(0, h - 1), [255, 0, 0], "dòng dưới cùng là màu nền");
     }
 }

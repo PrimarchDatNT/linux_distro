@@ -4,6 +4,9 @@
 //! Thứ tự tìm: thư mục riêng của app (IconThemePath), theme đang dùng (`gtk-icon-theme-name` trong
 //! ~/.config/gtk-3.0/settings.ini), rồi breeze, Adwaita, hicolor, và /usr/share/pixmaps.
 //!
+//! Biểu tượng app trên tab cửa sổ (`IconFinder::for_apps`, `find_app_icon`): biểu tượng chính app
+//! cài (hicolor, /usr/share/pixmaps) trước, không có thì của Papirus, rồi theme khác.
+//!
 //! Mỗi theme chỉ nhớ danh sách thư mục (theo `Directories` trong index.theme), không nhớ từng file:
 //! theme lớn có hàng chục tới hàng trăm nghìn file (breeze 54 nghìn, Papirus 300 nghìn), nhớ hết
 //! tốn cả trăm MB RAM. Tìm một tên là hỏi xem `tên.svg` / `tên.png` có trong từng thư mục không,
@@ -15,6 +18,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::traymodel::Icon;
+
+/// Tên giả trong danh sách theme: thư mục /usr/share/pixmaps (ảnh app cài thẳng, không theo theme).
+const PIXMAPS: &str = "/usr/share/pixmaps";
+
+/// Biểu tượng chung cho cửa sổ không tìm ra biểu tượng của app (Papirus có cả hai).
+const GENERIC_APP_ICONS: [&str; 2] = ["application-default-icon", "application-x-executable"];
 
 #[derive(Default)]
 pub struct IconFinder {
@@ -126,9 +135,25 @@ impl IconFinder {
         if let Some(t) = std::env::var("LINUX_DISTRO_ICON_THEME").ok().or_else(gtk_theme) {
             themes.push(t);
         }
-        for t in ["breeze-dark", "breeze", "Papirus-Dark", "Papirus", "Adwaita", "hicolor"] {
+        for t in ["breeze-dark", "breeze", "Papirus-Dark", "Papirus", "Adwaita", "hicolor", PIXMAPS] {
             if !themes.iter().any(|x| x == t) {
                 themes.push(t.to_string());
+            }
+        }
+        Self { dirs: HashMap::new(), themes }
+    }
+
+    /// Tìm biểu tượng của app (cho tab cửa sổ): biểu tượng chính app cài vào hicolor hoặc
+    /// /usr/share/pixmaps trước (đúng hình của app), rồi Papirus, theme đang dùng, các theme khác.
+    pub fn for_apps() -> Self {
+        let mut themes: Vec<String> = Vec::new();
+        let configured = std::env::var("LINUX_DISTRO_ICON_THEME").ok().or_else(gtk_theme);
+        let order = ["hicolor", PIXMAPS, "Papirus-Dark", "Papirus"].into_iter().map(String::from).chain(configured).chain(
+            ["breeze-dark", "breeze", "Adwaita"].into_iter().map(String::from),
+        );
+        for t in order {
+            if !themes.contains(&t) {
+                themes.push(t);
             }
         }
         Self { dirs: HashMap::new(), themes }
@@ -147,6 +172,10 @@ impl IconFinder {
         let mut roots: Vec<PathBuf> = extra_dir.map(|d| vec![d.to_path_buf()]).unwrap_or_default();
         let bases = icon_bases();
         for theme in &self.themes {
+            if theme == PIXMAPS {
+                roots.push(PathBuf::from(PIXMAPS));
+                continue;
+            }
             for base in &bases {
                 let d = base.join(theme);
                 if d.is_dir() {
@@ -154,7 +183,6 @@ impl IconFinder {
                 }
             }
         }
-        roots.push(PathBuf::from("/usr/share/pixmaps"));
         let (svg_file, png_file) = (format!("{name}.svg"), format!("{name}.png"));
         for root in roots {
             let dirs = self.dirs.entry(root).or_insert_with_key(|root| image_dirs(root));
@@ -182,13 +210,42 @@ impl IconFinder {
     /// đậm cho nền sáng) được tô lại bằng màu chữ của thanh để đọc được trên nền tối.
     pub fn load(&mut self, name: &str, extra_dir: Option<&Path>, want: u32) -> Option<Icon> {
         let path = self.find(name, extra_dir, want)?;
-        let mut icon = load_file(&path, want)?;
-        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
-        if stem.ends_with("-symbolic") {
-            tint(&mut icon, SYMBOLIC_RGB);
-        }
-        Some(icon)
+        load_path(&path, want)
     }
+
+    /// Đường dẫn biểu tượng cho cửa sổ có `app_id`: biểu tượng ghi trong file .desktop của app
+    /// (`icon_names`, xem `desktop::icon_map`), không có thì biểu tượng tên đúng app_id, cuối cùng
+    /// biểu tượng chung của Papirus. Dùng finder tạo bằng `for_apps`.
+    pub fn find_app_icon(&mut self, app_id: &str, icon_names: &HashMap<String, String>, want: u32) -> Option<PathBuf> {
+        let mut names: Vec<String> = Vec::new();
+        if let Some(n) = crate::desktop::icon_for(app_id, icon_names) {
+            names.push(n.to_string());
+        }
+        let tail = app_id.rsplit('.').next().unwrap_or(app_id);
+        for n in [app_id.to_string(), app_id.to_lowercase(), tail.to_lowercase()] {
+            if !n.is_empty() && !names.contains(&n) {
+                names.push(n);
+            }
+        }
+        names.extend(GENERIC_APP_ICONS.iter().map(|s| s.to_string()));
+        names.iter().find_map(|n| self.find(n, None, want))
+    }
+
+    /// Đọc biểu tượng cho cửa sổ có `app_id` (xem `find_app_icon`).
+    pub fn load_app_icon(&mut self, app_id: &str, icon_names: &HashMap<String, String>, want: u32) -> Option<Icon> {
+        let path = self.find_app_icon(app_id, icon_names, want)?;
+        load_path(&path, want)
+    }
+}
+
+/// Đọc ảnh biểu tượng; biểu tượng "-symbolic" (vẽ một màu, theme để màu xám đậm cho nền sáng) được
+/// tô lại bằng màu chữ của thanh để đọc được trên nền tối.
+fn load_path(path: &Path, want: u32) -> Option<Icon> {
+    let mut icon = load_file(path, want)?;
+    if path.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.ends_with("-symbolic")) {
+        tint(&mut icon, SYMBOLIC_RGB);
+    }
+    Some(icon)
 }
 
 /// Màu tô biểu tượng symbolic: màu chữ chính của thanh (#EDF0F5).

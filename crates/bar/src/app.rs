@@ -190,6 +190,13 @@ struct Bar {
     menu_scroll: f64,
     /// Tên app theo mã, cho tab cửa sổ (đọc lúc bar mở và mỗi lần mở menu ứng dụng).
     app_names: HashMap<String, String>,
+    /// Tên biểu tượng (`Icon=` trong file .desktop) theo mã app, cho tab cửa sổ.
+    app_icon_names: HashMap<String, String>,
+    /// Biểu tượng app trên tab, theo app_id; đọc ở cỡ `tab_icon_px`, đổi tỉ lệ thì đọc lại.
+    tab_icons: HashMap<String, Option<Icon>>,
+    tab_icon_px: u32,
+    /// Tìm biểu tượng app: hình chính app cài trước, rồi Papirus (`IconFinder::for_apps`).
+    tab_icon_finder: Option<IconFinder>,
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -228,6 +235,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (tray, tray_channel) = tray::spawn();
     let (mpris, mpris_channel) = mpris::spawn();
 
+    let all_apps = desktop::load_all();
     let mut bar = Bar {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
@@ -276,7 +284,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         app_icons: HashMap::new(),
         icon_finder: None,
         menu_scroll: 0.0,
-        app_names: desktop::name_map(&desktop::load_all()),
+        app_names: desktop::name_map(&all_apps),
+        app_icon_names: desktop::icon_map(&all_apps),
+        tab_icons: HashMap::new(),
+        tab_icon_px: 0,
+        tab_icon_finder: None,
     };
 
     if let Some(channel) = channel {
@@ -439,10 +451,27 @@ fn wipe(s: &mut String) {
 }
 
 impl Bar {
+    /// Đọc biểu tượng cho các app chưa có trên tab (mỗi app_id một lần, ở cỡ đúng tỉ lệ màn hình).
+    fn load_tab_icons(&mut self) {
+        let px = (draw::TAB_ICON * self.scale).round() as u32;
+        if px != self.tab_icon_px {
+            self.tab_icons.clear();
+            self.tab_icon_px = px;
+        }
+        let finder = self.tab_icon_finder.get_or_insert_with(IconFinder::for_apps);
+        for win in &self.state.windows {
+            if !self.tab_icons.contains_key(&win.app_id) {
+                let icon = finder.load_app_icon(&win.app_id, &self.app_icon_names, px);
+                self.tab_icons.insert(win.app_id.clone(), icon);
+            }
+        }
+    }
+
     fn draw(&mut self) {
         if !self.configured || self.width == 0 {
             return;
         }
+        self.load_tab_icons();
         let frame = Frame {
             state: &self.state,
             clock: &self.clock,
@@ -451,6 +480,7 @@ impl Bar {
             panel_open: self.panel.is_some(),
             tray: &self.tray_items,
             names: &self.app_names,
+            tab_icons: &self.tab_icons,
         };
         let (canvas, regions) = draw::draw(&mut self.fonts, &frame, self.width, self.scale);
         self.regions = regions;

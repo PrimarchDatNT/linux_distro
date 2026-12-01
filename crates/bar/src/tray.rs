@@ -314,12 +314,25 @@ impl State {
         Some(Known { item, dest: dest.to_string(), owner, path: path.to_string(), menu })
     }
 
+    /// Gọi một hàm của biểu tượng mà không chờ trả lời (Activate, SecondaryActivate không trả về
+    /// gì): app đang đứng hình (Slack chờ D-Bus 25 giây…) không làm kẹt cả khay.
+    fn call_no_reply(&self, dest: &str, path: &str, method: &str, body: &(i32, i32)) {
+        let msg = zbus::Message::method_call(path, method)
+            .and_then(|b| b.destination(dest))
+            .and_then(|b| b.interface(ITEM_IFACE))
+            .and_then(|b| b.with_flags(zbus::message::Flags::NoReplyExpected))
+            .and_then(|b| b.build(body));
+        if let Ok(msg) = msg {
+            let _ = self.conn.send(&msg);
+        }
+    }
+
     fn act(&mut self, action: TrayAction, out: &channel::Sender<TrayUpdate>) {
         let find = |key: &str| self.known.iter().find(|k| k.item.key == key);
         match action {
             TrayAction::Activate { key, x, y } => {
                 if let Some(k) = find(&key) {
-                    let _ = self.conn.call_method(Some(k.dest.as_str()), k.path.as_str(), Some(ITEM_IFACE), "Activate", &(x, y));
+                    self.call_no_reply(&k.dest, &k.path, "Activate", &(x, y));
                     // Tiến trình sở hữu biểu tượng: compositor đưa cửa sổ của nó ra trước.
                     let owner = if k.owner.is_empty() { k.dest.as_str() } else { k.owner.as_str() };
                     let pid = self
@@ -340,7 +353,7 @@ impl State {
             }
             TrayAction::Secondary { key, x, y } => {
                 if let Some(k) = find(&key) {
-                    let _ = self.conn.call_method(Some(k.dest.as_str()), k.path.as_str(), Some(ITEM_IFACE), "SecondaryActivate", &(x, y));
+                    self.call_no_reply(&k.dest, &k.path, "SecondaryActivate", &(x, y));
                 }
             }
             TrayAction::Scroll { key, delta, horizontal } => {

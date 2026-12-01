@@ -104,11 +104,10 @@ impl XdgShellHandler for Comp {
         &mut self.xdg_shell_state
     }
 
+    /// Cửa sổ mới: chỉ ghi nhận, xếp vào chỗ ở lần commit đầu (`handle_xdg_commit`), khi đã biết nó
+    /// là hộp thoại, cửa sổ cỡ cố định hay xin toàn màn hình.
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        let window = Window::new_wayland_window(surface);
-        let usable = self.usable_rect();
-        self.desks.add(window, usable);
-        self.arrange();
+        self.desks.add(Window::new_wayland_window(surface));
     }
 
     fn title_changed(&mut self, _surface: ToplevelSurface) {
@@ -210,6 +209,16 @@ impl XdgShellHandler for Comp {
         self.set_maximized(&surface, false);
     }
 
+    /// App xin toàn màn hình (video, F11 trong trình duyệt, lớp phủ chọn vùng của Spectacle…):
+    /// phủ cả màn hình, che thanh bar, các cửa sổ khác của desktop tạm ẩn.
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<wl_output::WlOutput>) {
+        self.set_fullscreen(&surface, true);
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        self.set_fullscreen(&surface, false);
+    }
+
     /// Nút thu nhỏ của app: cửa sổ ẩn, bấm tab trên thanh bar để hiện lại (chỉ cửa sổ tự do).
     fn minimize_request(&mut self, surface: ToplevelSurface) {
         let Some(id) = self.desks.id_of(surface.wl_surface()) else { return };
@@ -227,6 +236,23 @@ impl Comp {
             return None;
         }
         self.desks.id_of(surface.wl_surface()).filter(|&id| self.desks.is_floating(id))
+    }
+
+    fn set_fullscreen(&mut self, surface: &ToplevelSurface, on: bool) {
+        let Some(id) = self.desks.id_of(surface.wl_surface()) else { return };
+        if self.desks.set_fullscreen(id, on) {
+            if !on {
+                surface.with_pending_state(|s| {
+                    s.states.unset(xdg_toplevel::State::Fullscreen);
+                    s.fullscreen_output = None;
+                });
+            }
+            self.arrange();
+        }
+        // Giao thức đòi một configure trả lời (cửa sổ đang ẩn ở desktop khác thì arrange không gửi).
+        if surface.is_initial_configure_sent() {
+            surface.send_pending_configure();
+        }
     }
 
     fn set_maximized(&mut self, surface: &ToplevelSurface, on: bool) {
@@ -299,10 +325,23 @@ impl Comp {
                     .get::<XdgToplevelSurfaceData>()
                     .map(|d| d.lock().expect("khoá dữ liệu toplevel").initial_configure_sent)
             });
-            // Hộp thoại, cửa sổ cỡ cố định: đưa lên lớp nổi. Cửa sổ cha và cỡ tối thiểu/tối đa có
-            // thể tới ở lần commit đầu (xwayland-satellite thường vậy) hoặc ngay sau configure đầu
-            // (GTK4 báo cỡ cố định sau), nên xét ở mọi lần commit.
-            if !self.desks.is_popup(id) {
+            // Lần commit đầu: đã biết cửa sổ cha, cỡ tối thiểu/tối đa, có xin toàn màn hình không.
+            // Hộp thoại, cửa sổ cỡ cố định lên lớp nổi; cửa sổ khác vào desktop đang xem.
+            if !self.desks.is_placed(id) {
+                match popup_reason(&toplevel) {
+                    Some(why) => {
+                        self.desks.make_popup(id);
+                        eprintln!("Cửa sổ {} nổi trên mọi desktop ({why}).", toplevel_app_id(&toplevel));
+                    }
+                    None => {
+                        let usable = self.usable_rect();
+                        self.desks.place(id, usable);
+                    }
+                }
+                self.arrange();
+            } else if !self.desks.is_popup(id) {
+                // Cửa sổ cha và cỡ tối thiểu/tối đa có thể tới sau configure đầu (GTK4 báo cỡ cố
+                // định sau), nên xét cả các lần commit sau.
                 if let Some(why) = popup_reason(&toplevel) {
                     if self.desks.make_popup(id) {
                         eprintln!("Cửa sổ {} nổi trên mọi desktop ({why}).", toplevel_app_id(&toplevel));

@@ -46,6 +46,7 @@ pub fn scene_elements(
     lock: &Lock,
     overlay: Vec<SolidColorRenderElement>,
     decor: &Decorations,
+    hide_bar: bool,
 ) -> Result<Vec<OutputElement>, String> {
     let scale = output.current_scale().fractional_scale();
     let mut elements = Vec::new();
@@ -72,7 +73,7 @@ pub fn scene_elements(
     let (lower, upper): (Vec<&LayerSurface>, Vec<&LayerSurface>) =
         layers.layers().rev().partition(|l| matches!(l.layer(), Layer::Background | Layer::Bottom));
     let layer_elements = |renderer: &mut GlesRenderer, list: Vec<&LayerSurface>, elements: &mut Vec<OutputElement>| {
-        for layer in list {
+        for layer in list.into_iter().filter(|l| !hidden_layer(l, hide_bar)) {
             let Some(geo) = layers.layer_geometry(layer) else { continue };
             let els: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                 layer.render_elements(renderer, geo.loc.to_physical_precise_round(scale), Scale::from(scale), 1.0);
@@ -106,6 +107,12 @@ pub fn scene_elements(
     }
     layer_elements(renderer, lower, &mut elements);
     Ok(elements)
+}
+
+/// Bề mặt layer-shell bị ẩn: thanh bar (namespace `bar`) khi có cửa sổ toàn màn hình
+/// (`hide_bar`). Menu ứng dụng, trung tâm điều khiển, bảng âm lượng (lớp Overlay) vẫn hiện.
+pub fn hidden_layer(layer: &LayerSurface, hide_bar: bool) -> bool {
+    hide_bar && layer.namespace() == "bar"
 }
 
 /// Khung xem trước ô sẽ xếp vào: viền xanh, nền xanh mờ.

@@ -195,6 +195,35 @@ pub fn name_map(apps: &[App]) -> HashMap<String, String> {
     apps.iter().map(|a| (a.id.trim_end_matches(".desktop").to_string(), a.name.clone())).collect()
 }
 
+/// Tên biểu tượng (`Icon=`) theo mã app: tên file .desktop và `StartupWMClass`, viết thường.
+pub fn icon_map(apps: &[App]) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for a in apps.iter().filter(|a| !a.icon.is_empty()) {
+        for key in [a.id.trim_end_matches(".desktop"), a.wm_class.as_str()] {
+            if !key.is_empty() {
+                map.entry(key.to_lowercase()).or_insert_with(|| a.icon.clone());
+            }
+        }
+    }
+    map
+}
+
+/// Tên biểu tượng cho cửa sổ có `app_id` (xem `icon_map`): cùng mã (không phân biệt hoa thường),
+/// không có thì cùng đoạn cuối (`dolphin` ↔ `org.kde.dolphin`).
+pub fn icon_for<'a>(app_id: &str, icons: &'a HashMap<String, String>) -> Option<&'a str> {
+    if app_id.is_empty() {
+        return None;
+    }
+    let lower = app_id.to_lowercase();
+    if let Some(i) = icons.get(&lower) {
+        return Some(i);
+    }
+    let tail = |s: &str| s.rsplit('.').next().unwrap_or(s).to_string();
+    let mut same_tail: Vec<(&String, &String)> = icons.iter().filter(|(k, _)| tail(k) == tail(&lower)).collect();
+    same_tail.sort();
+    same_tail.first().map(|(_, i)| i.as_str())
+}
+
 /// Tên để hiện cho cửa sổ có `app_id`: tên trong file .desktop cùng mã (không phân biệt hoa thường,
 /// hoặc cùng đoạn cuối: `dolphin` ↔ `org.kde.dolphin`); không có thì đoạn cuối của `app_id`, viết
 /// hoa chữ đầu.
@@ -335,6 +364,26 @@ pub fn sample_apps() -> Vec<App> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn icon_lookup_by_app_id() {
+        let app = |id: &str, icon: &str, wm: &str| App { id: id.into(), icon: icon.into(), wm_class: wm.into(), ..Default::default() };
+        let map = icon_map(&[
+            app("brave-browser.desktop", "brave-desktop", "brave-browser"),
+            app("org.kde.konsole.desktop", "utilities-terminal", "konsole"),
+            app("org.telegram.desktop.desktop", "org.telegram.desktop", "TelegramDesktop"),
+            app("jetbrains-idea-1234.desktop", "/opt/idea/bin/idea.svg", "jetbrains-idea"),
+            app("noicon.desktop", "", ""),
+        ]);
+        assert_eq!(icon_for("brave-browser", &map), Some("brave-desktop"));
+        assert_eq!(icon_for("org.kde.konsole", &map), Some("utilities-terminal"));
+        assert_eq!(icon_for("konsole", &map), Some("utilities-terminal"), "theo StartupWMClass");
+        assert_eq!(icon_for("TelegramDesktop", &map), Some("org.telegram.desktop"));
+        assert_eq!(icon_for("jetbrains-idea", &map), Some("/opt/idea/bin/idea.svg"));
+        assert_eq!(icon_for("org.gnome.Konsole", &map), Some("utilities-terminal"), "cùng đoạn cuối");
+        assert_eq!(icon_for("noicon", &map), None);
+        assert_eq!(icon_for("", &map), None);
+    }
+
     #[test]
     fn app_ids_from_desktop_entry() {
         let app = App {

@@ -20,8 +20,6 @@ pub(crate) const FG: Rgb = [0xed, 0xf0, 0xf5];
 pub(crate) const MUTED: Rgb = [0xa0, 0xaa, 0xab];
 pub(crate) const ACCENT: Rgb = [0x41, 0xc7, 0x7c];
 pub(crate) const ON_ACCENT: Rgb = PAGE;
-pub(crate) const BLUE: Rgb = [0x47, 0x85, 0xeb];
-pub(crate) const PURPLE: Rgb = [0x90, 0x59, 0xc8];
 pub(crate) const YELLOW: Rgb = [0xf9, 0xa5, 0x5b];
 pub(crate) const RED: Rgb = [0xe6, 0x4e, 0x42];
 /// Chữ của tab cửa sổ đang thu nhỏ.
@@ -103,26 +101,14 @@ pub struct Frame<'a> {
     pub tray: &'a [TrayItem],
     /// Tên app theo mã (từ file .desktop), cho chữ trên tab cửa sổ.
     pub names: &'a std::collections::HashMap<String, String>,
+    /// Biểu tượng app theo app_id của cửa sổ (`IconFinder::load_app_icon`), đã đọc ở cỡ
+    /// `TAB_ICON` × tỉ lệ. Thiếu thì tab vẽ chữ cái đầu của tên app.
+    pub tab_icons: &'a std::collections::HashMap<String, Option<traymodel::Icon>>,
 }
 
-/// Biểu tượng và màu theo app_id của cửa sổ.
-fn app_glyph(app_id: &str) -> (&'static str, Rgb) {
-    let id = app_id.to_lowercase();
-    let has = |keys: &[&str]| keys.iter().any(|k| id.contains(k));
-    if has(&["foot", "alacritty", "kitty", "terminal", "wezterm", "ghostty", "konsole"]) {
-        ("\u{f120}", ACCENT)
-    } else if has(&["firefox", "chrom", "brave", "browser", "epiphany"]) {
-        ("\u{f0ac}", BLUE)
-    } else if has(&["code", "zed", "nvim", "helix", "editor", "kate"]) {
-        ("\u{f121}", PURPLE)
-    } else if has(&["nautilus", "thunar", "dolphin", "files", "nemo", "pcmanfm"]) {
-        ("\u{f07b}", YELLOW)
-    } else if has(&["spotify", "music", "rhythmbox", "audacious"]) {
-        ("\u{f001}", RED)
-    } else {
-        (ICON_FULL, MUTED)
-    }
-}
+/// Cỡ biểu tượng app trên tab cửa sổ (pixel logic).
+pub const TAB_ICON: f32 = 16.0;
+
 
 
 struct Painter<'a> {
@@ -313,17 +299,14 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
     for win in f.state.current() {
         let on = f.state.focused == Some(win.id);
         let hovered = matches!(f.hover, Some(Hit::Tab(id)) | Some(Hit::Close(id)) if id == win.id);
-        let (glyph, glyph_color) = app_glyph(&win.app_id);
-        let glyph_color = if win.minimized { DIM } else { glyph_color };
         // Tab chỉ ghi tên app và PID (tiêu đề cửa sổ hay dài và đổi liên tục: tên thư mục, trang web…).
         let name = crate::desktop::app_display_name(&win.app_id, f.names);
         let title = truncate(&p, regular, &name, 12.0, TITLE_MAX);
         let pid = win.pid.map(|p| p.to_string()).unwrap_or_default();
-        let glyph_w = p.measure(regular, glyph, 13.0);
         let title_w = p.measure(regular, &title, 12.0);
         let pid_w = if pid.is_empty() { 0.0 } else { 5.0 + p.measure(regular, &pid, 10.0) };
         let close_w = p.measure(regular, ICON_CLOSE, 10.0);
-        let w = 9.0 + glyph_w + 7.0 + title_w + pid_w + 9.0 + close_w + 7.0;
+        let w = 9.0 + TAB_ICON + 7.0 + title_w + pid_w + 9.0 + close_w + 7.0;
         if x + w > tabs_end {
             break; // hết chỗ trên thanh bar
         }
@@ -336,7 +319,22 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
             p.pill(x + 6.0, PILL_Y + PILL_H - 2.0, w - 12.0, 2.0, 1.0, ACCENT);
         }
         let mut tx = x + 9.0;
-        tx += p.text(regular, glyph, 13.0, tx, glyph_color) + 7.0;
+        // Biểu tượng của app (cửa sổ thu nhỏ thì mờ đi); không có thì chữ cái đầu của tên app.
+        let (s, size) = (p.scale, (TAB_ICON * p.scale).round() as u32);
+        let iy = (((HEIGHT as f32 - 1.0) / 2.0 - TAB_ICON / 2.0) * s).round() as i32;
+        match f.tab_icons.get(&win.app_id).and_then(Option::as_ref) {
+            Some(icon) => {
+                let opacity = if win.minimized { 0.45 } else { 1.0 };
+                traymodel::draw_icon_faded(p.c, icon, (tx * s).round() as i32, iy, size, opacity);
+            }
+            None => {
+                let letter: String = name.chars().next().unwrap_or('?').to_uppercase().collect();
+                let lw = p.measure(regular, &letter, 11.0);
+                p.pill(tx, PILL_Y + 4.0, TAB_ICON, TAB_ICON, 4.0, RAISE);
+                p.text(regular, &letter, 11.0, tx + (TAB_ICON - lw) / 2.0, if win.minimized { DIM } else { FG });
+            }
+        }
+        tx += TAB_ICON + 7.0;
         let title_color = match (on || hovered, win.minimized) {
             (true, _) => FG,
             (false, true) => DIM,

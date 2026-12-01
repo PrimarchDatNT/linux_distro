@@ -58,7 +58,7 @@ cd linux_distro/packaging/arch
 makepkg -si
 ```
 
-Nên cài thêm: `foot` (terminal), `xwayland-satellite` (app X11), `fcitx5 fcitx5-unikey` hoặc
+Nên cài thêm: `mako` (hiện thông báo; thiếu nó app như Slack treo 25 giây mỗi lần thông báo), `foot` (terminal), `xwayland-satellite` (app X11), `fcitx5 fcitx5-unikey` hoặc
 `fcitx5-bamboo` (gõ tiếng Việt), `adwaita-cursors` (con trỏ).
 
 **Thử an toàn trước:** đang ở desktop hiện tại (KDE…), mở terminal và chạy `linux-distro`. Compositor
@@ -101,6 +101,9 @@ Tự khởi động app:
 - Theo chuẩn freedesktop: các mục trong `~/.config/autostart` và `/etc/xdg/autostart`, như khay cập
   nhật của CachyOS hay KDE Connect. Mục dành riêng cho desktop khác (`OnlyShowIn=KDE`…) thì bỏ qua;
   tắt một mục bằng file cùng tên có `Hidden=true` trong `~/.config/autostart`.
+- Trình hiện thông báo `mako`, nếu máy có: cùng màu với thanh bar (cấu hình kèm theo ở
+  `/usr/share/linux-distro/mako.conf`; có `~/.config/mako/config` thì dùng file đó). Bấm thông báo để
+  mở đúng chỗ trong app, bấm phải để ẩn.
 - Bộ gõ `fcitx5` luôn được mở nếu máy có cài. Nếu phiên khác của bạn (Plasma ở VT khác) đang giữ
   fcitx5 thì phiên này lấy lại, để gõ được tiếng Việt.
 - Thêm lệnh riêng: mỗi dòng một lệnh trong `~/.config/linux-distro/autostart`.
@@ -294,6 +297,11 @@ code của niri.
 - HiDPI: tỉ lệ tự đoán theo cỡ màn hình hoặc đặt trong cấu hình, đổi được lúc đang chạy; báo cho app
   qua fractional-scale (tỉ lệ lẻ) và preferred_buffer_scale (tỉ lệ nguyên); con trỏ và vạch trên
   khe vẽ đúng cỡ ở mọi tỉ lệ.
+- Toàn màn hình (xdg-shell fullscreen: video, F11 trong trình duyệt, lớp phủ chọn vùng của
+  Spectacle): cửa sổ phủ cả màn hình, che thanh bar (menu ứng dụng, bảng âm lượng vẫn hiện), các
+  cửa sổ khác của desktop đó tạm ẩn mà không bị đổi cỡ, bàn phím vào cửa sổ đó.
+- Cửa sổ mới chỉ được xếp vào chỗ ở lần commit đầu, khi đã biết nó là hộp thoại, cửa sổ cỡ cố
+  định hay xin toàn màn hình: các ô khác ở Desktop 2 không co lại rồi giãn ra.
 - xdg-activation: app xin đưa cửa sổ ra trước thì sang desktop chứa nó và chọn nó, nhưng chỉ khi
   người dùng muốn (vừa bấm vào thanh bar, app mở từ menu ứng dụng, hoặc app đang giữ bàn phím),
   để app không tự giành bàn phím (activation.rs).
@@ -310,7 +318,11 @@ cargo run -p compositor -- -c foot              # mở sẵn một app
 cargo run -p compositor -- --no-bar             # không mở thanh bar
 ```
 
-Thanh bar: bấm nút 1/2/3 để chuyển desktop, bấm tab để chọn cửa sổ (tab ghi tên app và PID, không
+Biểu tượng trên tab là hình chính app cài (theo `Icon=` trong file .desktop của app, tìm trong hicolor
+và /usr/share/pixmaps trước), không có thì của Papirus, cuối cùng là biểu tượng chung
+`application-default-icon`; `linux-distro-bar --icon-for <app_id>` in ra file tab dùng.
+
+Thanh bar: bấm nút 1/2/3 để chuyển desktop, bấm tab để chọn cửa sổ (tab có biểu tượng của app, tên app và PID, không
 ghi tiêu đề cửa sổ cho gọn), bấm biểu tượng đóng trên tab,
 bấm `+` để mở terminal.
 

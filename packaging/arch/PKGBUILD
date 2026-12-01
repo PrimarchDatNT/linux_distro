@@ -3,7 +3,7 @@
 # Sau khi cài: đăng xuất, chọn phiên "linux-distro" ở màn hình đăng nhập.
 
 pkgname=linux-distro-desktop
-pkgver=0.16.0
+pkgver=0.17.0
 pkgrel=1
 pkgdesc="Desktop thử nghiệm: compositor Wayland tự viết, ba desktop, thanh bar, màn khoá"
 arch=('x86_64' 'aarch64')
@@ -34,6 +34,7 @@ optdepends=(
   'wireplumber: âm lượng trong trung tâm điều khiển (wpctl)'
   'brightnessctl: độ sáng màn hình khi logind không đặt được'
   'spectacle: chụp màn hình (Print, Super+Shift+S)'
+  'mako: hiện thông báo (thiếu thì app như Slack treo 25 giây mỗi lần thông báo)'
   'breeze-icons: biểu tượng cho app trong khay ứng dụng chạy nền (hoặc papirus-icon-theme)'
 )
 options=('!lto')
@@ -68,6 +69,7 @@ package() {
   install -Dm644 packaging/linux-distro-lock.pam "$pkgdir/etc/pam.d/linux-distro-lock"
   install -Dm755 packaging/linux-distro-session "$pkgdir/usr/bin/linux-distro-session"
   install -Dm644 packaging/linux-distro.desktop "$pkgdir/usr/share/wayland-sessions/linux-distro.desktop"
+  install -Dm644 packaging/mako.conf "$pkgdir/usr/share/linux-distro/mako.conf"
   install -Dm644 README.md "$pkgdir/usr/share/doc/linux-distro/README.md"
   install -Dm644 "$srcdir/GoogleSans.ttf" "$pkgdir/usr/share/fonts/TTF/GoogleSans[GRAD,opsz,wght].ttf"
   install -Dm644 "$srcdir/GoogleSans-OFL.txt" "$pkgdir/usr/share/licenses/$pkgname/GoogleSans-OFL.txt"

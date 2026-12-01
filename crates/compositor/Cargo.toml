@@ -38,3 +38,5 @@ tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
 # Chụp màn hình cho Spectacle: dịch vụ D-Bus org.kde.KWin.ScreenShot2 (cùng bản với thanh bar).
 zbus = "5"
 zvariant = "5"
+# Cùng bản Smithay dùng; bật API đặt cỡ bộ đệm gửi cho mỗi app (chỉ là cờ, không liên kết libwayland).
+wayland-server = { version = "0.31.14", features = ["libwayland_1_23"] }

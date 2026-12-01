@@ -41,6 +41,11 @@ fn preview(path: &str, width: u32, scale: f32, desk: u8) {
     state.focused = state.current().last().map(|w| w.id);
     let sys = system::sample();
     let tray = traymodel::sample_items();
+    // Biểu tượng app trên tab: tìm như thanh bar thật (file .desktop của máy, hình app cài, Papirus).
+    let mut finder = icons::IconFinder::for_apps();
+    let icon_names = desktop::icon_map(&desktop::load_all());
+    let px = (draw::TAB_ICON * scale).round() as u32;
+    let tab_icons = state.windows.iter().map(|w| (w.app_id.clone(), finder.load_app_icon(&w.app_id, &icon_names, px))).collect();
     let frame = draw::Frame {
         state: &state,
         clock: &clock(),
@@ -49,6 +54,7 @@ fn preview(path: &str, width: u32, scale: f32, desk: u8) {
         panel_open: false,
         tray: &tray,
         names: &desktop::name_map(&desktop::sample_apps()),
+        tab_icons: &tab_icons,
     };
     let (canvas, _) = draw::draw(&mut fonts, &frame, width, scale);
     let file = std::io::BufWriter::new(std::fs::File::create(path).expect("tạo file ảnh"));
@@ -208,6 +214,16 @@ fn main() {
             "--width" => width = args.next().and_then(|v| v.parse().ok()).expect("--width cần một số"),
             "--scale" => scale = args.next().and_then(|v| v.parse().ok()).expect("--scale cần một số"),
             "--desk" => desk = args.next().and_then(|v| v.parse().ok()).expect("--desk cần 1, 2 hoặc 3"),
+            // In ra file biểu tượng tab dùng cho từng app_id (xem cửa sổ nào lấy hình nào).
+            "--icon-for" => {
+                let mut finder = icons::IconFinder::for_apps();
+                let icon_names = desktop::icon_map(&desktop::load_all());
+                for id in args.by_ref() {
+                    let path = finder.find_app_icon(&id, &icon_names, 32);
+                    println!("{id}\t{}", path.map_or("(không có)".into(), |p| p.display().to_string()));
+                }
+                return;
+            }
             other => {
                 eprintln!("Không hiểu tham số: {other}");
                 std::process::exit(2);

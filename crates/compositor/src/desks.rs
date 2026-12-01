@@ -64,6 +64,8 @@ pub struct Desks {
     popup_focus: bool,
     /// Cửa sổ người dùng đã đưa từ lớp nổi vào hẳn một desktop: không tự cho nổi lại.
     pinned_down: HashSet<WinId>,
+    /// Cửa sổ app xin toàn màn hình (xdg-shell fullscreen).
+    fullscreen: HashSet<WinId>,
     pub policy: Policy,
     /// Thứ tự cửa sổ dùng gần nhất, cho Alt+Tab.
     switcher: Switcher,
@@ -83,6 +85,7 @@ impl Desks {
             popups: Floating::new(),
             popup_focus: false,
             pinned_down: HashSet::new(),
+            fullscreen: HashSet::new(),
             policy: Policy::Smart,
             switcher: Switcher::new(),
             windows: HashMap::new(),
@@ -110,13 +113,59 @@ impl Desks {
         self.windows.iter().find(|(_, w)| *w == window).map(|(id, _)| *id)
     }
 
-    /// Thêm cửa sổ mới vào desktop đang xem.
-    pub fn add(&mut self, window: Window, usable: Rectangle32) -> WinId {
+    /// Ghi nhận cửa sổ app vừa tạo. Chưa xếp vào đâu (`place` / `make_popup`): lúc này chưa biết
+    /// nó là hộp thoại, cửa sổ cỡ cố định hay xin toàn màn hình; xếp vội thì các ô khác ở Desktop 2
+    /// co lại rồi giãn ra.
+    pub fn add(&mut self, window: Window) -> WinId {
         let id = self.next;
         self.next += 1;
         self.windows.insert(id, window);
-        self.insert(id, self.desk, usable, true);
         id
+    }
+
+    /// Xếp cửa sổ mới vào desktop đang xem và chọn nó.
+    pub fn place(&mut self, id: WinId, usable: Rectangle32) {
+        if self.is_placed(id) || !self.windows.contains_key(&id) {
+            return;
+        }
+        self.insert(id, self.desk, usable, true);
+        self.popup_focus = false;
+    }
+
+    /// Cửa sổ đã được xếp (vào một desktop hoặc lớp nổi).
+    pub fn is_placed(&self, id: WinId) -> bool {
+        self.desk_of(id).is_some() || self.popups.contains(id)
+    }
+
+    /// App xin (`on`) hoặc thôi toàn màn hình. Trả về `true` nếu có đổi.
+    pub fn set_fullscreen(&mut self, id: WinId, on: bool) -> bool {
+        if on && self.windows.contains_key(&id) { self.fullscreen.insert(id) } else { self.fullscreen.remove(&id) }
+    }
+
+    pub fn is_fullscreen(&self, id: WinId) -> bool {
+        self.fullscreen.contains(&id)
+    }
+
+    /// Cửa sổ toàn màn hình đang hiện (che cả thanh bar, các cửa sổ khác của desktop tạm ẩn): ở lớp
+    /// nổi, hoặc của desktop đang xem (Desktop 1: tab đang mở; Desktop 2, 3: ưu tiên cửa sổ đang
+    /// chọn).
+    pub fn shown_fullscreen(&self) -> Option<WinId> {
+        if self.fullscreen.is_empty() {
+            return None;
+        }
+        let fs = |id: &WinId| self.fullscreen.contains(id);
+        if let Some(id) = self.popups.focused().filter(fs) {
+            return Some(id);
+        }
+        match self.desk {
+            Desk::One => self.tabs.active().filter(fs),
+            Desk::Two => self.tree.focused_window().filter(fs).or_else(|| self.tree.windows().into_iter().find(fs)),
+            Desk::Three => self
+                .floating
+                .focused()
+                .filter(fs)
+                .or_else(|| self.floating.list().into_iter().find(|id| fs(id) && !self.floating.is_minimized(*id))),
+        }
     }
 
     /// Đưa cửa sổ vào một desktop. `new`: cửa sổ vừa mở (ở Desktop 3 thì để app tự chọn cỡ).
@@ -159,6 +208,7 @@ impl Desks {
         self.popups.remove(id);
         self.popups.forget(id);
         self.pinned_down.remove(&id);
+        self.fullscreen.remove(&id);
         self.switcher.forget(id);
         self.targets.remove(&id);
         let window = self.windows.remove(&id);
@@ -231,6 +281,10 @@ impl Desks {
     /// Cửa sổ đang chọn: cửa sổ nổi trên cùng nếu bàn phím đang ở lớp nổi, không thì cửa sổ đang
     /// chọn của desktop đang xem.
     pub fn focused(&self) -> Option<WinId> {
+        // Cửa sổ toàn màn hình đang hiện giữ bàn phím (các cửa sổ khác đang bị che).
+        if let Some(id) = self.shown_fullscreen() {
+            return Some(id);
+        }
         if self.popup_focus {
             if let Some(id) = self.popups.focused() {
                 return Some(id);
@@ -339,8 +393,12 @@ impl Desks {
     }
 
     /// Các cửa sổ đang hiện và vị trí của chúng trên màn hình, dưới cùng trước: cửa sổ của desktop
-    /// đang xem, rồi tới lớp nổi.
-    pub fn visible(&mut self, usable: Rectangle32) -> Vec<(WinId, Rectangle32)> {
+    /// đang xem, rồi tới lớp nổi. Có cửa sổ toàn màn hình thì chỉ nó, phủ cả màn hình `full`.
+    pub fn visible(&mut self, usable: Rectangle32, full: Rectangle32) -> Vec<(WinId, Rectangle32)> {
+        if let Some(id) = self.shown_fullscreen() {
+            self.targets = [(id, full)].into_iter().collect();
+            return vec![(id, full)];
+        }
         let mut list = match self.desk {
             Desk::One => self.tabs.active().map(|id| vec![(id, usable)]).unwrap_or_default(),
             Desk::Two => {

@@ -59,6 +59,11 @@ fn spawn(cmd: &std::path::Path, args: &[&str]) {
 
 /// App X11 chạy qua xwayland-satellite (nếu máy có cài), trên một số DISPLAY còn trống.
 #[cfg(target_os = "linux")]
+/// Cỡ bộ đệm gửi tối đa cho mỗi app (xem chỗ tạo `Display`).
+#[cfg(target_os = "linux")]
+const CLIENT_BUFFER_MAX: usize = 4 * 1024 * 1024;
+
+#[cfg(target_os = "linux")]
 fn start_xwayland_satellite() {
     let Some(bin) = find_in_path("xwayland-satellite") else {
         // Không để app X11 lọt sang X server của desktop bên ngoài (khi chạy lồng).
@@ -85,6 +90,7 @@ fn start_xwayland_satellite() {
 ///   desktop khác (`OnlyShowIn=KDE`…), ví dụ khay cập nhật của CachyOS, KDE Connect;
 /// - bộ gõ fcitx5 (trừ khi người dùng tắt mục tự khởi động của nó): compositor tự mở, và nếu một
 ///   phiên khác của cùng người dùng đang giữ fcitx5 (Plasma ở VT khác) thì bảo bản đó thoát trước;
+/// - trình hiện thông báo mako, nếu máy có (xem `start_notifications`);
 /// - các lệnh trong `~/.config/linux-distro/autostart`, mỗi dòng một lệnh.
 #[cfg(target_os = "linux")]
 fn autostart() {
@@ -102,10 +108,32 @@ fn autostart() {
     if want_fcitx {
         spawn(sh, &["-c", "fcitx5-remote -e >/dev/null 2>&1; sleep 0.5; exec fcitx5 -d -r"]);
     }
+    start_notifications();
     let text = config::dir().and_then(|d| std::fs::read_to_string(d.join("autostart")).ok());
     for line in text.iter().flat_map(|t| t.lines()).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         spawn(sh, &["-c", line]);
     }
+}
+
+/// Cấu hình mako kèm theo distro (packaging/mako.conf), dùng khi người dùng chưa có cấu hình riêng.
+#[cfg(target_os = "linux")]
+const MAKO_CONFIG: &str = "/usr/share/linux-distro/mako.conf";
+
+/// Mở trình hiện thông báo mako (nếu máy có). Thiếu trình hiện thông báo, app hiện thông báo qua
+/// D-Bus (Slack khi có tin nhắn mới…) phải chờ 25 giây rồi mới bỏ cuộc, vì file dịch vụ của Plasma
+/// chờ plasmashell, mà ngoài Plasma thì không có plasmashell; trong lúc chờ app đứng hình.
+#[cfg(target_os = "linux")]
+fn start_notifications() {
+    if find_in_path("mako").is_none() {
+        eprintln!("Không có mako: app hiện thông báo sẽ bị treo 25 giây mỗi lần (cài: sudo pacman -S mako).");
+        return;
+    }
+    let own = config::dir().and_then(|d| d.parent().map(|c| c.join("mako/config"))).is_some_and(|p| p.is_file());
+    let mut args: Vec<&str> = Vec::new();
+    if !own && std::path::Path::new(MAKO_CONFIG).is_file() {
+        args.extend(["--config", MAKO_CONFIG]);
+    }
+    spawn(std::path::Path::new("mako"), &args);
 }
 
 #[cfg(target_os = "linux")]
@@ -166,6 +194,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut event_loop: EventLoop<'static, LoopData> = EventLoop::try_new()?;
     let display: Display<state::Comp> = Display::new()?;
+    // Bộ đệm gửi cho mỗi app tối đa 4 MB (mặc định 4 KB). App đứng hình vài giây (Slack chờ D-Bus 25
+    // giây khi hiện thông báo…) trong lúc chuột di qua là đầy 4 KB, và thư viện Wayland ngắt kết nối
+    // của app: cửa sổ biến mất. Bộ đệm chỉ lớn lên khi app chậm đọc.
+    display.handle().set_default_max_buffer_size(CLIENT_BUFFER_MAX);
     let display_handle = display.handle();
     let mut state = state::Comp::new(&mut event_loop, display, mod_key, config, lock_command);
 

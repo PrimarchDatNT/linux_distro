@@ -340,9 +340,15 @@ pub fn sample_menu() -> Vec<MenuItem> {
 /// Vẽ biểu tượng vào ô vuông `size` pixel tại (x, y) của `canvas`, thu nhỏ bằng cách lấy trung bình
 /// vùng (mịn hơn lấy điểm gần nhất), trộn theo độ trong suốt.
 pub fn draw_icon(canvas: &mut Canvas, icon: &Icon, x: i32, y: i32, size: u32) {
-    if size == 0 {
+    draw_icon_faded(canvas, icon, x, y, size, 1.0);
+}
+
+/// Như `draw_icon`, với độ đậm `opacity` (0 = trong suốt, 1 = như ảnh gốc).
+pub fn draw_icon_faded(canvas: &mut Canvas, icon: &Icon, x: i32, y: i32, size: u32, opacity: f32) {
+    if size == 0 || opacity <= 0.0 {
         return;
     }
+    let fade = (opacity.min(1.0) * 256.0) as u32;
     // Giữ tỉ lệ khung hình, căn giữa trong ô.
     let k = (size as f32 / icon.w as f32).min(size as f32 / icon.h as f32);
     let (dw, dh) = (((icon.w as f32 * k).round() as u32).max(1), ((icon.h as f32 * k).round() as u32).max(1));
@@ -371,13 +377,13 @@ pub fn draw_icon(canvas: &mut Canvas, icon: &Icon, x: i32, y: i32, size: u32) {
                     n += 1;
                 }
             }
-            let a = acc[3] / n;
+            let a = acc[3] / n * fade / 256;
             if a == 0 {
                 continue;
             }
             let o = ((py as u32 * canvas.width + px as u32) * 3) as usize;
             for c in 0..3 {
-                let src = acc[c] / n;
+                let src = acc[c] / n * fade / 256;
                 let dst = canvas.pixels[o + c] as u32;
                 canvas.pixels[o + c] = (src + dst * (255 - a) / 255).min(255) as u8;
             }

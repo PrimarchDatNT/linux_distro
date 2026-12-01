@@ -78,7 +78,8 @@ pub fn init_winit(event_loop: &mut EventLoop<LoopData>, data: &mut LoopData) -> 
                 state.prepare_decorations();
                 {
                     let (renderer, mut framebuffer) = backend.bind().expect("gắn bộ vẽ");
-                    let elements = match scene_elements(renderer, &output, &state.space, &state.lock, overlay, &state.decor) {
+                    let hide_bar = state.desks.shown_fullscreen().is_some();
+                    let elements = match scene_elements(renderer, &output, &state.space, &state.lock, overlay, &state.decor, hide_bar) {
                         Ok(elements) => elements,
                         Err(e) => {
                             eprintln!("Không vẽ được: {e}");
