@@ -28,6 +28,10 @@ if [ -z "$QT_QPA_PLATFORMTHEME" ] && [ -e /usr/lib/qt6/plugins/platformthemes/KD
     export QT_QPA_PLATFORMTHEME=kde
 fi
 
+# Như Plasma: thiết lập mặc định của giao diện KDE đang chọn (Breeze Dark: bộ biểu tượng breeze-dark,
+# con trỏ, tên bộ màu…) nằm trong ~/.config/kdedefaults; app KDE chỉ thấy khi thư mục này có trong
+# XDG_CONFIG_DIRS. Compositor chuyển biến này (cùng QT_QPA_PLATFORMTHEME) cho các dịch vụ D-Bus.
+export XDG_CONFIG_DIRS="${XDG_CONFIG_HOME:-$HOME/.config}/kdedefaults:${XDG_CONFIG_DIRS:-/etc/xdg}"
 log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/linux-distro"
 mkdir -p "$log_dir"
 # Giữ log của lần chạy trước để xem lỗi nếu phiên vừa rồi bị sập.

@@ -168,6 +168,12 @@ nổi giữa cửa sổ của app đã mở nó (giao thức xdg-foreign). Mở 
 bằng Gwenview, thư mục bằng Dolphin, video bằng Haruna…; app bạn tự chọn (`~/.config/mimeapps.list`,
 chỉnh trong System Settings của Plasma) vẫn được ưu tiên.
 
+Giao diện sáng / tối theo KDE: như Plasma, phiên đặt `XDG_CONFIG_DIRS` có `~/.config/kdedefaults` (bộ
+màu, bộ biểu tượng, con trỏ của giao diện KDE đang chọn, ví dụ Breeze Dark) và chuyển nó cùng
+`QT_QPA_PLATFORMTHEME=kde` cho các dịch vụ D-Bus/systemd. Cổng KDE lấy sáng / tối theo bảng màu Qt
+của nó: thiếu `QT_QPA_PLATFORMTHEME` thì nó báo giao diện sáng, Brave, Chromium, app Electron hiện màu
+sáng dù KDE đang dùng giao diện tối.
+
 App GTK và app Wayland khác gõ tiếng Việt qua giao thức text-input v3. Chromium và app Electron
 (Slack, VS Code, Discord…) chạy Wayland với `--enable-wayland-ime` mặc định dùng text-input v1
 (KDE có, distro này không), nên cần thêm `--wayland-text-input-version=3`.

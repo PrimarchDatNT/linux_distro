@@ -93,7 +93,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if hardware {
         // Cho các dịch vụ dbus/systemd (portal, thông báo…) biết phiên Wayland mới.
         if let Some(bin) = platform::path::find_in_path("dbus-update-activation-environment") {
-            session::spawn(&mut *data.state.launcher, &bin, &["--systemd", "WAYLAND_DISPLAY", "DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", ipc::ENV]);
+            // XDG_CONFIG_DIRS (có ~/.config/kdedefaults) và QT_QPA_PLATFORMTHEME: cổng KDE và app mở qua
+            // D-Bus thấy đúng giao diện KDE đang chọn (bộ màu tối, biểu tượng). Biến chưa đặt thì bỏ qua.
+            let vars = [
+                "WAYLAND_DISPLAY",
+                "DISPLAY",
+                "XDG_CURRENT_DESKTOP",
+                "XDG_SESSION_TYPE",
+                "XDG_SESSION_DESKTOP",
+                "XDG_CONFIG_DIRS",
+                "QT_QPA_PLATFORMTHEME",
+                ipc::ENV,
+            ];
+            let args: Vec<&str> = std::iter::once("--systemd").chain(vars).collect();
+            session::spawn(&mut *data.state.launcher, &bin, &args);
         }
     }
 
