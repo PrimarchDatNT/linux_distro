@@ -141,6 +141,105 @@ pub enum Command {
     },
     /// Bấm biểu tượng của app ở khay: chọn cửa sổ của tiến trình `pid` (sang desktop chứa nó).
     FocusPid { pid: u32 },
+    /// Hỏi số liệu hiệu năng (`linux-distro --stats`): compositor trả [`StatsReply`] cho riêng
+    /// người hỏi. `seconds`: tính khung hình trong chừng này giây gần nhất; `frames`: kèm chừng
+    /// này khung hình chi tiết gần nhất.
+    Stats {
+        #[serde(default = "default_stats_seconds")]
+        seconds: u32,
+        #[serde(default)]
+        frames: u32,
+    },
+}
+
+fn default_stats_seconds() -> u32 {
+    10
+}
+
+/// Trả lời [`Command::Stats`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StatsReply {
+    pub stats: Stats,
+}
+
+/// Số liệu hiệu năng của compositor.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Stats {
+    /// Số giây khung hình được tính (tính lùi từ lúc hỏi; ít hơn nếu compositor mới chạy).
+    pub seconds: f32,
+    /// Giây từ lúc compositor chạy tới lúc trả lời (để tính tốc độ vẽ của app giữa hai lần hỏi).
+    pub uptime: f64,
+    pub outputs: Vec<OutputStats>,
+    /// Số lần app vẽ (commit) cộng dồn từ lúc compositor chạy, theo cửa sổ đang mở.
+    pub commits: Vec<AppCommits>,
+    /// Các lần giật gần nhất (lỡ nhịp khi đang vẽ liên tục), mới nhất trước.
+    pub hitches: Vec<Hitch>,
+    /// Khung hình chi tiết gần nhất, mới nhất trước (khi hỏi `frames`).
+    pub frames: Vec<FrameRow>,
+}
+
+/// Số liệu khung hình của một màn hình.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OutputStats {
+    pub name: String,
+    pub refresh_hz: f32,
+    /// Khung đưa lên màn hình.
+    pub presented: u32,
+    /// Lần vẽ mà không có gì đổi (không đưa lên).
+    pub empty: u32,
+    /// Khung hiện thẳng bộ đệm của app, không cần ghép (direct scanout).
+    pub direct: u32,
+    /// Khung dùng mặt phẳng con trỏ phần cứng.
+    pub cursor_plane: u32,
+    /// Số nhịp bị lỡ khi đang vẽ liên tục.
+    pub missed: u32,
+    /// Thời gian CPU dựng cảnh và đưa khung lên (ms).
+    pub render_ms: Percentiles,
+    /// Từ lúc đưa khung lên tới lúc màn hình hiện nó (ms).
+    pub latency_ms: Percentiles,
+    /// Khoảng cách giữa hai khung liên tiếp khi đang vẽ liên tục (ms).
+    pub interval_ms: Percentiles,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Percentiles {
+    pub p50: f32,
+    pub p95: f32,
+    pub p99: f32,
+    pub max: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AppCommits {
+    pub id: u64,
+    pub app_id: String,
+    pub pid: Option<u32>,
+    pub commits: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Hitch {
+    /// Bao nhiêu giây trước lúc hỏi.
+    pub ago: f32,
+    pub output: String,
+    pub interval_ms: f32,
+    pub render_ms: f32,
+    pub missed: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FrameRow {
+    /// Bao nhiêu ms trước lúc hỏi (lúc bắt đầu vẽ).
+    pub ago_ms: f32,
+    pub output: String,
+    pub render_ms: f32,
+    /// Đã đưa lên màn hình (khung có thay đổi).
+    pub queued: bool,
+    pub direct: bool,
+    pub cursor_plane: bool,
+    pub elements: u32,
+    pub latency_ms: Option<f32>,
+    pub interval_ms: Option<f32>,
 }
 
 /// Đường dẫn socket cho một phiên Wayland, ví dụ `$XDG_RUNTIME_DIR/linux-distro-wayland-1.sock`.
@@ -243,6 +342,12 @@ mod tests {
         assert_eq!(decode::<Command>(&encode(&l)), Some(l));
         let l = Command::Launch { command: "slack".into(), terminal: false, app_ids: vec!["slack".into(), "Slack".into()] };
         assert_eq!(decode::<Command>(&encode(&l)), Some(l));
+        let st = Command::Stats { seconds: 1, frames: 20 };
+        assert_eq!(decode::<Command>(&encode(&st)), Some(st));
+        assert_eq!(decode::<Command>("{\"cmd\":\"stats\"}"), Some(Command::Stats { seconds: 10, frames: 0 }));
+        let reply = StatsReply { stats: Stats { seconds: 2.0, ..Default::default() } };
+        assert_eq!(decode::<StatsReply>(&encode(&reply)), Some(reply.clone()));
+        assert_eq!(decode::<State>(&encode(&reply)), None, "không lẫn với tin trạng thái");
         let f = Command::FocusPid { pid: 42 };
         assert_eq!(encode(&f), "{\"cmd\":\"focus_pid\",\"pid\":42}\n");
         assert_eq!(decode::<Command>(&encode(&f)), Some(f));

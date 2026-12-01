@@ -25,3 +25,5 @@ nucleo-matcher = "0.3"
 smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop", "xkbcommon"] }
 # Khay ứng dụng chạy nền: giao thức StatusNotifierItem và dbusmenu trên D-Bus.
 zbus = "5"
+# Báo thiết bị vừa cắm (điện thoại, USB): nghe udev (cùng bản Smithay dùng).
+udev = "0.9.3"

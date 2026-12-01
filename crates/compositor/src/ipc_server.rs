@@ -79,13 +79,21 @@ impl Comp {
                         return Ok(PostAction::Remove);
                     }
                     Ok(n) => {
+                        let mut redraw = false;
                         for line in lines.push(&buf[..n]) {
                             match ipc::decode::<Command>(&line) {
-                                Some(cmd) => data.state.run_command(cmd),
+                                // Hỏi số liệu: trả riêng cho người hỏi, không vẽ lại (khỏi làm lệch số liệu).
+                                Some(Command::Stats { seconds, frames }) => data.state.reply_stats(id, seconds, frames),
+                                Some(cmd) => {
+                                    data.state.run_command(cmd);
+                                    redraw = true;
+                                }
                                 None => eprintln!("IPC: bỏ qua tin không hiểu: {line}"),
                             }
                         }
-                        data.state.queue_redraw();
+                        if redraw {
+                            data.state.queue_redraw();
+                        }
                     }
                     Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(PostAction::Continue),
                     Err(_) => {
@@ -98,6 +106,27 @@ impl Comp {
         if inserted.is_err() {
             self.ipc.clients.retain(|(c, _)| *c != id);
         }
+    }
+
+    /// Trả số liệu hiệu năng cho client `id` (lệnh `stats`, xem stats.rs). Socket đang ở chế độ
+    /// không chặn: đổi sang chặn (tối đa 1 giây) để ghi trọn tin, rồi đổi lại.
+    fn reply_stats(&mut self, id: u64, seconds: u32, frames: u32) {
+        let app = |win: u64| {
+            let toplevel = self.desks.window(win)?.toplevel()?.clone();
+            let pid = toplevel
+                .wl_surface()
+                .client()
+                .and_then(|c| c.get_credentials(&self.display_handle).ok())
+                .map(|c| c.pid as u32);
+            Some((crate::handlers::toplevel_app_id(&toplevel), pid))
+        };
+        let stats = self.stats.report(std::time::Instant::now(), seconds, frames.min(2048), app);
+        let line = ipc::encode(&ipc::StatsReply { stats });
+        let Some((_, stream)) = self.ipc.clients.iter_mut().find(|(c, _)| *c == id) else { return };
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(1)));
+        let _ = stream.write_all(line.as_bytes());
+        let _ = stream.set_nonblocking(true);
     }
 
     /// Trạng thái gửi cho thanh bar.
@@ -175,6 +204,8 @@ impl Comp {
             }
             Command::Terminal => crate::input::spawn_terminal(self.config.terminal.as_deref()),
             Command::FocusPid { pid } => self.focus_pid(pid),
+            // Trả lời ngay ở chỗ đọc lệnh (cần biết ai hỏi), xem `reply_stats`.
+            Command::Stats { .. } => {}
             Command::Launch { command, terminal, app_ids } => {
                 if terminal {
                     crate::input::spawn_terminal_with(self.config.terminal.as_deref(), &["-e", "sh", "-c", &command]);

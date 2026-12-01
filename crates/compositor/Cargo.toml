@@ -40,3 +40,5 @@ zbus = "5"
 zvariant = "5"
 # Cùng bản Smithay dùng; bật API đặt cỡ bộ đệm gửi cho mỗi app (chỉ là cờ, không liên kết libwayland).
 wayland-server = { version = "0.31.14", features = ["libwayland_1_23"] }
+# setpriority cho chương trình con (children.rs).
+libc = "0.2"

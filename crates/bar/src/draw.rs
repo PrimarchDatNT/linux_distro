@@ -28,6 +28,9 @@ pub(crate) const DIM: Rgb = [0x6a, 0x72, 0x73];
 const ICON_FULL: &str = "\u{f2d0}";
 const ICON_SPLIT: &str = "\u{f0db}";
 const ICON_FLOAT: &str = "\u{f24d}";
+/// Cỡ biểu tượng trên nút desktop, và lề hai bên biểu tượng.
+const DESK_ICON: f32 = 13.0;
+const DESK_PAD: f32 = 10.0;
 const ICON_CLOSE: &str = "\u{f00d}";
 const ICON_LOCK: &str = "\u{f023}";
 
@@ -160,10 +163,10 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
     let line = scale.round().max(1.0) as u32;
     canvas.fill_rect(0, (h_px - line) as i32, w_px, line, LINE);
     let mut p = Painter { c: &mut canvas, scale };
-    let Fonts { regular, bold } = fonts;
+    let Fonts { regular, .. } = fonts;
     let mut regions = Vec::new();
 
-    // Nút Desktop 1, 2, 3.
+    // Nút Desktop 1, 2, 3: chỉ biểu tượng kiểu xếp cửa sổ (tab, chia ô, tự do).
     let mut x = 8.0;
     for d in [1u8, 2, 3] {
         let active = f.state.desk == d;
@@ -173,11 +176,8 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
             2 => ICON_SPLIT,
             _ => ICON_FLOAT,
         };
-        let label = d.to_string();
-        let count = f.state.count(d).to_string();
-        let w = 9.0 + p.measure(regular, icon, 12.0) + 6.0 + p.measure(bold, &label, 12.0) + 6.0
-            + p.measure(regular, &count, 10.0)
-            + 9.0;
+        let icon_w = p.measure(regular, icon, DESK_ICON);
+        let w = (icon_w + 2.0 * DESK_PAD).max(PILL_H);
         let (bg, fg) = match (active, hovered) {
             (true, _) => (Some(ACCENT), ON_ACCENT),
             (false, true) => (Some(HOVER), FG),
@@ -186,10 +186,7 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         if let Some(bg) = bg {
             p.pill(x, PILL_Y, w, PILL_H, 5.0, bg);
         }
-        let mut tx = x + 9.0;
-        tx += p.text(regular, icon, 12.0, tx, fg) + 6.0;
-        tx += p.text(bold, &label, 12.0, tx, fg) + 6.0;
-        p.text(regular, &count, 10.0, tx, fg);
+        p.text(regular, icon, DESK_ICON, x + (w - icon_w) / 2.0, fg);
         regions.push(Region { x0: x, x1: x + w, hit: Hit::Desk(d) });
         x += w + 3.0;
     }

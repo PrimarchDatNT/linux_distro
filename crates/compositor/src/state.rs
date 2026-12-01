@@ -153,6 +153,8 @@ pub struct Comp {
     pub xdg_activation_state: XdgActivationState,
     /// Lần gần nhất người dùng bấm vào thanh bar (biểu tượng ở khay…).
     pub bar_clicked_at: Option<std::time::Instant>,
+    /// Số liệu khung hình, số lần app vẽ (stats.rs; `linux-distro --stats`).
+    pub stats: crate::stats::FrameStats,
 }
 
 impl Comp {
@@ -240,6 +242,7 @@ impl Comp {
             dmabuf: None,
             xdg_activation_state,
             bar_clicked_at: None,
+            stats: crate::stats::FrameStats::default(),
         }
     }
 

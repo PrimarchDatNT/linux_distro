@@ -1,0 +1,17 @@
+# Luật cho ananicy-cpp (CachyOS): ưu tiên CPU của phiên linux-distro.
+#
+# Màn hình đăng nhập (sddm, plasmalogin…) được xếp loại "Launcher" (nice 16), và compositor do nó
+# khởi động thừa kế nice 16, cùng mọi thứ compositor mở ra: máy hơi bận là compositor lỡ nhịp vẽ,
+# màn hình khựng. Bộ luật mặc định cho kwin_wayland, sway, niri, Hyprland, Xwayland loại
+# LowLatency_RT; compositor của distro cũng vậy. Compositor tự đặt nice 0 cho app nó mở.
+
+# Compositor, và cầu nối cho app X11 (như Xwayland trong bộ luật mặc định).
+{ "name": "linux-distro", "type": "LowLatency_RT" }
+{ "name": "xwayland-satellite", "type": "LowLatency_RT" }
+# Màn khoá: gõ mật khẩu không được trễ.
+{ "name": "linux-distro-lock", "type": "LowLatency_RT" }
+# Bộ gõ: mỗi phím đi qua fcitx5 trước khi tới app.
+{ "name": "fcitx5", "type": "LowLatency_RT" }
+# Thanh bar, thông báo: mức thường (thay cho nice 16 thừa kế từ màn hình đăng nhập).
+{ "name": "linux-distro-bar", "type": "IN_DIFF" }
+{ "name": "mako", "type": "IN_DIFF" }

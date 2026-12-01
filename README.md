@@ -70,6 +70,12 @@ và chọn phiên linux-distro. Cũng có thể thử phiên thật từ TTY: `C
 "Correct password" thì màn khoá chắc chắn mở được. Sau đó thử khoá trong bản chạy lồng (`Alt+L`): có
 kẹt thì chỉ cần đóng cửa sổ đó.
 
+**Máy có ananicy-cpp (CachyOS):** gói cài thêm `/etc/ananicy.d/linux-distro.rules`. Màn hình đăng
+nhập bị ananicy xếp loại "Launcher" (nice 16) và compositor do nó mở thừa kế nice 16: máy hơi bận là
+compositor lỡ nhịp vẽ. Luật đưa compositor, xwayland-satellite, màn khoá, fcitx5 về loại LowLatency_RT
+(nice -12, như kwin_wayland, sway, niri); compositor tự đặt nice 0 cho app nó mở. Cài xong chạy
+`sudo systemctl restart ananicy-cpp` để nạp luật.
+
 **Card NVIDIA (driver độc quyền):** cần bật kernel mode setting, `nvidia-drm.modeset=1` (CachyOS
 thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/modeset`, phải ra `Y`).
 
@@ -95,6 +101,20 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 | `Super+Ctrl+=` / `Super+Ctrl+-` / `Super+Ctrl+0` | Phóng to / thu nhỏ / về tỉ lệ mặc định |
 | `Super+Shift+E` hoặc `Ctrl+Alt+Backspace` | Thoát phiên (không dùng được khi đang khoá) |
 | `Ctrl+Alt+F2`… | Sang TTY khác (khi bị kẹt, kể cả lúc đang khoá) |
+
+**Đo hiệu năng.** Compositor luôn ghi số liệu khung hình ~20 giây gần nhất (bộ đệm vòng cấp sẵn, mỗi
+khung tốn ~90 ns, không ghi file) và đếm số lần mỗi app vẽ; chỉ tính khi hỏi:
+
+```sh
+linux-distro --stats              # 10 giây gần nhất: khung/giây, lỡ nhịp, thời gian dựng cảnh, độ trễ,
+                                  # direct scanout, con trỏ phần cứng, app vẽ nhiều nhất, các lần giật
+linux-distro --stats --watch      # cập nhật mỗi giây (số liệu của giây vừa qua)
+linux-distro --stats --frames 50  # kèm 50 khung gần nhất
+linux-distro --stats --json       # dữ liệu thô
+```
+
+Thấy giật thì chạy ngay: số liệu của lúc giật vẫn còn. Giật nặng (lỡ từ 2 nhịp khi đang vẽ liên tục)
+còn được ghi một dòng vào session.log (tối đa một dòng mỗi 5 giây).
 
 Log của phiên nằm ở `~/.local/state/linux-distro/session.log` (lần trước: `session.log.old`).
 Tự khởi động app:
@@ -191,6 +211,12 @@ chụp cả màn hình, `Super+Print` chụp cửa sổ đang chọn, `Super+Shi
 không chờ bấm chọn). Spectacle trên Wayland chỉ chụp qua KWin, nên compositor tự làm dịch vụ D-Bus
 `org.kde.KWin.ScreenShot2` giống KWin (screenshot.rs). Chưa quay video màn hình được.
 
+**Thiết bị cắm vào.** Như Device Notifier của KDE: cắm điện thoại hay máy ảnh ở chế độ truyền tệp
+(MTP / PTP) thì hiện thông báo "Pixel 6a connected", bấm vào để xem tệp trong máy bằng Dolphin
+(`mtp:/`, cần `kio-extras`); cắm USB hay thẻ nhớ thì hiện tên ổ và dung lượng, bấm vào để gắn ổ
+(`udisksctl`) rồi mở bằng Dolphin. Rút ra thì thông báo tự đóng. Chuột, bàn phím, điện thoại chỉ
+bật gỡ lỗi (ADB) không báo. Thanh bar nghe udev (devices.rs), thông báo đi qua mako.
+
 **Phím âm lượng và độ sáng.** Các phím trên bàn phím (loa to/nhỏ, tắt tiếng, tắt micro, độ sáng
 màn hình) dùng được ngay, kể cả lúc đang khoá màn hình. Mỗi lần bấm hiện một bảng mức nhỏ ở giữa,
 phía dưới màn hình, tự ẩn sau chưa đầy 2 giây; thanh trượt trong trung tâm điều khiển đổi theo.
@@ -264,6 +290,9 @@ code của niri.
   Intel HD Graphics 3000 (2011), màn 1366×768.
 - Gõ tiếng Việt qua input-method v2 + virtual-keyboard (fcitx5 cần cả hai) và text-input v3; app
   X11 qua xwayland-satellite; app vẽ bằng GPU qua dmabuf.
+- presentation-time: báo app khung hình của nó lên màn hình lúc nào và chu kỳ làm mới bao nhiêu, theo
+  mốc vblank của phần cứng. Chromium, Electron (Brave, Slack, VS Code…) dựa vào đó để vẽ đúng nhịp
+  màn hình; thiếu thì chúng vẽ 60 hình/giây cả trên màn 100 Hz và chuyển động bị giật.
 - Chỉ vẽ khi có thay đổi (app vẽ khung mới, bàn phím/chuột, thanh bar ra lệnh, xếp lại cửa sổ…),
   tối đa theo tần số quét của màn hình; không ai làm gì thì compositor không tốn CPU.
 - Desktop 1 và Desktop 2 xếp cửa sổ bằng `layout::Tabs` và `layout::TileTree`, cùng luật với shell.
@@ -322,7 +351,7 @@ Biểu tượng trên tab là hình chính app cài (theo `Icon=` trong file .de
 và /usr/share/pixmaps trước), không có thì của Papirus, cuối cùng là biểu tượng chung
 `application-default-icon`; `linux-distro-bar --icon-for <app_id>` in ra file tab dùng.
 
-Thanh bar: bấm nút 1/2/3 để chuyển desktop, bấm tab để chọn cửa sổ (tab có biểu tượng của app, tên app và PID, không
+Thanh bar: bấm biểu tượng desktop (tab, chia ô, tự do: Desktop 1, 2, 3) để chuyển desktop, bấm tab để chọn cửa sổ (tab có biểu tượng của app, tên app và PID, không
 ghi tiêu đề cửa sổ cho gọn), bấm biểu tượng đóng trên tab,
 bấm `+` để mở terminal.
 
@@ -377,7 +406,7 @@ chụp màn hình): xem [tools/README.md](tools/README.md).
 | 2. Kiểu Linux mặc định | đầy đủ | xám | làm tròn | sRGB | không |
 | 3. Kiểu Windows (ClearType) | đầy đủ | điểm con RGB | làm tròn | sRGB | không |
 | 4. Kiểu macOS | không | xám | lẻ 1/4 px | tuyến tính | 0.1 px |
-| 5. Đề xuất, xám | nhẹ | xám | lẻ 1/4 px | tuyến tính | 0.06 px |
+| 5. Đề xuất, xám | nhẹ | xám | lẻ 1/4 px | tuyến tính | 0.08 px |
 | 6. Đề xuất, điểm con RGB | nhẹ | điểm con RGB | lẻ 1/4 px | tuyến tính | không |
 
 Xem ảnh ở tỉ lệ 100% (Cmd+0 trong Preview); phóng to thu nhỏ sẽ làm mất khác biệt. Mọi thiết lập

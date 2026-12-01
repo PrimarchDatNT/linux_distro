@@ -16,6 +16,7 @@ mod app;
 mod art;
 mod backend;
 mod desktop;
+mod devices;
 mod draw;
 mod icons;
 mod launcher;

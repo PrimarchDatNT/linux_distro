@@ -135,14 +135,15 @@ pub struct Settings {
 
 impl Settings {
     /// Kiểu 5 trong `font-lab`, kiểu mặc định của distro: hinting nhẹ, khử răng cưa xám,
-    /// vị trí lẻ 1/4 px, trộn tuyến tính, làm đậm 0.06 px, tương phản 1.1.
+    /// vị trí lẻ 1/4 px, trộn tuyến tính, làm đậm 0.08 px, tương phản 1.15 (đậm hơn bản đầu
+    /// 0.06 / 1.1 một chút: chữ sáng trên nền tối ở màn 1x trông mảnh).
     pub const RECOMMENDED: Settings = Settings {
         hinting: Hinting::Light,
         antialias: Antialias::Gray,
         subpixel_positioning: true,
-        darken: 0.06,
+        darken: 0.08,
         blend: Blend::Linear,
-        contrast: 1.1,
+        contrast: 1.15,
     };
 }
 
@@ -158,6 +159,10 @@ pub type Rgb = [u8; 3];
 // ---------------------------------------------------------------------------
 // Font giao diện của distro
 // ---------------------------------------------------------------------------
+
+/// Chữ giao diện đậm hơn độ đậm ghi trong code chừng này (400 thường thành 430): Google Sans ở
+/// 400 trông mảnh trên nền tối. Trục `wght` của font tự giới hạn, nên 700 + 30 vẫn là 700.
+pub const UI_WEIGHT_BOOST: f32 = 30.0;
 
 /// File font chữ giao diện: Google Sans biến thiên (giấy phép OFL, gói của distro cài kèm).
 pub const UI_FONT_FILE: &str = "GoogleSans[GRAD,opsz,wght].ttf";
@@ -179,6 +184,7 @@ impl UiFonts {
     /// Bộ render chữ giao diện ở độ đậm `weight` (400 thường … 700 đậm), bản Text của Google Sans
     /// (opsz 17), biểu tượng lấy từ font biểu tượng.
     pub fn renderer(&self, weight: f32, settings: Settings) -> Renderer {
+        let weight = weight + UI_WEIGHT_BOOST;
         let r = Renderer::new(self.sans.with_variations(&[("wght", weight), ("opsz", 17.0)]), settings);
         match &self.icons {
             Some(icons) => r.with_fallback(icons.clone()),

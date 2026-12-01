@@ -8,12 +8,12 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
-use smithay::backend::drm::compositor::FrameFlags;
+use smithay::backend::drm::compositor::{FrameFlags, PrimaryPlaneElement};
 use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
 use smithay::backend::drm::output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements};
 use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmNode};
@@ -40,6 +40,18 @@ use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::utils::{Buffer as BufferCoord, DeviceFd, IsAlive, Logical, Point, Rectangle, Scale, Size, Transform};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState};
+use smithay::backend::drm::{DrmEventMetadata, DrmEventTime};
+use smithay::backend::renderer::element::{RenderElementStates, default_primary_scanout_output_compare};
+use smithay::desktop::utils::{
+    OutputPresentationFeedback, surface_presentation_feedback_flags_from_states, surface_primary_scanout_output,
+    update_surface_primary_scanout_output,
+};
+use smithay::desktop::{Space, Window, layer_map_for_output};
+use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::{Clock, Monotonic};
+use smithay::wayland::compositor::SurfaceData;
+use smithay::wayland::presentation::{PresentationState, Refresh};
 use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
 
 use crate::LoopData;
@@ -50,12 +62,14 @@ use crate::state::{Comp, CursorShape};
 
 type Allocator = GbmAllocator<DrmDeviceFd>;
 type Exporter = GbmFramebufferExporter<DrmDeviceFd>;
+/// Đi kèm mỗi khung hình đưa lên màn hình: báo app khung của nó đã hiện lúc nào (presentation-time).
+type Feedback = Option<OutputPresentationFeedback>;
 
 /// Một màn hình đang chạy.
 struct Screen {
     output: Output,
     global: GlobalId,
-    drm: DrmOutput<Allocator, Exporter, (), DrmDeviceFd>,
+    drm: DrmOutput<Allocator, Exporter, Feedback, DrmDeviceFd>,
     /// Đã đưa một khung hình lên, đang chờ màn hình làm mới (vblank).
     frame_pending: bool,
     /// Khung hình đang chờ vblank là khung đã che kín (lúc đang khoá): hiện xong thì báo cho khoá.
@@ -64,11 +78,24 @@ struct Screen {
     dirty: bool,
     /// Lần vẽ đã hẹn: ngay, sau vblank, hoặc sau một chu kỳ làm mới khi lần vẽ trước không có gì đổi.
     scheduled: Option<RegistrationToken>,
+    /// Lần màn hình hiện khung gần nhất, và khung đang chờ hiện (số liệu, stats.rs).
+    last_vblank: Option<Instant>,
+    pending_stat: Option<crate::stats::Pending>,
 }
 
 impl Screen {
-    fn new(output: Output, global: GlobalId, drm: DrmOutput<Allocator, Exporter, (), DrmDeviceFd>) -> Self {
-        Self { output, global, drm, frame_pending: false, lock_frame_pending: false, dirty: true, scheduled: None }
+    fn new(output: Output, global: GlobalId, drm: DrmOutput<Allocator, Exporter, Feedback, DrmDeviceFd>) -> Self {
+        Self {
+            output,
+            global,
+            drm,
+            frame_pending: false,
+            lock_frame_pending: false,
+            dirty: true,
+            scheduled: None,
+            last_vblank: None,
+            pending_stat: None,
+        }
     }
 
     /// Một chu kỳ làm mới của màn hình.
@@ -106,6 +133,31 @@ pub fn render_to_pixels(
         return Err(format!("ảnh đọc ra thiếu dữ liệu ({} byte, cần {len})", data.len()));
     }
     Ok(data[..len].to_vec())
+}
+
+/// Thời điểm hiện tại theo đồng hồ monotonic (khi DRM không báo mốc thời gian phần cứng).
+fn monotonic_now() -> Duration {
+    Clock::<Monotonic>::new().now().into()
+}
+
+/// Gom yêu cầu presentation-time của các cửa sổ và bề mặt layer-shell có hình trong khung sắp
+/// đưa lên `output` (ghi lại màn hình chính của từng bề mặt trước, theo kết quả vẽ `states`).
+fn presentation_feedback(space: &Space<Window>, output: &Output, states: &RenderElementStates) -> OutputPresentationFeedback {
+    let mut feedback = OutputPresentationFeedback::new(output);
+    let flags = |surface: &WlSurface, _: &SurfaceData| surface_presentation_feedback_flags_from_states(surface, states);
+    let update = |surface: &WlSurface, data: &SurfaceData| {
+        update_surface_primary_scanout_output(surface, output, data, states, default_primary_scanout_output_compare);
+    };
+    for window in space.elements() {
+        window.with_surfaces(update);
+        window.take_presentation_feedback(&mut feedback, surface_primary_scanout_output, flags);
+    }
+    let layers = layer_map_for_output(output);
+    for layer in layers.layers() {
+        layer.with_surfaces(update);
+        layer.take_presentation_feedback(&mut feedback, surface_primary_scanout_output, flags);
+    }
+    feedback
 }
 
 /// Con trỏ cần vẽ: hình app đặt (hoặc ẩn), hình theo việc đang làm, và vị trí.
@@ -179,7 +231,7 @@ fn cursor_elements(
 pub struct UdevData {
     pub session: LibSeatSession,
     renderer: GlesRenderer,
-    manager: DrmOutputManager<Allocator, Exporter, (), DrmDeviceFd>,
+    manager: DrmOutputManager<Allocator, Exporter, Feedback, DrmDeviceFd>,
     scanner: DrmScanner,
     screens: HashMap<crtc::Handle, Screen>,
     cursor: Cursor,
@@ -258,6 +310,8 @@ pub fn init_udev(event_loop: &mut EventLoop<'static, LoopData>, data: &mut LoopD
         }
     };
     data.state.dmabuf = Some((dmabuf_state, dmabuf_global));
+    // presentation-time: báo app khung hình của nó đã lên màn hình lúc nào (xem frame_finish).
+    PresentationState::new::<Comp>(&data.display_handle, Clock::<Monotonic>::new().id() as u32);
 
     let allocator = GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT);
     let exporter = GbmFramebufferExporter::new(gbm.clone(), Some(render_node));
@@ -273,8 +327,8 @@ pub fn init_udev(event_loop: &mut EventLoop<'static, LoopData>, data: &mut LoopD
     // Màn hình làm mới xong một khung: hẹn vẽ khung tiếp theo.
     event_loop
         .handle()
-        .insert_source(drm_notifier, |event, _, data| match event {
-            DrmEvent::VBlank(crtc) => data.state.frame_finish(crtc),
+        .insert_source(drm_notifier, |event, metadata, data| match event {
+            DrmEvent::VBlank(crtc) => data.state.frame_finish(crtc, metadata.take()),
             DrmEvent::Error(e) => eprintln!("DRM báo lỗi: {e:?}"),
         })
         .map_err(|e| e.error)?;
@@ -528,11 +582,34 @@ impl Comp {
 
     /// Màn hình đã hiện khung hình vừa đưa lên. Còn thay đổi chưa vẽ thì hẹn vẽ sau ~60% chu kỳ
     /// làm mới (như anvil), để app kịp vẽ xong; không thì nghỉ tới khi có thay đổi.
-    fn frame_finish(&mut self, crtc: crtc::Handle) {
+    ///
+    /// Báo các app có hình trong khung vừa hiện: hiện lúc nào (theo đồng hồ của màn hình), chu kỳ làm
+    /// mới bao nhiêu (presentation-time). Chromium, Electron (Brave, Slack…) dựa vào đó để vẽ đúng
+    /// nhịp màn hình; thiếu thì chúng vẽ 60 hình/giây cả trên màn 100 Hz, chuyển động bị giật.
+    fn frame_finish(&mut self, crtc: crtc::Handle, metadata: Option<DrmEventMetadata>) {
         let Some(screen) = self.udev.as_mut().and_then(|u| u.screens.get_mut(&crtc)) else { return };
         screen.frame_pending = false;
-        if let Err(e) = screen.drm.frame_submitted() {
-            eprintln!("Lỗi sau khi hiện khung hình: {e:?}");
+        let now = Instant::now();
+        let prev_vblank = screen.last_vblank.replace(now);
+        if let Some(p) = screen.pending_stat.take() {
+            self.stats.presented(p, now, prev_vblank);
+        }
+        match screen.drm.frame_submitted() {
+            Ok(Some(Some(mut feedback))) => {
+                let refresh = Refresh::fixed(screen.frame_time());
+                let (time, seq, hw) = match metadata {
+                    Some(DrmEventMetadata { time: DrmEventTime::Monotonic(t), sequence }) => (t, sequence as u64, true),
+                    Some(DrmEventMetadata { sequence, .. }) => (monotonic_now(), sequence as u64, false),
+                    None => (monotonic_now(), 0, false),
+                };
+                let mut flags = wp_presentation_feedback::Kind::Vsync | wp_presentation_feedback::Kind::HwCompletion;
+                if hw {
+                    flags |= wp_presentation_feedback::Kind::HwClock;
+                }
+                feedback.presented::<_, Monotonic>(time, refresh, seq, flags);
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("Lỗi sau khi hiện khung hình: {e:?}"),
         }
         let next = screen.dirty.then(|| screen.frame_time().mul_f64(0.6));
         let shown_locked = std::mem::take(&mut screen.lock_frame_pending).then(|| screen.output.clone());
@@ -578,6 +655,7 @@ impl Comp {
         if !udev.session.is_active() || !udev.screens.get(&crtc).is_some_and(|s| s.dirty && !s.frame_pending) {
             return;
         }
+        let started = Instant::now();
         let pointer_pos = self.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
         let overlay = self.overlay_elements();
         self.prepare_decorations();
@@ -610,10 +688,16 @@ impl Comp {
 
         let locking = self.lock.awaiting(&output);
         let mut shown_locked = false;
+        let (mut queued, mut planes) = (false, (false, false));
+        let element_count = elements.len();
         // Không đưa được khung lên (khung không đổi gì, hoặc lỗi): chờ một chu kỳ rồi mới vẽ tiếp.
         let wait = match screen.drm.render_frame(renderer, &elements, CLEAR, FrameFlags::DEFAULT) {
-            Ok(result) if !result.is_empty => match screen.drm.queue_frame(()) {
+            Ok(result) if !result.is_empty => {
+                planes = (matches!(result.primary_element, PrimaryPlaneElement::Element(_)), result.cursor_element.is_some());
+                let feedback = presentation_feedback(&self.space, &output, &result.states);
+                match screen.drm.queue_frame(Some(feedback)) {
                 Ok(()) => {
+                    queued = true;
                     screen.frame_pending = true;
                     // Khung che kín chỉ tính là đã hiện khi màn hình làm mới xong (frame_finish).
                     screen.lock_frame_pending = locking;
@@ -624,7 +708,8 @@ impl Comp {
                     screen.dirty = true;
                     true
                 }
-            },
+                }
+            }
             Ok(_) => {
                 // Không có gì đổi so với khung đang hiện: nếu đang khoá thì màn hình đã che kín.
                 shown_locked = locking;
@@ -636,6 +721,18 @@ impl Comp {
                 true
             }
         };
+
+        // Số liệu: chỉ vài mốc thời gian vào bộ đệm vòng có sẵn (stats.rs).
+        let rendered = crate::stats::Rendered {
+            started,
+            done: Instant::now(),
+            refresh: frame_time,
+            queued,
+            direct: planes.0,
+            cursor_plane: planes.1,
+            elements: element_count,
+        };
+        screen.pending_stat = self.stats.rendered(&output.name(), rendered, screen.last_vblank);
 
         self.send_frames(&output);
         if shown_locked {

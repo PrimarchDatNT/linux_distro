@@ -73,6 +73,7 @@ impl CompositorHandler for Comp {
                 root = parent;
             }
             if let Some(id) = self.desks.id_of(&root) {
+                self.stats.commit(id);
                 if let Some(w) = self.desks.window(id) {
                     w.on_commit();
                 }
@@ -120,6 +121,7 @@ impl XdgShellHandler for Comp {
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         if let Some(id) = self.desks.id_of(surface.wl_surface()) {
+            self.stats.forget(id);
             if let Some(w) = self.desks.remove(id) {
                 self.space.unmap_elem(&w);
             }
@@ -590,3 +592,4 @@ delegate_input_method_manager!(Comp);
 delegate_text_input_manager!(Comp);
 delegate_virtual_keyboard_manager!(Comp);
 delegate_viewporter!(Comp);
+smithay::delegate_presentation!(Comp);

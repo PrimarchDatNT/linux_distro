@@ -233,6 +233,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (ipc, channel) = connect_ipc();
     let (backend, system_channel) = backend::spawn();
     let (tray, tray_channel) = tray::spawn();
+    let devices_channel = crate::devices::spawn();
     let (mpris, mpris_channel) = mpris::spawn();
 
     let all_apps = desktop::load_all();
@@ -320,6 +321,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .insert_source(tray_channel, |event, _, bar| {
             if let channel::Event::Msg(update) = event {
                 bar.tray_changed(update);
+            }
+        })
+        .map_err(|e| e.error)?;
+    // Bấm thông báo thiết bị vừa cắm: compositor mở Dolphin (kèm mã kích hoạt, cửa sổ ra trước).
+    event_loop
+        .handle()
+        .insert_source(devices_channel, |event, _, bar| {
+            if let channel::Event::Msg(launch) = event {
+                bar.run_command(launch.command, crate::devices::dolphin_ids());
             }
         })
         .map_err(|e| e.error)?;
@@ -855,6 +865,15 @@ impl Bar {
         surface.damage_buffer(0, 0, w, h);
         if buffer.attach_to(surface).is_ok() {
             view.layer.commit();
+        }
+    }
+
+    /// Chạy một lệnh (qua `sh -c`): nhờ compositor chạy, không có compositor thì tự chạy.
+    fn run_command(&mut self, command: String, app_ids: Vec<String>) {
+        if self.ipc.is_some() {
+            self.send(ipc::Command::Launch { command, terminal: false, app_ids });
+        } else if let Err(e) = std::process::Command::new("sh").args(["-c", &command]).spawn() {
+            eprintln!("Không chạy được {command}: {e}");
         }
     }
 

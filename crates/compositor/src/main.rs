@@ -33,6 +33,7 @@ mod media;
 mod output;
 mod render;
 mod screenshot;
+mod stats;
 mod state;
 mod titlebar;
 mod udev;
@@ -139,6 +140,11 @@ fn start_notifications() {
 #[cfg(target_os = "linux")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use std::path::PathBuf;
+    // `linux-distro --stats …`: hỏi số liệu hiệu năng của phiên đang chạy rồi thoát (stats.rs).
+    if std::env::args().nth(1).as_deref() == Some("--stats") {
+        let rest: Vec<String> = std::env::args().skip(2).collect();
+        return stats::cli(&rest);
+    }
 
     use smithay::reexports::{calloop::EventLoop, wayland_server::Display};
 

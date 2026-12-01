@@ -18,9 +18,24 @@ use std::time::{Duration, Instant};
 /// Các chương trình con đang chạy (trừ thanh bar), chờ dọn khi thoát.
 static CHILDREN: Mutex<Vec<Child>> = Mutex::new(Vec::new());
 
+/// Chương trình con chạy ở mức ưu tiên CPU thường (nice 0), không thừa kế mức của compositor:
+/// compositor được ananicy-cpp đặt nice -12 (packaging/ananicy-linux-distro.rules), app mở từ nó
+/// không nên giành CPU như vậy; còn nếu compositor bị nice 16 (thừa kế từ màn hình đăng nhập) thì
+/// app cũng không nên chậm theo (hạ nice cần quyền nên khi đó lệnh này không làm gì).
+fn normal_priority(cmd: &mut Command) -> &mut Command {
+    use std::os::unix::process::CommandExt;
+    // An toàn: setpriority là lời gọi hệ thống, dùng được giữa fork và exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setpriority(libc::PRIO_PROCESS, 0, 0);
+            Ok(())
+        })
+    }
+}
+
 /// Mở một chương trình và giữ lại để dọn khi nó thoát.
 pub fn spawn(cmd: &mut Command) -> std::io::Result<()> {
-    let child = cmd.spawn()?;
+    let child = normal_priority(cmd).spawn()?;
     if let Ok(mut list) = CHILDREN.lock() {
         list.push(child);
     }
@@ -29,7 +44,7 @@ pub fn spawn(cmd: &mut Command) -> std::io::Result<()> {
 
 /// Như `spawn`, trả về mã tiến trình (để theo dõi nó thoát chưa, xem `has_exited`).
 pub fn spawn_pid(cmd: &mut Command) -> std::io::Result<u32> {
-    let child = cmd.spawn()?;
+    let child = normal_priority(cmd).spawn()?;
     let pid = child.id();
     if let Ok(mut list) = CHILDREN.lock() {
         list.push(child);
@@ -85,7 +100,7 @@ impl Bar {
     fn launch(&mut self, now: Instant) {
         self.started = now;
         self.next_start = None;
-        match Command::new(&self.path).spawn() {
+        match normal_priority(&mut Command::new(&self.path)).spawn() {
             Ok(child) => self.child = Some(child),
             Err(e) => {
                 eprintln!("Không mở được thanh bar {}: {e}", self.path.display());

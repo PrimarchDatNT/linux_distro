@@ -3,7 +3,7 @@
 # Sau khi cài: đăng xuất, chọn phiên "linux-distro" ở màn hình đăng nhập.
 
 pkgname=linux-distro-desktop
-pkgver=0.17.0
+pkgver=0.18.0
 pkgrel=1
 pkgdesc="Desktop thử nghiệm: compositor Wayland tự viết, ba desktop, thanh bar, màn khoá"
 arch=('x86_64' 'aarch64')
@@ -70,6 +70,8 @@ package() {
   install -Dm755 packaging/linux-distro-session "$pkgdir/usr/bin/linux-distro-session"
   install -Dm644 packaging/linux-distro.desktop "$pkgdir/usr/share/wayland-sessions/linux-distro.desktop"
   install -Dm644 packaging/mako.conf "$pkgdir/usr/share/linux-distro/mako.conf"
+  # Ưu tiên CPU cho compositor khi máy có ananicy-cpp (CachyOS).
+  install -Dm644 packaging/ananicy-linux-distro.rules "$pkgdir/etc/ananicy.d/linux-distro.rules"
   install -Dm644 README.md "$pkgdir/usr/share/doc/linux-distro/README.md"
   install -Dm644 "$srcdir/GoogleSans.ttf" "$pkgdir/usr/share/fonts/TTF/GoogleSans[GRAD,opsz,wght].ttf"
   install -Dm644 "$srcdir/GoogleSans-OFL.txt" "$pkgdir/usr/share/licenses/$pkgname/GoogleSans-OFL.txt"
