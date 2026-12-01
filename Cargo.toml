@@ -1,17 +1,29 @@
 [workspace]
 resolver = "3"
-members = ["crates/layout", "crates/shell", "crates/textrender", "crates/font-lab", "crates/compositor", "crates/ipc", "crates/bar", "crates/lock"]
+members = ["crates/layout", "crates/textrender", "crates/font-lab", "crates/compositor", "crates/ipc", "crates/bar", "crates/lock", "crates/platform", "crates/ui-kit"]
 # Công cụ chạy thử trong máy ảo Linux (tools/README.md), dựng riêng.
 exclude = ["tools"]
 
 [workspace.package]
-version = "0.18.1"
+version = "0.18.2"
 edition = "2024"
 
 [workspace.dependencies]
+# Crate trong repo.
 layout = { path = "crates/layout" }
+ipc = { path = "crates/ipc" }
+textrender = { path = "crates/textrender" }
+platform = { path = "crates/platform" }
+ui-kit = { path = "crates/ui-kit" }
+# Bên ngoài: khai một lần ở đây để các crate dùng cùng bản.
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+png = "0.18.1"
+libc = "0.2.191"
+smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop", "xkbcommon"] }
+zbus = "5"
+zvariant = "5"
 
-# Biên dịch thư viện ở mức tối ưu cả khi chạy bản dev, để render chữ và iced chạy mượt.
+# Biên dịch thư viện ở mức tối ưu cả khi chạy bản dev, để render chữ chạy mượt.
 [profile.dev.package."*"]
 opt-level = 2
 

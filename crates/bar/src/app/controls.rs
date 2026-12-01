@@ -1,0 +1,324 @@
+//! Bấm trên thanh bar và trong trung tâm điều khiển (Wi-Fi, Bluetooth, thanh trượt, lịch, nút
+//! nguồn, khay ứng dụng, menu của app); trạng thái máy và khay mới từ các luồng chạy nền.
+
+use std::time::{Duration, Instant};
+
+use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay_client_toolkit::reexports::client::QueueHandle;
+use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
+
+use platform::input::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT};
+use platform::secret::wipe_string;
+
+use crate::ui::bar::Hit;
+use crate::model::player::Command as PlayerCommand;
+use crate::ui::panel::{self, PRegion, Page, PanelHit, Power};
+use crate::model::system::{Action, System};
+use crate::model::tray::{TrayAction, TrayUpdate};
+
+use super::*;
+use super::media::predict;
+
+impl Bar {
+    pub(super) fn click(&mut self, hit: Hit, qh: &QueueHandle<Self>) {
+        let cmd = match hit {
+            Hit::Desk(d) => ipc::Command::Desk { desk: d },
+            Hit::Tab(id) => ipc::Command::Activate { id },
+            Hit::Close(id) => ipc::Command::Close { id },
+            Hit::Apps => {
+                self.toggle_launcher();
+                return;
+            }
+            Hit::Lock => ipc::Command::Lock,
+            Hit::Tray(_) => return,
+            Hit::Controls => {
+                if self.panel.is_some() {
+                    self.close_panel();
+                } else {
+                    self.open_panel(qh);
+                }
+                return;
+            }
+        };
+        self.link.send(cmd);
+    }
+
+    /// Đặt giá trị thanh trượt theo vị trí con trỏ; cập nhật ngay trên màn hình, gửi việc cho backend.
+    pub(super) fn slide(&mut self, region: PRegion, x: f32) {
+        let v = panel::slider_value(&region, x);
+        match region.hit {
+            PanelHit::Volume => {
+                if let Some(a) = self.system.audio.as_mut() {
+                    a.volume = v;
+                }
+                self.backend.send(Action::SetVolume(v));
+            }
+            PanelHit::Brightness => {
+                self.system.brightness = Some(v.max(0.02));
+                self.backend.send(Action::SetBrightness(v));
+            }
+            _ => {}
+        }
+        self.draw_panel();
+    }
+
+    pub(super) fn panel_click(&mut self, hit: PanelHit, x: f32) {
+        let sys = &self.system;
+        match hit {
+            PanelHit::WifiToggle => {
+                let on = sys.wifi.as_ref().is_some_and(|w| w.enabled);
+                self.backend.send(Action::SetWifi(!on));
+            }
+            PanelHit::WifiOpen => {
+                self.ui.page = Page::Wifi;
+                self.backend.send(Action::ScanWifi);
+            }
+            PanelHit::BtToggle => {
+                let on = sys.bluetooth.as_ref().is_some_and(|b| b.powered);
+                self.backend.send(Action::SetBluetooth(!on));
+            }
+            PanelHit::BtOpen => self.ui.page = Page::Bluetooth,
+            PanelHit::Mute => self.backend.send(Action::ToggleMute),
+            PanelHit::MediaPrev | PanelHit::MediaPlayPause | PanelHit::MediaNext => {
+                let cmd = match hit {
+                    PanelHit::MediaPrev => PlayerCommand::Previous,
+                    PanelHit::MediaNext => PlayerCommand::Next,
+                    _ => PlayerCommand::PlayPause,
+                };
+                if let Some(p) = self.player.as_mut() {
+                    predict(p, cmd);
+                    self.mpris.send(cmd);
+                }
+            }
+            PanelHit::Volume | PanelHit::Brightness => {
+                let region = self.panel.as_ref().and_then(|v| v.regions.iter().find(|r| r.hit == hit).copied());
+                if let (Some(view), Some(region)) = (self.panel.as_mut(), region) {
+                    view.slider = Some(region);
+                    self.slide(region, x);
+                }
+            }
+            PanelHit::MonthPrev => self.ui.month -= 1,
+            PanelHit::MonthNext => self.ui.month += 1,
+            PanelHit::MonthToday => self.ui.month = 0,
+            PanelHit::Power(p) => self.power(p),
+            PanelHit::Back => self.back(),
+            PanelHit::TrayItem(i) => {
+                let Some(item) = self.tray_items.get(i).cloned() else { return };
+                if item.has_menu {
+                    self.ui.page = Page::Tray;
+                    self.ui.tray_key = Some(item.key.clone());
+                    self.ui.menu_path.clear();
+                    self.tray_menu = None;
+                    self.tray.send(TrayAction::OpenMenu { key: item.key });
+                } else {
+                    self.tray.send(TrayAction::Activate { key: item.key, x: 0, y: 0 });
+                    self.close_panel();
+                    return;
+                }
+            }
+            PanelHit::MenuItem(id) => {
+                let Some(key) = self.ui.tray_key.clone() else { return };
+                let has_children = self.tray_menu.as_ref().is_some_and(|(_, items)| {
+                    panel::submenu(items, &self.ui.menu_path).iter().any(|m| m.id == id && !m.children.is_empty())
+                });
+                if has_children {
+                    self.ui.menu_path.push(id);
+                } else {
+                    // Bấm một mục: app tự làm việc của nó (mở cửa sổ, thoát…), đóng bảng như menu.
+                    self.tray.send(TrayAction::MenuEvent { key, id });
+                    self.close_panel();
+                    return;
+                }
+            }
+            PanelHit::Switch => match self.ui.page {
+                Page::Wifi => {
+                    let on = sys.wifi.as_ref().is_some_and(|w| w.enabled);
+                    self.backend.send(Action::SetWifi(!on));
+                }
+                Page::Bluetooth => {
+                    let on = sys.bluetooth.as_ref().is_some_and(|b| b.powered);
+                    self.backend.send(Action::SetBluetooth(!on));
+                }
+                Page::Main | Page::Tray => {}
+            },
+            PanelHit::Scan => match self.ui.page {
+                Page::Wifi => self.backend.send(Action::ScanWifi),
+                Page::Bluetooth => self.backend.send(Action::ScanBluetooth),
+                Page::Main | Page::Tray => {}
+            },
+            PanelHit::Network(i) => {
+                let Some(net) = sys.wifi.as_ref().and_then(|w| w.networks.get(i)).cloned() else { return };
+                if net.active {
+                    self.backend.send(Action::DisconnectWifi);
+                } else if net.secure && !net.saved {
+                    wipe_string(&mut self.password);
+                    self.ui.password = Some((net.ssid, 0));
+                } else {
+                    self.backend.send(Action::ConnectWifi { ssid: net.ssid, password: None });
+                }
+            }
+            PanelHit::PasswordConnect => self.submit_password(),
+            PanelHit::PasswordCancel => {
+                self.ui.password = None;
+                wipe_string(&mut self.password);
+            }
+            PanelHit::Device(i) => {
+                let Some(d) = sys.bluetooth.as_ref().and_then(|b| b.devices.get(i)).cloned() else { return };
+                let action = match (d.paired, d.connected) {
+                    (_, true) => Action::DisconnectBt(d.mac),
+                    (true, false) => Action::ConnectBt(d.mac),
+                    (false, false) => Action::PairBt(d.mac),
+                };
+                self.backend.send(action);
+            }
+        }
+        self.draw_panel();
+    }
+
+    /// Lùi một bước: thoát ô mật khẩu, menu con, trang con.
+    pub(super) fn back(&mut self) {
+        if self.ui.password.is_some() {
+            self.ui.password = None;
+            wipe_string(&mut self.password);
+        } else if self.ui.page == Page::Tray && self.ui.menu_path.pop().is_some() {
+            // đã lùi ra menu cha
+        } else {
+            self.ui.page = Page::Main;
+            self.ui.tray_key = None;
+            self.tray_menu = None;
+        }
+    }
+
+    pub(super) fn submit_password(&mut self) {
+        let Some((ssid, _)) = self.ui.password.take() else { return };
+        let password = std::mem::take(&mut self.password);
+        self.backend.send(Action::ConnectWifi { ssid, password: Some(password) });
+    }
+
+    /// Nút nguồn. Đăng xuất, khởi động lại, tắt máy phải bấm hai lần (lần đầu nút đỏ lên 4 giây).
+    pub(super) fn power(&mut self, p: Power) {
+        if p.needs_confirm() && self.ui.confirm != Some(p) {
+            self.ui.confirm = Some(p);
+            let timer = Timer::from_duration(Duration::from_secs(4));
+            let _ = self.loop_handle.insert_source(timer, move |_, _, bar| {
+                if bar.ui.confirm == Some(p) {
+                    bar.ui.confirm = None;
+                    bar.draw_panel();
+                }
+                TimeoutAction::Drop
+            });
+            return;
+        }
+        self.ui.confirm = None;
+        match p {
+            Power::Lock => self.link.send(ipc::Command::Lock),
+            Power::Logout => self.link.send(ipc::Command::Quit),
+            Power::Suspend => self.backend.send(Action::Suspend),
+            Power::Reboot => self.backend.send(Action::Reboot),
+            Power::PowerOff => self.backend.send(Action::PowerOff),
+        }
+        self.close_panel();
+    }
+
+    pub(super) fn panel_key(&mut self, event: &KeyEvent) {
+        if self.panel.is_none() {
+            return;
+        }
+        let k = event.keysym;
+        if k == Keysym::Escape {
+            if self.ui.page == Page::Main && self.ui.password.is_none() {
+                self.close_panel();
+                return;
+            }
+            self.back();
+        } else if self.ui.password.is_some() {
+            if k == Keysym::Return || k == Keysym::KP_Enter {
+                self.submit_password();
+            } else if k == Keysym::BackSpace {
+                self.password.pop();
+            } else if let Some(text) = event.utf8.as_deref().filter(|t| !t.chars().any(char::is_control)) {
+                self.password.push_str(text);
+            } else {
+                return;
+            }
+            let n = self.password.chars().count();
+            if let Some((_, count)) = self.ui.password.as_mut() {
+                *count = n;
+            }
+        } else {
+            return;
+        }
+        self.draw_panel();
+    }
+
+    pub(super) fn system_changed(&mut self, mut system: System) {
+        // Vừa bấm phím âm lượng / độ sáng: mức đọc được lúc này có thể là mức trước khi đổi.
+        if self.media_hold.is_some_and(|t| Instant::now() < t) {
+            system.audio = self.system.audio.clone();
+            system.mic_muted = self.system.mic_muted;
+            system.brightness = self.system.brightness;
+            system.backlight_max = self.system.backlight_max;
+        }
+        // Mạng đang nhập mật khẩu vừa kết nối được: thôi hiện ô nhập.
+        if let Some((ssid, _)) = &self.ui.password {
+            if system.wifi.as_ref().and_then(|w| w.active()).is_some_and(|n| n.ssid == *ssid) {
+                self.ui.password = None;
+                wipe_string(&mut self.password);
+            }
+        }
+        self.system = system;
+        self.draw();
+        self.draw_panel();
+    }
+
+    pub(super) fn tray_changed(&mut self, update: TrayUpdate) {
+        match update {
+            TrayUpdate::Items(items) => {
+                // App đang xem menu vừa thoát: về trang chính.
+                if let Some(key) = &self.ui.tray_key {
+                    if !items.iter().any(|t| t.key == *key) {
+                        self.ui.page = Page::Main;
+                        self.ui.tray_key = None;
+                        self.tray_menu = None;
+                    }
+                }
+                self.tray_items = items;
+            }
+            TrayUpdate::Menu { key, items } => self.tray_menu = Some((key, items)),
+            // Vừa bấm biểu tượng của app: compositor đưa cửa sổ của nó ra trước (kể cả ở desktop khác).
+            TrayUpdate::Activated { pid } => self.link.send(ipc::Command::FocusPid { pid }),
+        }
+        self.draw();
+        self.draw_panel();
+    }
+
+    /// Mở bảng điều khiển ở trang menu của app `key`.
+    pub(super) fn open_tray_menu(&mut self, key: String, qh: &QueueHandle<Self>) {
+        self.open_panel(qh);
+        self.ui.page = Page::Tray;
+        self.ui.tray_key = Some(key.clone());
+        self.ui.menu_path.clear();
+        self.tray_menu = None;
+        self.tray.send(TrayAction::OpenMenu { key });
+        self.draw_panel();
+    }
+
+    /// Bấm biểu tượng app trên thanh bar: trái để mở app (hoặc menu, nếu app chỉ có menu), phải để
+    /// mở menu trong bảng điều khiển, giữa để làm việc phụ của app.
+    pub(super) fn tray_click(&mut self, i: usize, button: u32, x: f32, qh: &QueueHandle<Self>) {
+        let Some(item) = self.tray_items.get(i).cloned() else { return };
+        let (x, y) = (x.round() as i32, 0);
+        match button {
+            BTN_LEFT if !item.item_is_menu => self.tray.send(TrayAction::Activate { key: item.key, x, y }),
+            BTN_LEFT | BTN_RIGHT if item.has_menu => {
+                if self.panel.is_some() && self.ui.tray_key.as_ref() == Some(&item.key) {
+                    self.close_panel();
+                } else {
+                    self.open_tray_menu(item.key, qh);
+                }
+            }
+            BTN_RIGHT | BTN_MIDDLE => self.tray.send(TrayAction::Secondary { key: item.key, x, y }),
+            _ => {}
+        }
+    }
+}

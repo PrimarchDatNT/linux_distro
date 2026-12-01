@@ -70,7 +70,7 @@ const PRESETS: [Preset; 6] = [
     Preset {
         name: "5. Đề xuất, khử răng cưa xám",
         desc: "hinting nhẹ · vị trí lẻ · trộn tuyến tính · làm đậm 0.08 px · tương phản 1.15",
-        // Kiểu mặc định của distro, shell dùng đúng thiết lập này.
+        // Kiểu mặc định của distro: thanh bar, màn khoá, thanh tiêu đề đều dùng thiết lập này.
         settings: Settings::RECOMMENDED,
     },
     Preset {

@@ -5,8 +5,8 @@
 //! - [`Floating`]: Desktop 3. Cửa sổ tự do, kéo thả chồng lên nhau như KDE.
 //! - [`Switcher`]: Alt+Tab, chuyển sang cửa sổ dùng gần nhất trên desktop đang xem.
 //!
-//! Crate này không phụ thuộc thư viện giao diện hay compositor nào. Shell dùng nó để vẽ
-//! bản xem trước; sau này compositor (bản fork niri) có thể dùng chính nó để xếp cửa sổ thật.
+//! Crate này không phụ thuộc thư viện giao diện hay compositor nào: compositor dùng nó để xếp
+//! cửa sổ thật, và mọi luật xếp đều có test chạy được trên mọi hệ điều hành.
 
 use std::collections::HashMap;
 

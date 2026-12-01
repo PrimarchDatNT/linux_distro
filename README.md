@@ -14,28 +14,53 @@ chú thích trong code vẫn tiếng Việt).
 
 ```
 crates/
-  layout/   Thư viện thuần Rust: Desktop 1 (Tabs), cây chia ô Desktop 2 (TileTree), cửa sổ tự do
-            Desktop 3 (Floating).
-            Không phụ thuộc giao diện hay compositor, có test. Sau này bản fork niri
-            có thể dùng thẳng crate này để xếp cửa sổ thật.
-  shell/    App iced 0.14: thanh bar + hai desktop. Hiện chạy ở chế độ xem trước
-            (cửa sổ app là giả lập), chạy được trên macOS lẫn Linux. Mọi chữ được vẽ bằng
-            textrender theo kiểu mặc định (widget `Label` trong typeset.rs), không qua cosmic-text.
-  textrender/  Bộ render chữ: ghép chữ HarfRust → dựng nét + hinting Skrifa → tô điểm
-            ảnh zeno (xám hoặc điểm con RGB) → trộn màu sRGB hoặc tuyến tính, có làm đậm nét.
-  font-lab/ Công cụ xuất ảnh so sánh các kiểu render với tiếng Việt.
-  compositor/  Compositor Wayland tự viết trên Smithay 0.7 (khung từ ví dụ smallvil), xếp cửa
-            sổ bằng crate layout, hỗ trợ layer-shell. Chỉ chạy trên Linux.
-  bar/      Thanh bar thật: client layer-shell (smithay-client-toolkit), tự vẽ bằng CPU với
-            textrender. `bar --preview anh.png` xuất ảnh xem trước, chạy được cả trên macOS.
-  lock/     Màn hình khoá (`linux-distro-lock`): client ext-session-lock, kiểm tra mật khẩu qua
-            PAM, tự vẽ bằng textrender. `lock --preview anh.png` chạy được cả trên macOS.
-  ipc/      Giao thức compositor ↔ bar: mỗi dòng một tin JSON qua Unix socket.
-            (bar/ còn chứa trung tâm điều khiển: panel.rs vẽ, system.rs mô hình, backend.rs chạy
-            nmcli, bluetoothctl, wpctl…; và khay ứng dụng chạy nền: tray.rs nói chuyện D-Bus,
-            traymodel.rs mô hình, icons.rs tìm biểu tượng trong theme)
-prototype/  Bản mô phỏng HTML ban đầu, mở bằng trình duyệt.
+  layout/      Thư viện thuần Rust: Desktop 1 (Tabs), cây chia ô Desktop 2 (TileTree), cửa sổ tự do
+               Desktop 3 (Floating), Alt+Tab (Switcher). Không phụ thuộc giao diện hay compositor, có test.
+  textrender/  Bộ render chữ: ghép chữ HarfRust → dựng nét + hinting Skrifa → tô điểm ảnh zeno (xám
+               hoặc điểm con RGB) → trộn màu sRGB hoặc tuyến tính, có làm đậm nét.
+  platform/    Phần dùng chung không dính giao diện: thư mục XDG, đọc file `.desktop` / `kdeglobals`,
+               tìm chương trình trong PATH, giờ và ngày, giữ mật khẩu và xoá trắng khi bỏ.
+  ui-kit/      Bộ phận giao diện dùng chung: bảng màu (một tên cho mỗi màu), `Painter` vẽ chữ và hình
+               theo pixel logic, nạp font, biểu tượng, bo góc, vùng bấm, ghi PNG; tính năng `wayland`
+               thêm phần smithay-client-toolkit chung cho thanh bar và màn khoá.
+  ipc/         Giao thức compositor ↔ bar: mỗi dòng một tin JSON qua Unix socket; tìm socket của phiên.
+  compositor/  Compositor Wayland tự viết trên Smithay 0.7 (`linux-distro`). Chỉ chạy trên Linux.
+    domain/      luật thuần và dữ liệu: cấu hình, app tự khởi động, terminal, số liệu khung hình,
+                 ảnh chụp, thiết lập chữ của KDE (mọi hệ điều hành, có test)
+    ui/          vẽ thanh tiêu đề bằng CPU
+    ports.rs     giao diện với bên ngoài: `ProcessLauncher` (mở chương trình con), có bản giả cho test
+    state/       `Comp` (trạng thái compositor): ba desktop, xếp cửa sổ, hình học màn hình, khoá màn
+                 hình, mở app, trang trí cửa sổ, tỉ lệ màn hình
+    render/      cảnh vẽ lên màn hình, con trỏ, ảnh thanh tiêu đề; trait `Backend` (nơi vẽ ra)
+    input/       phím tắt (`keys`), việc của phím tắt (`actions`), chuột, kéo thả, phím âm lượng
+    wayland/     các giao thức Wayland: mỗi file một nhóm `*Handler` của Smithay và `delegate_*!`
+    backend/     `udev/` (phần cứng: DRM/KMS, libinput, libseat; tách dò màn hình, nhịp vẽ, chụp ảnh)
+                 và `winit` (chạy lồng), đều cài trait `Backend`
+    services/    chương trình con (`Children`), IPC cho thanh bar, D-Bus chụp màn hình cho Spectacle
+    app/         dựng tất cả lại: tham số dòng lệnh, chương trình của phiên, `--stats`
+  bar/         Thanh bar (`linux-distro-bar`): client layer-shell, tự vẽ bằng CPU.
+    model/       dữ liệu và luật thuần: trạng thái máy, khay, trình phát nhạc, app, lịch, thiết bị
+    ui/          vẽ và vùng bấm: thanh bar, trung tâm điều khiển, menu ứng dụng, bảng mức
+    services/    luồng chạy nền: trạng thái máy (trait `SystemBackend`: máy thật / chế độ thử), khay
+                 và trình phát nhạc (D-Bus), thiết bị cắm vào (udev), file .desktop, biểu tượng
+    link.rs      nói chuyện với compositor (trait `CompositorLink`, bản thật qua socket IPC)
+    app/         `Bar`: nối tất cả trên Wayland; xử lý bấm, phím; `wayland.rs` là phần sctk
+  lock/        Màn hình khoá (`linux-distro-lock`): client ext-session-lock, kiểm tra mật khẩu qua PAM,
+               tự vẽ bằng ui-kit. Không dùng `ipc`: chạy được trên mọi compositor có ext-session-lock.
+  font-lab/    Công cụ xuất ảnh so sánh các kiểu render với tiếng Việt.
 ```
+
+Chiều phụ thuộc giữa các tầng (tầng trên chỉ dùng tầng dưới, không ngược lại):
+
+- `domain` / `model`: không dùng Smithay, D-Bus hay Wayland; chạy và test được trên mọi hệ điều hành.
+- `ui`: chỉ vẽ (ui-kit, textrender) từ dữ liệu được đưa vào, trả về ảnh và vùng bấm.
+- `services`: luồng riêng nói chuyện với bên ngoài (D-Bus, udev, công cụ dòng lệnh, file); gửi kết
+  quả về vòng sự kiện qua kênh. Không gọi lên `ui` hay `app`.
+- Compositor: `state` giữ `Comp`; `render` không biết `Comp` (nhận `Scene`); `wayland/` là nơi duy
+  nhất cài handler của Smithay; `backend/` cài trait `Backend` để `Comp` không biết đang chạy trên
+  phần cứng hay lồng.
+- Trait chỉ đặt ở ranh giới thật, nơi có hai bản (thật / giả để test, hay hai backend):
+  `Backend`, `ProcessLauncher` (compositor), `CompositorLink`, `SystemBackend` (thanh bar).
 
 ## Cài lên CachyOS / Arch để thử
 
@@ -130,7 +155,7 @@ Tự khởi động app:
 
 Chữ của app GTK, Chromium, Electron (Brave, Slack, VS Code) và app X11 vẽ như bên KDE: lúc vào phiên
 compositor chép thiết lập khử răng cưa chữ của KDE (`XftAntialias`, `XftSubPixel`, `XftHintStyle`
-trong `kdeglobals`, chỉnh ở System Settings → Fonts) sang gsettings và tài nguyên Xft (fonts.rs).
+trong `kdeglobals`, chỉnh ở System Settings → Fonts) sang gsettings và tài nguyên Xft (compositor `app/session.rs`).
 Trong Plasma, Chromium đọc thẳng thiết lập KDE qua Qt; ở đây nó đọc qua GTK, thiếu bước này thì chữ
 bị khử răng cưa xám, mảnh hơn.
 
@@ -215,13 +240,13 @@ index.theme), không nhớ từng file, nên theme lớn như Papirus (300 nghì
 chụp cả màn hình, `Super+Print` chụp cửa sổ đang chọn, `Super+Shift+S` kéo chọn một vùng; mọi chế
 độ trong cửa sổ Spectacle cũng dùng được ("cửa sổ dưới con trỏ" lấy ngay cửa sổ đang có con trỏ,
 không chờ bấm chọn). Spectacle trên Wayland chỉ chụp qua KWin, nên compositor tự làm dịch vụ D-Bus
-`org.kde.KWin.ScreenShot2` giống KWin (screenshot.rs). Chưa quay video màn hình được.
+`org.kde.KWin.ScreenShot2` giống KWin (`services/screenshot.rs`). Chưa quay video màn hình được.
 
 **Thiết bị cắm vào.** Như Device Notifier của KDE: cắm điện thoại hay máy ảnh ở chế độ truyền tệp
 (MTP / PTP) thì hiện thông báo "Pixel 6a connected", bấm vào để xem tệp trong máy bằng Dolphin
 (`mtp:/`, cần `kio-extras`); cắm USB hay thẻ nhớ thì hiện tên ổ và dung lượng, bấm vào để gắn ổ
 (`udisksctl`) rồi mở bằng Dolphin. Rút ra thì thông báo tự đóng. Chuột, bàn phím, điện thoại chỉ
-bật gỡ lỗi (ADB) không báo. Thanh bar nghe udev (devices.rs), thông báo đi qua mako.
+bật gỡ lỗi (ADB) không báo. Thanh bar nghe udev (`services/devices.rs`), thông báo đi qua mako.
 
 **Phím âm lượng và độ sáng.** Các phím trên bàn phím (loa to/nhỏ, tắt tiếng, tắt micro, độ sáng
 màn hình) dùng được ngay, kể cả lúc đang khoá màn hình. Mỗi lần bấm hiện một bảng mức nhỏ ở giữa,
@@ -301,13 +326,14 @@ code của niri.
   màn hình; thiếu thì chúng vẽ 60 hình/giây cả trên màn 100 Hz và chuyển động bị giật.
 - Chỉ vẽ khi có thay đổi (app vẽ khung mới, bàn phím/chuột, thanh bar ra lệnh, xếp lại cửa sổ…),
   tối đa theo tần số quét của màn hình; không ai làm gì thì compositor không tốn CPU.
-- Desktop 1 và Desktop 2 xếp cửa sổ bằng `layout::Tabs` và `layout::TileTree`, cùng luật với shell.
+- Desktop 1 và Desktop 2 xếp cửa sổ bằng `layout::Tabs` và `layout::TileTree`.
 - Desktop 3 xếp bằng `layout::Floating`: cửa sổ chồng lên nhau, bấm để đưa lên trên, kéo di chuyển
   và đổi cỡ (theo yêu cầu của app hoặc phím chính + chuột), kéo mép trái/trên thì mép đối diện đứng
   yên, phóng to / thu nhỏ, nhớ chỗ khi chuyển đi rồi quay lại.
-- Thanh tiêu đề và viền do compositor vẽ (decor.rs, titlebar.rs) cho app dùng xdg-decoration: ảnh
+- Thanh tiêu đề và viền do compositor vẽ (`state/decor.rs`, `render/decorations.rs`, `ui/titlebar.rs`)
+  cho app dùng xdg-decoration: ảnh
   vẽ bằng textrender đúng tỉ lệ màn hình, chỉ vẽ lại khi tên hay trạng thái đổi; chen vào đúng thứ
-  tự chồng khi ghép cảnh (render.rs). Con trỏ đổi hình (co giãn, di chuyển) cả trên máy thật, lấy
+  tự chồng khi ghép cảnh (`render/elements.rs`). Con trỏ đổi hình (co giãn, di chuyển) cả trên máy thật, lấy
   từ theme xcursor.
 - Xếp cửa sổ tự do vào ô (`layout::Snap`: phóng to, nửa, một phần tư) bằng cách kéo chạm mép hoặc
   bằng phím, có khung xem trước; ô tính lại theo vùng màn hình mỗi lần (đổi tỉ lệ, bar đổi cỡ vẫn
@@ -339,7 +365,7 @@ code của niri.
   định hay xin toàn màn hình: các ô khác ở Desktop 2 không co lại rồi giãn ra.
 - xdg-activation: app xin đưa cửa sổ ra trước thì sang desktop chứa nó và chọn nó, nhưng chỉ khi
   người dùng muốn (vừa bấm vào thanh bar, app mở từ menu ứng dụng, hoặc app đang giữ bàn phím),
-  để app không tự giành bàn phím (activation.rs).
+  để app không tự giành bàn phím (`state/launch.rs`).
 - Khoá màn hình qua ext-session-lock: chỉ báo "đã khoá" khi mọi màn hình đã hiện khung che kín; chỉ
   chương trình đang giữ khoá mới mở được (chương trình khác xin mở hộ hoặc xin hiện màn khoá giả thì
   bị ngắt kết nối); tự khoá khi không dùng máy, tôn trọng idle-inhibit.
@@ -392,8 +418,11 @@ Các mốc tiếp theo:
 ## Chạy
 
 ```sh
-cargo run -p shell                  # mở bản xem trước
 cargo test --workspace              # chạy toàn bộ test
+cargo run -p bar -- --preview bar.png --scale 2            # ảnh xem trước thanh bar (cả trên macOS)
+cargo run -p bar -- --preview-panel bang.png --page wifi   # trung tâm điều khiển
+cargo run -p lock -- --preview khoa.png --state wrong      # màn khoá
+cargo run -p compositor -- --no-bar -c foot                # compositor lồng trong desktop đang chạy
 cargo run -p font-lab --release     # xuất ảnh so sánh vào target/font-lab/
 cargo run -p font-lab --release -- --font duong/dan/font.ttf   # thêm font khác
 ```
@@ -418,26 +447,11 @@ chụp màn hình): xem [tools/README.md](tools/README.md).
 Xem ảnh ở tỉ lệ 100% (Cmd+0 trong Preview); phóng to thu nhỏ sẽ làm mất khác biệt. Mọi thiết lập
 nằm trong `textrender::Settings`, chỉnh rồi chạy lại `font-lab` để so sánh.
 
-**Kiểu mặc định của distro là kiểu 5** (`Settings::RECOMMENDED`). Shell dùng đúng thiết lập này:
-mỗi đoạn chữ được render thành ảnh độ phủ ở độ phân giải thật của màn hình (có tính tỉ lệ
-Retina), tô màu, rồi iced vẽ ảnh đó. Shell tắt tính năng `web-colors` của iced để GPU trộn màu
-tuyến tính, khớp với cách trộn của kiểu 5. Máy chưa cài RobotoMono Nerd Font Propo thì shell
-quay về chữ mặc định của iced.
-
-Phím tắt trong bản xem trước (trên máy thật sẽ đi kèm phím Super):
-
-| Phím | Việc |
-|---|---|
-| `1` `2` | Chuyển Desktop 1 / Desktop 2 |
-| `←` `→` | Desktop 1: tab trước/sau. Desktop 2: sang ô trái/phải |
-| `↑` `↓` | Desktop 2: sang ô trên/dưới |
-| `N` | Mở cửa sổ mới |
-| `W` | Đóng cửa sổ đang chọn |
-| `M` | Chuyển cửa sổ sang desktop kia |
-| `R` | Chia đều các ô ở Desktop 2 |
-| `P` | Đổi kiểu chia: thông minh / cột chính + phụ |
-
-Kéo khe giữa hai ô để đổi tỉ lệ, bấm đúp vào khe để chia đều hai ô đó.
+**Kiểu mặc định của distro là kiểu 5** (`Settings::RECOMMENDED`): thanh bar, trung tâm điều
+khiển, menu ứng dụng, màn khoá và thanh tiêu đề do compositor vẽ đều dùng thiết lập này (qua
+`ui_kit::fonts`), chữ giao diện là Google Sans đậm hơn một chút (`UI_WEIGHT_BOOST`). Mỗi đoạn chữ
+được vẽ ở độ phân giải thật của màn hình (có tính tỉ lệ HiDPI). Máy chưa cài Google Sans thì dùng
+RobotoMono Nerd Font Propo, không có nữa thì một font đơn cách thường gặp.
 
 ## Luật chia ở Desktop 2 (kiểu thông minh)
 
@@ -450,12 +464,12 @@ Kéo khe giữa hai ô để đổi tỉ lệ, bấm đúp vào khe để chia �
 
 1. **Compositor tự viết**: xem các mốc ở mục Compositor phía trên.
 2. **Thanh bar**: thông báo (notification).
-3. **Cho app GTK/Qt khớp kiểu chữ.** Shell đã dùng kiểu 5; app ngoài vẫn dùng FreeType, cần một
-   gói cấu hình fontconfig (hintslight, khử răng cưa xám, làm đậm nét) để trông gần giống.
-4. **Đóng gói**: PKGBUILD cho shell và cấu hình, repo pacman riêng, ISO dựa trên CachyOS.
+3. **Cho app GTK/Qt khớp kiểu chữ.** Giao diện của distro đã dùng kiểu 5; app ngoài vẫn dùng
+   FreeType (compositor chép thiết lập chữ của KDE sang gsettings và Xft lúc vào phiên).
+4. **Đóng gói**: repo pacman riêng, ISO dựa trên CachyOS.
 
 ## Ghi chú
 
-- Font: shell tìm "RobotoMono Nerd Font Propo" trong font hệ thống. Máy chưa cài thì chữ
-  vẫn hiện bằng font khác, nhưng biểu tượng Nerd Font sẽ thành ô vuông.
+- Font: giao diện tìm Google Sans và "RobotoMono Nerd Font Propo" trong font hệ thống. Máy chưa
+  cài thì chữ vẫn hiện bằng font khác, nhưng biểu tượng Nerd Font sẽ thành ô vuông.
 - Giấy phép: chưa chọn. Nếu fork niri (GPL-3.0) thì phần đó phải theo GPL-3.0.

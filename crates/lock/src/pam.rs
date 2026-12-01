@@ -130,14 +130,6 @@ unsafe fn free_replies(replies: *mut PamResponse, n: usize) {
     unsafe { libc::free(replies as *mut c_void) };
 }
 
-/// Ghi đè bằng số 0 rồi bỏ một chuỗi bí mật.
-pub fn wipe(bytes: &mut [u8]) {
-    for b in bytes {
-        // An toàn: ghi vào vùng nhớ hợp lệ; write_volatile để trình biên dịch không bỏ qua.
-        unsafe { ptr::write_volatile(b, 0) };
-    }
-}
-
 /// Kiểm tra mật khẩu của `user`. Sai thì trả về lý do để hiện lên màn khoá.
 pub fn authenticate(user: &str, password: &str) -> Result<(), String> {
     let service = if Path::new("/etc/pam.d/linux-distro-lock").exists() { "linux-distro-lock" } else { "login" };
@@ -182,5 +174,5 @@ pub fn authenticate(user: &str, password: &str) -> Result<(), String> {
 
 fn wipe_conversation(conv: Conversation) {
     let mut bytes = conv.password.into_bytes();
-    wipe(&mut bytes);
+    platform::secret::wipe(&mut bytes);
 }

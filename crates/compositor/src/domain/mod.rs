@@ -1,0 +1,9 @@
+//! Luật thuần và dữ liệu: không dùng Smithay, không chạy chương trình, chạy trên mọi hệ điều hành
+//! và có test.
+
+pub mod apps;
+pub mod config;
+pub mod font_settings;
+pub mod input;
+pub mod shot;
+pub mod stats;

@@ -11,7 +11,7 @@
 //!
 //! - [`Canvas::draw_text`] vẽ thẳng lên ảnh có nền, dùng cho `font-lab`.
 //! - [`Renderer`] có bộ nhớ đệm, tự xuống dòng và trả về ảnh độ phủ ([`Coverage`]) để giao
-//!   diện tự tô màu và trộn trên GPU. Shell dùng cách này.
+//!   diện tự tô màu và trộn trên GPU.
 //!
 //! Một `Renderer` có thể có font dự phòng ([`Renderer::with_fallback`]): ký tự font chính không
 //! có (ví dụ biểu tượng Nerd Font khi chữ dùng Google Sans) lấy từ font dự phòng. Font biến thiên

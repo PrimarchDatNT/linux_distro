@@ -1,0 +1,40 @@
+//! Nơi compositor vẽ ra: thẳng trên phần cứng (`backend::udev`) hay lồng trong cửa sổ của desktop
+//! khác (`backend::winit`). `Comp` chỉ biết trait này, không biết backend nào đang chạy.
+
+use std::any::Any;
+
+use smithay::backend::allocator::dmabuf::Dmabuf;
+use smithay::output::Output;
+
+use crate::render::cursor::PointerLook;
+use crate::render::elements::Scene;
+
+pub trait Backend: Any {
+    /// Có gì đó trên màn hình có thể đã đổi: hẹn vẽ lại mọi màn hình. Backend tự vẽ liên tục
+    /// (winit) thì bỏ qua.
+    fn queue_redraw(&mut self);
+    /// Vẽ màn hình `output` vào ảnh ẩn rồi đọc điểm ảnh ra (chụp màn hình cho Spectacle): rộng ×
+    /// cao pixel thật, mỗi điểm ảnh 4 byte R, G, B, A, dòng trên cùng trước.
+    fn capture(&mut self, output: &Output, scene: &Scene<'_>, pointer: Option<&PointerLook<'_>>) -> Result<(i32, i32, Vec<u8>), String>;
+    /// App gửi ảnh nằm sẵn trên GPU (dmabuf): nhập được vào bộ vẽ không.
+    fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool;
+    /// Ctrl+Alt+F1…F12: sang TTY khác (chỉ khi chạy trên phần cứng).
+    fn change_vt(&mut self, vt: i32);
+}
+
+/// Chưa có backend (lúc mới dựng `Comp`, trước khi mở màn hình): không làm gì.
+pub struct NoBackend;
+
+impl Backend for NoBackend {
+    fn queue_redraw(&mut self) {}
+
+    fn capture(&mut self, _: &Output, _: &Scene<'_>, _: Option<&PointerLook<'_>>) -> Result<(i32, i32, Vec<u8>), String> {
+        Err("chỉ chụp được khi chạy thẳng trên phần cứng".into())
+    }
+
+    fn import_dmabuf(&mut self, _: &Dmabuf) -> bool {
+        false
+    }
+
+    fn change_vt(&mut self, _: i32) {}
+}

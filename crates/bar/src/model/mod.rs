@@ -1,0 +1,9 @@
+//! Dữ liệu và luật thuần của thanh bar: không D-Bus, không Wayland, chạy trên mọi hệ điều hành, có test.
+
+pub mod apps;
+pub mod calendar;
+pub mod devices;
+pub mod player;
+pub mod scroll;
+pub mod system;
+pub mod tray;

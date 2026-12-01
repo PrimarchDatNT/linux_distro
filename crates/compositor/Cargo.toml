@@ -6,17 +6,20 @@ edition.workspace = true
 
 [dependencies]
 # Vẽ chữ trên thanh tiêu đề của cửa sổ tự do (Desktop 3).
-textrender = { path = "../textrender" }
-
-# Chỉ để xuất ảnh xem trước thanh tiêu đề trên máy không phải Linux (`compositor --preview-titlebar`).
-[target.'cfg(not(target_os = "linux"))'.dependencies]
-png = "0.18.1"
+textrender.workspace = true
+# Thư mục XDG, file .desktop / kdeglobals, PATH (dùng chung với thanh bar).
+platform.workspace = true
+# Bảng màu, nạp font, cắt chữ cho thanh tiêu đề (dùng chung với thanh bar).
+ui-kit.workspace = true
+# Giao thức với thanh bar, và `linux-distro --stats` (stats.rs, chạy mọi hệ điều hành).
+ipc.workspace = true
+# setpriority cho chương trình con (children.rs).
+libc.workspace = true
 
 # Smithay chỉ chạy trên Linux. Trên macOS crate này biên dịch thành một chương trình báo lỗi,
 # để `cargo build --workspace` vẫn chạy được trên máy phát triển.
 [target.'cfg(target_os = "linux")'.dependencies]
 layout.workspace = true
-ipc = { path = "../ipc" }
 smithay = { version = "0.7.0", default-features = false, features = [
     "desktop",
     "wayland_frontend",
@@ -36,9 +39,7 @@ smithay-drm-extras = { version = "0.1.0", default-features = false }
 xcursor = "0.3.11"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
 # Chụp màn hình cho Spectacle: dịch vụ D-Bus org.kde.KWin.ScreenShot2 (cùng bản với thanh bar).
-zbus = "5"
-zvariant = "5"
+zbus.workspace = true
+zvariant.workspace = true
 # Cùng bản Smithay dùng; bật API đặt cỡ bộ đệm gửi cho mỗi app (chỉ là cờ, không liên kết libwayland).
 wayland-server = { version = "0.31.14", features = ["libwayland_1_23"] }
-# setpriority cho chương trình con (children.rs).
-libc = "0.2"

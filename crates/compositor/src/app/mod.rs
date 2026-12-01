@@ -1,0 +1,148 @@
+//! Dựng compositor và nối các tầng lại: đọc tham số, dựng `Comp`, chọn backend, mở thanh bar, chạy
+//! các chương trình của phiên, rồi chạy vòng sự kiện.
+
+pub mod cli;
+#[cfg(not(target_os = "linux"))]
+pub mod preview;
+#[cfg(target_os = "linux")]
+mod session;
+pub mod stats_cli;
+
+#[cfg(target_os = "linux")]
+use crate::state::{Comp, LoopData};
+#[cfg(target_os = "linux")]
+use cli::{Args, BarChoice};
+
+/// Cỡ bộ đệm gửi tối đa cho mỗi app (xem chỗ tạo `Display`).
+#[cfg(target_os = "linux")]
+const CLIENT_BUFFER_MAX: usize = 4 * 1024 * 1024;
+
+#[cfg(target_os = "linux")]
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    use std::path::PathBuf;
+    // `linux-distro --stats …`: hỏi số liệu hiệu năng của phiên đang chạy rồi thoát (stats_cli.rs).
+    if std::env::args().nth(1).as_deref() == Some("--stats") {
+        let rest: Vec<String> = std::env::args().skip(2).collect();
+        return stats_cli::cli(&rest);
+    }
+
+    use smithay::reexports::{calloop::EventLoop, wayland_server::Display};
+
+    if let Ok(filter) = tracing_subscriber::EnvFilter::try_from_default_env() {
+        tracing_subscriber::fmt().with_env_filter(filter).init();
+    } else {
+        tracing_subscriber::fmt().init();
+    }
+
+    let nested = std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
+    let args = Args::parse(std::env::args().skip(1), nested)?;
+    let (hardware, mod_key, command) = (args.hardware, args.mod_key(), args.command.clone());
+    let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from));
+    // Chương trình đi kèm: cạnh file chạy này (bản cài), trong PATH, hoặc tên lúc dựng (cargo).
+    let companion = |installed: &str, dev: &str| -> Option<PathBuf> {
+        exe_dir
+            .as_ref()
+            .map(|d| d.join(installed))
+            .filter(|p| p.is_file())
+            .or_else(|| platform::path::find_in_path(installed))
+            .or_else(|| exe_dir.as_ref().map(|d| d.join(dev)).filter(|p| p.is_file()))
+    };
+    let bar = match args.bar {
+        BarChoice::Companion => companion("linux-distro-bar", "bar"),
+        BarChoice::Path(p) => Some(p),
+        BarChoice::None => None,
+    };
+
+    let config = crate::domain::config::Config::load();
+    let lock_command = match &config.lock_command {
+        Some(cmd) => Some(crate::state::lock::LockCommand::Shell(cmd.clone())),
+        None => companion("linux-distro-lock", "lock").map(crate::state::lock::LockCommand::Program),
+    };
+    let lock_after = config.lock_after_secs;
+
+    let mut event_loop: EventLoop<'static, LoopData> = EventLoop::try_new()?;
+    let display: Display<Comp> = Display::new()?;
+    // Bộ đệm gửi cho mỗi app tối đa 4 MB (mặc định 4 KB). App đứng hình vài giây (Slack chờ D-Bus 25
+    // giây khi hiện thông báo…) trong lúc chuột di qua là đầy 4 KB, và thư viện Wayland ngắt kết nối
+    // của app: cửa sổ biến mất. Bộ đệm chỉ lớn lên khi app chậm đọc.
+    display.handle().set_default_max_buffer_size(CLIENT_BUFFER_MAX);
+    let display_handle = display.handle();
+    let launcher = Box::new(crate::services::process::Children::default());
+    let mut state = Comp::new(&mut event_loop, display, mod_key, config, lock_command, launcher);
+
+    let ipc_path = crate::services::ipc_server::init(&mut event_loop, &mut state)?;
+    // An toàn: lúc này chương trình mới chạy một luồng. Mọi app mở từ đây đều thấy các biến này.
+    unsafe { std::env::set_var(ipc::ENV, &ipc_path) };
+
+    let mut data = LoopData { state, display_handle };
+    if hardware {
+        crate::backend::udev::init_udev(&mut event_loop, &mut data)?;
+        unsafe {
+            std::env::set_var("WAYLAND_DISPLAY", &data.state.socket_name);
+            if std::env::var_os("XDG_CURRENT_DESKTOP").is_none() {
+                std::env::set_var("XDG_CURRENT_DESKTOP", platform::desktop_entry::DESKTOP);
+            }
+        }
+    } else {
+        // init_winit tự đặt WAYLAND_DISPLAY sau khi đã kết nối tới desktop bên ngoài.
+        crate::backend::winit::init_winit(&mut event_loop, &mut data)?;
+    }
+    eprintln!("Compositor chạy trên WAYLAND_DISPLAY={}", data.state.socket_name.to_string_lossy());
+
+    session::start_xwayland_satellite(&mut *data.state.launcher);
+    if hardware {
+        // Cho các dịch vụ dbus/systemd (portal, thông báo…) biết phiên Wayland mới.
+        if let Some(bin) = platform::path::find_in_path("dbus-update-activation-environment") {
+            session::spawn(&mut *data.state.launcher, &bin, &["--systemd", "WAYLAND_DISPLAY", "DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", ipc::ENV]);
+        }
+    }
+
+    // Thanh bar sập thì tự mở lại; chương trình con nào thoát thì dọn (xem services/process.rs).
+    let mut bar = bar.map(crate::services::process::Bar::start);
+    if bar.is_none() {
+        eprintln!("Không mở thanh bar (không tìm thấy linux-distro-bar, hoặc có --no-bar).");
+    }
+    {
+        use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+        let every = std::time::Duration::from_secs(1);
+        let timer = event_loop.handle().insert_source(Timer::from_duration(every), move |_, _, data| {
+            if let Some(bar) = &mut bar {
+                bar.tick(std::time::Instant::now());
+            }
+            data.state.launcher.reap();
+            TimeoutAction::ToDuration(every)
+        });
+        if timer.is_err() {
+            eprintln!("Không hẹn được giờ theo dõi thanh bar.");
+        }
+    }
+    if hardware {
+        // Dịch vụ D-Bus cho Spectacle (chụp màn hình). Mở sau mọi lần đặt biến môi trường ở trên:
+        // zbus chạy thêm luồng, mà đặt biến môi trường chỉ an toàn khi còn một luồng.
+        crate::services::screenshot::start(&event_loop.handle());
+        session::autostart(&mut *data.state.launcher);
+        // Tự khoá khi không dùng máy (chạy lồng thì để desktop bên ngoài lo việc này).
+        if lock_after > 0 {
+            use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+            let every = std::time::Duration::from_secs(15);
+            let timer = event_loop.handle().insert_source(Timer::from_duration(every), move |_, _, data| {
+                data.state.idle_tick();
+                TimeoutAction::ToDuration(every)
+            });
+            if timer.is_err() {
+                eprintln!("Không hẹn được giờ tự khoá màn hình.");
+            }
+        }
+    }
+    if let Some(cmd) = command {
+        session::spawn(&mut *data.state.launcher, std::path::Path::new("sh"), &["-c", &cmd]);
+    }
+
+    event_loop.run(None, &mut data, |data| {
+        data.state.space.refresh();
+        data.state.popups.cleanup();
+        let _ = data.display_handle.flush_clients();
+    })?;
+    let _ = std::fs::remove_file(&ipc_path);
+    Ok(())
+}

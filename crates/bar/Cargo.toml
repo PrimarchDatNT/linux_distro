@@ -5,15 +5,19 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-ipc = { path = "../ipc" }
-textrender = { path = "../textrender" }
-chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+ipc.workspace = true
+textrender.workspace = true
+# Thư mục XDG, file .desktop, PATH, giờ (dùng chung với compositor và màn khoá).
+platform.workspace = true
+# Bảng màu, vẽ chữ và hình, nạp font, biểu tượng (dùng chung với màn khoá và compositor).
+ui-kit = { workspace = true, features = ["wayland"] }
+chrono.workspace = true
 # Ảnh xem trước (`bar --preview anh.png`, chạy cả trên macOS) và biểu tượng PNG của khay.
-png = "0.18.1"
+png.workspace = true
 # Biểu tượng SVG của khay ứng dụng chạy nền (theme biểu tượng).
 resvg = { version = "0.45", default-features = false }
 # Đọc giá trị D-Bus (menu, ảnh biểu tượng) của khay; cùng bản với zbus.
-zvariant = "5"
+zvariant.workspace = true
 # Ảnh bìa bài hát (trình phát nhạc thường gửi JPEG).
 jpeg-decoder = { version = "0.3", default-features = false }
 # Tìm mờ trong menu ứng dụng: cách chấm điểm của fzf (của trình soạn thảo Helix).
@@ -22,8 +26,8 @@ nucleo-matcher = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # "xkbcommon": đổi phím bấm ra chữ (gõ mật khẩu Wi-Fi trong trung tâm điều khiển).
-smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop", "xkbcommon"] }
+smithay-client-toolkit.workspace = true
 # Khay ứng dụng chạy nền: giao thức StatusNotifierItem và dbusmenu trên D-Bus.
-zbus = "5"
+zbus.workspace = true
 # Báo thiết bị vừa cắm (điện thoại, USB): nghe udev (cùng bản Smithay dùng).
 udev = "0.9.3"

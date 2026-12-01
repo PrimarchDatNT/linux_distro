@@ -1,0 +1,16 @@
+[package]
+name = "ui-kit"
+description = "Bộ phận giao diện dùng chung: bảng màu, vẽ chữ và hình bằng CPU, nạp font, biểu tượng, ảnh PNG."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+textrender.workspace = true
+png.workspace = true
+
+[features]
+# Phần Wayland dùng chung cho thanh bar và màn khoá (module `wl`, chỉ trên Linux).
+wayland = ["dep:smithay-client-toolkit"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+smithay-client-toolkit = { workspace = true, optional = true }

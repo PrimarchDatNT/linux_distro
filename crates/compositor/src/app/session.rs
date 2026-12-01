@@ -1,0 +1,100 @@
+#![cfg(target_os = "linux")]
+//! Những gì chạy khi vào phiên: app X11 (xwayland-satellite), app tự khởi động, trình hiện thông
+//! báo, thiết lập chữ của KDE cho app không phải Qt.
+
+use crate::domain::font_settings::FontSettings;
+use crate::ports::ProcessLauncher;
+
+pub fn spawn(launcher: &mut dyn ProcessLauncher, cmd: &std::path::Path, args: &[&str]) {
+    if let Err(e) = launcher.spawn(std::process::Command::new(cmd).args(args)) {
+        eprintln!("Không chạy được {}: {e}", cmd.display());
+    }
+}
+
+/// App X11 chạy qua xwayland-satellite (nếu máy có cài), trên một số DISPLAY còn trống.
+pub fn start_xwayland_satellite(launcher: &mut dyn ProcessLauncher) {
+    let Some(bin) = platform::path::find_in_path("xwayland-satellite") else {
+        // Không để app X11 lọt sang X server của desktop bên ngoài (khi chạy lồng).
+        unsafe { std::env::remove_var("DISPLAY") };
+        eprintln!("Không có xwayland-satellite: app X11 sẽ không chạy được.");
+        return;
+    };
+    let free = |n: &u32| {
+        !std::path::Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
+            && !std::path::Path::new(&format!("/tmp/.X{n}-lock")).exists()
+    };
+    let n = (1..64).find(free).unwrap_or(1);
+    let display = format!(":{n}");
+    match launcher.spawn(std::process::Command::new(&bin).arg(&display)) {
+        // An toàn: chương trình vẫn chỉ có một luồng.
+        Ok(_) => unsafe { std::env::set_var("DISPLAY", &display) },
+        Err(e) => eprintln!("Không chạy được xwayland-satellite: {e}"),
+    }
+}
+
+/// App tự khởi động khi vào phiên:
+///
+/// - theo chuẩn freedesktop (`~/.config/autostart`, `/etc/xdg/autostart`), bỏ mục dành riêng cho
+///   desktop khác (`OnlyShowIn=KDE`…), ví dụ khay cập nhật của CachyOS, KDE Connect;
+/// - bộ gõ fcitx5 (trừ khi người dùng tắt mục tự khởi động của nó): compositor tự mở, và nếu một
+///   phiên khác của cùng người dùng đang giữ fcitx5 (Plasma ở VT khác) thì bảo bản đó thoát trước;
+/// - trình hiện thông báo mako, nếu máy có (xem `start_notifications`);
+/// - thiết lập chữ của KDE cho app GTK, Chromium, Electron, X11 (`sync_from_kde`);
+/// - các lệnh trong `~/.config/linux-distro/autostart`, mỗi dòng một lệnh.
+pub fn autostart(launcher: &mut dyn ProcessLauncher) {
+    let sh = std::path::Path::new("sh");
+    let mut want_fcitx = platform::path::find_in_path("fcitx5").is_some();
+    for (name, entry) in crate::domain::apps::collect(&crate::domain::apps::autostart_dirs()) {
+        let run = entry.should_run(platform::desktop_entry::DESKTOP, platform::path::program_exists);
+        if entry.program() == "fcitx5" {
+            want_fcitx &= run;
+        } else if run {
+            eprintln!("Tự khởi động: {name}");
+            spawn(launcher, sh, &["-c", &entry.command()]);
+        }
+    }
+    if want_fcitx {
+        spawn(launcher, sh, &["-c", "fcitx5-remote -e >/dev/null 2>&1; sleep 0.5; exec fcitx5 -d -r"]);
+    }
+    start_notifications(launcher);
+    // Chữ của app GTK, Chromium, Electron, X11 vẽ như bên KDE (khử răng cưa điểm con…).
+    sync_from_kde(|cmd| spawn(launcher, sh, &["-c", cmd]));
+    let text = platform::xdg::app_config_dir().and_then(|d| std::fs::read_to_string(d.join("autostart")).ok());
+    for line in text.iter().flat_map(|t| t.lines()).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        spawn(launcher, sh, &["-c", line]);
+    }
+}
+
+/// Cấu hình mako kèm theo distro (packaging/mako.conf), dùng khi người dùng chưa có cấu hình riêng.
+const MAKO_CONFIG: &str = "/usr/share/linux-distro/mako.conf";
+
+/// Mở trình hiện thông báo mako (nếu máy có). Thiếu trình hiện thông báo, app hiện thông báo qua
+/// D-Bus (Slack khi có tin nhắn mới…) phải chờ 25 giây rồi mới bỏ cuộc, vì file dịch vụ của Plasma
+/// chờ plasmashell, mà ngoài Plasma thì không có plasmashell; trong lúc chờ app đứng hình.
+fn start_notifications(launcher: &mut dyn ProcessLauncher) {
+    if platform::path::find_in_path("mako").is_none() {
+        eprintln!("Không có mako: app hiện thông báo sẽ bị treo 25 giây mỗi lần (cài: sudo pacman -S mako).");
+        return;
+    }
+    let own = platform::xdg::config_home().is_some_and(|c| c.join("mako/config").is_file());
+    let mut args: Vec<&str> = Vec::new();
+    if !own && std::path::Path::new(MAKO_CONFIG).is_file() {
+        args.extend(["--config", MAKO_CONFIG]);
+    }
+    spawn(launcher, std::path::Path::new("mako"), &args);
+}
+
+/// Đồng bộ lúc vào phiên (gọi sau khi xwayland-satellite đã chạy, `DISPLAY` đã đặt).
+pub fn sync_from_kde(mut spawn: impl FnMut(&str)) {
+    let Some(settings) = platform::xdg::kdeglobals().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| FontSettings::from_kdeglobals(&t)) else {
+        return;
+    };
+    if platform::path::program_exists("gsettings") {
+        spawn(&settings.gsettings_command());
+    }
+    if platform::path::program_exists("xrdb") && std::env::var_os("DISPLAY").is_some() {
+        // Xwayland có thể chưa sẵn sàng ngay: thử lại vài lần.
+        let res = settings.xft_resources().replace('\n', "\\n");
+        spawn(&format!("for i in 1 2 3 4 5 6 7 8 9 10; do printf '{res}' | xrdb -merge 2>/dev/null && break; sleep 0.5; done"));
+    }
+}

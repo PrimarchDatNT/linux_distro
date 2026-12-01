@@ -9,7 +9,8 @@
 //!   nhau; bar cũ không hiểu loại mới thì bỏ qua.
 //! - bar → compositor: [`Command`].
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -244,8 +245,46 @@ pub struct FrameRow {
 
 /// Đường dẫn socket cho một phiên Wayland, ví dụ `$XDG_RUNTIME_DIR/linux-distro-wayland-1.sock`.
 pub fn socket_path(wayland_display: &str) -> PathBuf {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    socket_path_from(|n| std::env::var_os(n), wayland_display)
+}
+
+fn socket_path_from(get: impl Fn(&str) -> Option<OsString>, wayland_display: &str) -> PathBuf {
+    let dir = get("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     dir.join(format!("linux-distro-{wayland_display}.sock"))
+}
+
+/// Socket của compositor mà chương trình này đang chạy bên trong (thanh bar): [`ENV`] do compositor
+/// đặt cho mọi chương trình con, không có thì đoán theo `WAYLAND_DISPLAY`.
+pub fn discover() -> Option<PathBuf> {
+    discover_from(|n| std::env::var_os(n))
+}
+
+/// Như [`discover`], đọc biến môi trường qua `get` (để test).
+pub fn discover_from(get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    if let Some(p) = get(ENV) {
+        return Some(PathBuf::from(p));
+    }
+    let display = get("WAYLAND_DISPLAY")?.into_string().ok()?;
+    Some(socket_path_from(get, &display))
+}
+
+/// Socket của một phiên đang chạy, cho công cụ dòng lệnh chạy từ terminal bất kỳ (`linux-distro
+/// --stats`): [`ENV`] nếu socket đó còn, không thì socket mới nhất trong `$XDG_RUNTIME_DIR`.
+pub fn discover_running() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os(ENV).map(PathBuf::from).filter(|p| p.exists()) {
+        return Some(p);
+    }
+    newest_socket(Path::new(&std::env::var_os("XDG_RUNTIME_DIR")?))
+}
+
+/// Socket `linux-distro-*.sock` sửa đổi gần nhất trong `dir`.
+pub fn newest_socket(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("linux-distro-") && e.file_name().to_string_lossy().ends_with(".sock"))
+        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
+        .map(|e| e.path())
 }
 
 /// Mã hoá một tin thành một dòng JSON, có dấu xuống dòng ở cuối.
@@ -281,6 +320,29 @@ impl LineBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn socket_is_found_from_env_then_wayland_display() {
+        let env = |list: &'static [(&'static str, &'static str)]| move |n: &str| list.iter().find(|(k, _)| *k == n).map(|(_, v)| OsString::from(v));
+        assert_eq!(discover_from(env(&[(ENV, "/a.sock"), ("WAYLAND_DISPLAY", "wayland-1")])), Some(PathBuf::from("/a.sock")));
+        assert_eq!(
+            discover_from(env(&[("WAYLAND_DISPLAY", "wayland-2"), ("XDG_RUNTIME_DIR", "/run/user/1000")])),
+            Some(PathBuf::from("/run/user/1000/linux-distro-wayland-2.sock"))
+        );
+        assert_eq!(discover_from(env(&[])), None);
+    }
+
+    #[test]
+    fn newest_socket_in_runtime_dir() {
+        let dir = std::env::temp_dir().join(format!("ipc-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("linux-distro-wayland-1.sock"), "").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(dir.join("linux-distro-wayland-2.sock"), "").unwrap();
+        std::fs::write(dir.join("khac.sock"), "").unwrap();
+        assert_eq!(newest_socket(&dir), Some(dir.join("linux-distro-wayland-2.sock")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn state_round_trip() {

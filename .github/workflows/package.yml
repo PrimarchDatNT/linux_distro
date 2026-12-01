@@ -34,3 +34,17 @@ jobs:
           name: linux-distro-desktop-x86_64
           path: packaging/arch/*.pkg.tar.zst
           if-no-files-found: error
+
+  # Ảnh xem trước (thanh bar, màn khoá, thanh tiêu đề) và các phần không dính Linux phải biên dịch và
+  # chạy test được trên máy không phải Linux. Chưa chắc chắn trên macOS nên chưa chặn việc dựng gói.
+  portable:
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - name: Lấy mã nguồn
+        uses: actions/checkout@v4
+
+      - name: Biên dịch và chạy test phần chạy mọi hệ điều hành
+        run: |
+          cargo check --locked -p compositor -p bar -p lock
+          cargo test --locked -p layout -p ipc -p textrender -p platform -p ui-kit -p bar -p lock -p compositor

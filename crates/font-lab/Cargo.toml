@@ -5,5 +5,5 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-textrender = { path = "../textrender" }
-png = "0.18.1"
+textrender.workspace = true
+png.workspace = true
