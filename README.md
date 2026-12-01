@@ -190,6 +190,8 @@ scale.HDMI-A-1 = 1       # riêng một màn hình (tên màn hình có trong se
 lock-after = 10          # khoá sau chừng này phút không dùng; 0 = không tự khoá
 lock-command = swaylock  # dùng chương trình khoá khác thay cho linux-distro-lock
 terminal = foot          # terminal mở bằng Super+Enter / Ctrl+Alt+T (mặc định konsole), kèm tham số được
+gaps = 4                 # khe giữa các ô ở Desktop 2 (px); mặc định theo cỡ màn hình: ≤1440 px rộng
+                         # thì 4, Full HD 6, lớn hơn 8
 ```
 
 **Màn hình tỉ lệ cao (HiDPI).** Lúc cắm màn hình, compositor tính mật độ điểm ảnh từ cỡ (mm) và độ

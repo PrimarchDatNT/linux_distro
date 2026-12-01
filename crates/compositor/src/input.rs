@@ -149,7 +149,7 @@ impl Comp {
                 Dir::Row => pos.x,
                 Dir::Col => pos.y,
             } as f32;
-            let area = tile_area(self.usable_rect());
+            let area = tile_area(self.usable_rect(), self.desks.tree.params.gap as i32);
             self.desks.tree.drag_divider(drag.split, drag.index, along, area);
             self.arrange();
             None

@@ -7,6 +7,7 @@
 //! lock-after = 10          # khoá màn hình sau chừng này phút không dùng; 0 = không tự khoá
 //! lock-command = swaylock  # dùng chương trình khoá khác thay cho linux-distro-lock
 //! terminal = konsole       # terminal mở bằng Super+Enter / Ctrl+Alt+T, có thể kèm tham số
+//! gaps = 4                 # khe giữa các ô ở Desktop 2 (px); mặc định tự chọn theo cỡ màn hình
 //! ```
 //!
 //! Module này không phụ thuộc Smithay nên test chạy được trên mọi máy (`cargo test -p compositor`).
@@ -34,11 +35,13 @@ pub struct Config {
     pub lock_command: Option<String>,
     /// Terminal mở bằng Super+Enter / Ctrl+Alt+T; `None` = tự chọn (xem apps.rs).
     pub terminal: Option<String>,
+    /// Khe giữa các ô (và lề ngoài) ở Desktop 2, pixel logic; `None` = tự chọn theo màn hình.
+    pub gaps: Option<u32>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { scale: None, output_scale: HashMap::new(), lock_after_secs: 10 * 60, lock_command: None, terminal: None }
+        Self { scale: None, output_scale: HashMap::new(), lock_after_secs: 10 * 60, lock_command: None, terminal: None, gaps: None }
     }
 }
 
@@ -108,6 +111,18 @@ impl Config {
                     c.terminal = Some(value.to_string()).filter(|v| !v.is_empty());
                     Ok(())
                 }
+                "gaps" => match value {
+                    "auto" => {
+                        c.gaps = None;
+                        Ok(())
+                    }
+                    v => v
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|g| *g <= MAX_GAP)
+                        .map(|g| c.gaps = Some(g))
+                        .ok_or_else(|| format!("dòng {}: gaps phải là 'auto' hoặc số pixel từ 0 tới {MAX_GAP}", n + 1)),
+                },
                 _ => Err(format!("dòng {}: không hiểu khoá '{key}'", n + 1)),
             };
             if let Err(w) = result {
@@ -120,6 +135,23 @@ impl Config {
     /// Tỉ lệ người dùng đặt cho màn hình `output`, nếu có.
     pub fn scale_for(&self, output: &str) -> Option<f64> {
         self.output_scale.get(output).copied().or(self.scale)
+    }
+}
+
+/// Khe lớn nhất cho phép đặt trong cấu hình.
+pub const MAX_GAP: u32 = 32;
+
+/// Khe giữa các ô (và lề ngoài) ở Desktop 2 cho màn hình rộng `width` pixel logic: màn nhỏ cỡ
+/// laptop thì hẹp cho đỡ phí chỗ (1366 → 4 px), Full HD 6 px, màn lớn hơn 8 px. Cấu hình
+/// `gaps = N` thì dùng N.
+pub fn gap_for(width: i32, configured: Option<u32>) -> i32 {
+    if let Some(g) = configured {
+        return g.min(MAX_GAP) as i32;
+    }
+    match width {
+        ..=1440 => 4,
+        ..=1920 => 6,
+        _ => 8,
     }
 }
 
@@ -171,7 +203,8 @@ mod tests {
              scale.HDMI-A-1 = 1   # màn phụ\n\
              lock-after = 5\n\
              lock-command = swaylock -f\n\
-             terminal = konsole --profile datnt\n",
+             terminal = konsole --profile datnt\n\
+             gaps = 2\n",
         );
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(c.scale, Some(1.5));
@@ -180,6 +213,19 @@ mod tests {
         assert_eq!(c.lock_after_secs, 300);
         assert_eq!(c.lock_command.as_deref(), Some("swaylock -f"));
         assert_eq!(c.terminal.as_deref(), Some("konsole --profile datnt"));
+        assert_eq!(c.gaps, Some(2));
+        assert!(!Config::parse("gaps = 99\n").1.is_empty(), "quá lớn thì báo");
+        assert_eq!(Config::parse("gaps = auto\n").0.gaps, None);
+    }
+
+    #[test]
+    fn gaps_follow_screen_size() {
+        assert_eq!(gap_for(1366, None), 4, "laptop nhỏ");
+        assert_eq!(gap_for(1280, None), 4);
+        assert_eq!(gap_for(1920, None), 6, "Full HD");
+        assert_eq!(gap_for(2560, None), 8);
+        assert_eq!(gap_for(2560, Some(0)), 0, "cấu hình thắng");
+        assert_eq!(gap_for(1366, Some(99)), MAX_GAP as i32);
     }
 
     #[test]

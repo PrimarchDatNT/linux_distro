@@ -250,7 +250,7 @@ impl Comp {
             return None;
         }
         let (px, py) = (pos.x as f32, pos.y as f32);
-        let lay = self.desks.tree.layout(tile_area(self.usable_rect()));
+        let lay = self.desks.tree.layout(tile_area(self.usable_rect(), self.desks.tree.params.gap as i32));
         lay.dividers
             .iter()
             .find(|d| {
@@ -287,7 +287,7 @@ impl Comp {
             return Vec::new();
         }
         let out = self.output_rect();
-        let lay = self.desks.tree.layout(tile_area(self.usable_rect()));
+        let lay = self.desks.tree.layout(tile_area(self.usable_rect(), self.desks.tree.params.gap as i32));
         let Some(d) = lay.dividers.iter().find(|d| d.split == active.split && d.index == active.index) else {
             return Vec::new();
         };
@@ -399,6 +399,8 @@ impl Comp {
     /// Đặt mọi cửa sổ theo mô hình hai desktop: hiện cửa sổ cần hiện ở đúng chỗ, báo kích thước
     /// cho app, ẩn phần còn lại, chuyển bàn phím sang cửa sổ đang chọn, rồi báo cho thanh bar.
     pub fn arrange(&mut self) {
+        // Khe giữa các ô theo cỡ màn hình (hoặc cấu hình): đặt trước khi tính bố cục.
+        self.desks.tree.params.gap = crate::config::gap_for(self.output_rect().size.w, self.config.gaps) as f32;
         let usable = self.usable_rect();
         let visible = self.desks.visible(usable);
         let shown: HashSet<WinId> = visible.iter().map(|(id, _)| *id).collect();

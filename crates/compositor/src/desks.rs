@@ -14,9 +14,6 @@ use smithay::desktop::Window;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Rectangle};
 
-/// Lề quanh vùng chia ô của Desktop 2.
-pub const OUT: i32 = 8;
-
 pub type Rectangle32 = Rectangle<i32, Logical>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,7 +110,7 @@ impl Desks {
         match desk {
             Desk::One => self.tabs.add(id),
             Desk::Two => {
-                self.tree.insert(id, self.policy, tile_area(usable));
+                self.tree.insert(id, self.policy, tile_area(usable, self.tree.params.gap as i32));
             }
             Desk::Three if new => self.floating.add_new(id),
             Desk::Three => self.floating.add_moved(id, float_area(usable)),
@@ -201,7 +198,7 @@ impl Desks {
             (Desk::One, Direction::Right) => self.tabs.cycle(1),
             (Desk::One, _) => {}
             (Desk::Two, _) => {
-                self.tree.focus_dir(dir, tile_area(usable));
+                self.tree.focus_dir(dir, tile_area(usable, self.tree.params.gap as i32));
             }
             (Desk::Three, Direction::Left | Direction::Up) => self.floating.cycle(-1),
             (Desk::Three, Direction::Right | Direction::Down) => self.floating.cycle(1),
@@ -213,7 +210,7 @@ impl Desks {
         let list = match self.desk {
             Desk::One => self.tabs.active().map(|id| vec![(id, usable)]).unwrap_or_default(),
             Desk::Two => {
-                let lay = self.tree.layout(tile_area(usable));
+                let lay = self.tree.layout(tile_area(usable, self.tree.params.gap as i32));
                 let leaves = self.tree.leaves();
                 lay.tiles
                     .iter()
@@ -236,13 +233,13 @@ impl Desks {
     }
 }
 
-/// Vùng chia ô của Desktop 2: vùng còn trống trừ lề.
-pub fn tile_area(usable: Rectangle32) -> Rect {
+/// Vùng chia ô của Desktop 2: vùng còn trống trừ lề `out` mỗi bên.
+pub fn tile_area(usable: Rectangle32, out: i32) -> Rect {
     Rect::new(
-        (usable.loc.x + OUT) as f32,
-        (usable.loc.y + OUT) as f32,
-        (usable.size.w - 2 * OUT).max(1) as f32,
-        (usable.size.h - 2 * OUT).max(1) as f32,
+        (usable.loc.x + out) as f32,
+        (usable.loc.y + out) as f32,
+        (usable.size.w - 2 * out).max(1) as f32,
+        (usable.size.h - 2 * out).max(1) as f32,
     )
 }
 
