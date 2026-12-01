@@ -48,6 +48,8 @@ pub enum Action {
     Media(ipc::KeyPress),
     /// Mở / đóng menu ứng dụng của thanh bar.
     Launcher,
+    /// Chụp màn hình: chạy Spectacle với các tham số này (xem screenshot.rs).
+    Screenshot(&'static [&'static str]),
 }
 
 /// Phím tắt, khi đang giữ phím chính (Alt hoặc Super):
@@ -67,6 +69,10 @@ pub enum Action {
 /// | `L` | Khoá màn hình |
 /// | `Ctrl+=` `Ctrl+-` `Ctrl+0` | Phóng to / thu nhỏ / về tỉ lệ mặc định (màn hình có con trỏ) |
 /// | `Shift+E` | Thoát compositor |
+/// | `Shift+S` | Chụp một vùng màn hình (Spectacle) |
+/// | `Print` | Chụp cửa sổ đang chọn (Spectacle) |
+///
+/// Không cần phím chính: `Print` mở Spectacle, `Shift+Print` chụp cả màn hình (như KDE).
 ///
 /// `Alt+Tab` chuyển sang cửa sổ dùng gần nhất trên desktop đang xem (cả khi phím chính là Super;
 /// khi đó `Super+Tab` cũng được). Giữ Alt bấm Tab tiếp để lùi xa hơn, thêm Shift để đi ngược lại.
@@ -98,6 +104,7 @@ fn binding(sym: Option<Keysym>, shift: bool, ctrl: bool) -> Option<Action> {
         keysyms::KEY_p => Action::TogglePolicy,
         keysyms::KEY_l => Action::Lock,
         keysyms::KEY_e if shift => Action::Quit,
+        keysyms::KEY_s if shift => Action::Screenshot(&["-r"]),
         keysyms::KEY_Left if shift => Action::Snap(Direction::Left),
         keysyms::KEY_Right if shift => Action::Snap(Direction::Right),
         keysyms::KEY_Up if shift => Action::Snap(Direction::Up),
@@ -108,6 +115,18 @@ fn binding(sym: Option<Keysym>, shift: bool, ctrl: bool) -> Option<Action> {
         keysyms::KEY_Down => Action::Arrow(Direction::Down),
         _ => return None,
     })
+}
+
+/// Mở Spectacle (trình chụp màn hình của KDE) với tham số `args` (`-r` vùng, `-f` cả màn hình,
+/// `-a` cửa sổ đang chọn). Spectacle chụp qua dịch vụ D-Bus của compositor (screenshot.rs).
+fn spawn_spectacle(args: &[&str]) {
+    if !crate::apps::program_exists("spectacle") {
+        eprintln!("Chưa cài spectacle (trình chụp màn hình của KDE): sudo pacman -S spectacle");
+        return;
+    }
+    if let Err(e) = crate::children::spawn(std::process::Command::new("spectacle").args(args)) {
+        eprintln!("Không mở được spectacle: {e}");
+    }
 }
 
 /// Mở terminal: `terminal =` trong cấu hình (`configured`), biến `TERMINAL`, terminal mặc định của
@@ -228,6 +247,7 @@ impl Comp {
         match action {
             Action::Desk(d) => self.desks.desk = d,
             Action::Terminal => spawn_terminal(self.config.terminal.as_deref()),
+            Action::Screenshot(args) => spawn_spectacle(args),
             Action::Close => {
                 // Chỉ xin app đóng; cửa sổ bị bỏ khỏi bố cục khi app thật sự huỷ nó.
                 if let Some(t) = self.desks.focused().and_then(|id| self.desks.window(id)).and_then(|w| w.toplevel()) {
@@ -398,6 +418,13 @@ impl Comp {
                         {
                             return FilterResult::Intercept(Action::Switch(if mods.shift { -1 } else { 1 }));
                         }
+                        // Chụp màn hình bằng Spectacle, phím như KDE: Print mở Spectacle, Shift+Print
+                        // chụp cả màn hình, phím chính+Print chụp cửa sổ đang chọn.
+                        if latin == Some(keysyms::KEY_Print) || sym == keysyms::KEY_Print {
+                            let args: &'static [&'static str] =
+                                if held { &["-a"] } else if mods.shift { &["-f"] } else { &[] };
+                            return FilterResult::Intercept(Action::Screenshot(args));
+                        }
                         if !held {
                             return FilterResult::Forward;
                         }
@@ -436,6 +463,10 @@ impl Comp {
                 let pointer = self.seat.get_pointer().expect("chuột");
                 let serial = SERIAL_COUNTER.next_serial();
                 let state = event.state();
+                // Bấm vào thanh bar: app vừa được bấm biểu tượng ở khay được đưa cửa sổ ra trước.
+                if state == ButtonState::Pressed && self.top_layer_under(pointer.current_location()) {
+                    self.bar_clicked_at = Some(std::time::Instant::now());
+                }
                 if event.button_code() == BTN_LEFT && self.divider_button(state) {
                     return; // cú bấm dành cho khe, không gửi cho app
                 }

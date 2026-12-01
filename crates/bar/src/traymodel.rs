@@ -139,6 +139,8 @@ pub enum TrayAction {
 pub enum TrayUpdate {
     Items(Vec<TrayItem>),
     Menu { key: String, items: Vec<MenuItem> },
+    /// Đã gọi Activate (bấm trái) cho app của tiến trình `pid`.
+    Activated { pid: u32 },
 }
 
 /// Bỏ lớp "variant trong variant".

@@ -581,6 +581,8 @@ impl Bar {
                 self.tray_items = items;
             }
             TrayUpdate::Menu { key, items } => self.tray_menu = Some((key, items)),
+            // Vừa bấm biểu tượng của app: compositor đưa cửa sổ của nó ra trước (kể cả ở desktop khác).
+            TrayUpdate::Activated { pid } => self.send(ipc::Command::FocusPid { pid }),
         }
         self.draw();
         self.draw_panel();
@@ -833,9 +835,10 @@ impl Bar {
         *self.app_counts.entry(app.id.clone()).or_insert(0) += 1;
         desktop::save_counts(&self.app_counts);
         let (command, terminal) = (desktop::command(&app.exec), app.terminal);
+        let app_ids = desktop::app_ids(app);
         self.close_launcher();
         if self.ipc.is_some() {
-            self.send(ipc::Command::Launch { command, terminal });
+            self.send(ipc::Command::Launch { command, terminal, app_ids });
         } else if let Err(e) = std::process::Command::new("sh").args(["-c", &command]).spawn() {
             eprintln!("Không chạy được {command}: {e}");
         }

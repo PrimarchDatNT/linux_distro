@@ -131,7 +131,16 @@ pub enum Command {
     /// Thoát phiên (đăng xuất).
     Quit,
     /// Chạy một app (từ menu ứng dụng): lệnh chạy qua `sh -c`; `terminal`: chạy trong terminal.
-    Launch { command: String, terminal: bool },
+    /// `app_ids`: tên nhận dạng app (tên file .desktop, StartupWMClass, tên chương trình) để
+    /// compositor nhận ra cửa sổ của nó: app chỉ chạy một bản (Slack…) đang mở thì nhảy về cửa sổ đó.
+    Launch {
+        command: String,
+        terminal: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        app_ids: Vec<String>,
+    },
+    /// Bấm biểu tượng của app ở khay: chọn cửa sổ của tiến trình `pid` (sang desktop chứa nó).
+    FocusPid { pid: u32 },
 }
 
 /// Đường dẫn socket cho một phiên Wayland, ví dụ `$XDG_RUNTIME_DIR/linux-distro-wayland-1.sock`.
@@ -229,9 +238,14 @@ mod tests {
         assert_eq!(decode::<Toggle>(&encode(&t)), Some(t));
         assert_eq!(decode::<KeyPress>(&encode(&t)), None);
         assert_eq!(decode::<State>(&encode(&t)), None);
-        let l = Command::Launch { command: "konsole".into(), terminal: false };
+        let l = Command::Launch { command: "konsole".into(), terminal: false, app_ids: Vec::new() };
         assert_eq!(encode(&l), "{\"cmd\":\"launch\",\"command\":\"konsole\",\"terminal\":false}\n");
         assert_eq!(decode::<Command>(&encode(&l)), Some(l));
+        let l = Command::Launch { command: "slack".into(), terminal: false, app_ids: vec!["slack".into(), "Slack".into()] };
+        assert_eq!(decode::<Command>(&encode(&l)), Some(l));
+        let f = Command::FocusPid { pid: 42 };
+        assert_eq!(encode(&f), "{\"cmd\":\"focus_pid\",\"pid\":42}\n");
+        assert_eq!(decode::<Command>(&encode(&f)), Some(f));
     }
 
     #[test]

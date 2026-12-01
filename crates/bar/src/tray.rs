@@ -320,6 +320,22 @@ impl State {
             TrayAction::Activate { key, x, y } => {
                 if let Some(k) = find(&key) {
                     let _ = self.conn.call_method(Some(k.dest.as_str()), k.path.as_str(), Some(ITEM_IFACE), "Activate", &(x, y));
+                    // Tiến trình sở hữu biểu tượng: compositor đưa cửa sổ của nó ra trước.
+                    let owner = if k.owner.is_empty() { k.dest.as_str() } else { k.owner.as_str() };
+                    let pid = self
+                        .conn
+                        .call_method(
+                            Some("org.freedesktop.DBus"),
+                            "/org/freedesktop/DBus",
+                            Some("org.freedesktop.DBus"),
+                            "GetConnectionUnixProcessID",
+                            &(owner,),
+                        )
+                        .ok()
+                        .and_then(|r| r.body().deserialize::<u32>().ok());
+                    if let Some(pid) = pid {
+                        let _ = out.send(TrayUpdate::Activated { pid });
+                    }
                 }
             }
             TrayAction::Secondary { key, x, y } => {

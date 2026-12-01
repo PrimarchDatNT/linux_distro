@@ -27,6 +27,22 @@ pub fn spawn(cmd: &mut Command) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Như `spawn`, trả về mã tiến trình (để theo dõi nó thoát chưa, xem `has_exited`).
+pub fn spawn_pid(cmd: &mut Command) -> std::io::Result<u32> {
+    let child = cmd.spawn()?;
+    let pid = child.id();
+    if let Ok(mut list) = CHILDREN.lock() {
+        list.push(child);
+    }
+    Ok(pid)
+}
+
+/// Chương trình con `pid` đã thoát (hoặc không phải chương trình con đang theo dõi).
+pub fn has_exited(pid: u32) -> bool {
+    let Ok(mut list) = CHILDREN.lock() else { return true };
+    list.iter_mut().find(|c| c.id() == pid).is_none_or(|c| !matches!(c.try_wait(), Ok(None)))
+}
+
 /// Dọn các chương trình con đã thoát.
 pub fn reap() {
     if let Ok(mut list) = CHILDREN.lock() {

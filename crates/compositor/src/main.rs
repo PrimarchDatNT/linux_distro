@@ -17,6 +17,7 @@
 //! linux-distro --no-bar -c foot     # không mở thanh bar, mở sẵn foot
 //! ```
 
+mod activation;
 mod apps;
 mod children;
 mod config;
@@ -31,6 +32,7 @@ mod lock;
 mod media;
 mod output;
 mod render;
+mod screenshot;
 mod state;
 mod titlebar;
 mod udev;
@@ -214,6 +216,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if hardware {
+        // Dịch vụ D-Bus cho Spectacle (chụp màn hình). Mở sau mọi lần đặt biến môi trường ở trên:
+        // zbus chạy thêm luồng, mà đặt biến môi trường chỉ an toàn khi còn một luồng.
+        screenshot::start(&event_loop.handle());
         autostart();
         // Tự khoá khi không dùng máy (chạy lồng thì để desktop bên ngoài lo việc này).
         if lock_after > 0 {

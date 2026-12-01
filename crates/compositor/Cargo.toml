@@ -35,3 +35,6 @@ smithay = { version = "0.7.0", default-features = false, features = [
 smithay-drm-extras = { version = "0.1.0", default-features = false }
 xcursor = "0.3.11"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
+# Chụp màn hình cho Spectacle: dịch vụ D-Bus org.kde.KWin.ScreenShot2 (cùng bản với thanh bar).
+zbus = "5"
+zvariant = "5"

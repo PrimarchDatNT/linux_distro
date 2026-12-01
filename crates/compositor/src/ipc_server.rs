@@ -174,20 +174,14 @@ impl Comp {
                 }
             }
             Command::Terminal => crate::input::spawn_terminal(self.config.terminal.as_deref()),
-            Command::Launch { command, terminal } => {
+            Command::FocusPid { pid } => self.focus_pid(pid),
+            Command::Launch { command, terminal, app_ids } => {
                 if terminal {
                     crate::input::spawn_terminal_with(self.config.terminal.as_deref(), &["-e", "sh", "-c", &command]);
                 } else {
-                    // Konsole mở từ menu ứng dụng cũng gọn như Super+Enter: ẩn thanh menu, thanh công cụ.
-                    let command = crate::apps::launch_command(&command);
-                    let mut cmd = std::process::Command::new("sh");
-                    cmd.args(["-c", &command]);
-                    if let Some(home) = std::env::var_os("HOME") {
-                        cmd.current_dir(home);
-                    }
-                    if let Err(e) = crate::children::spawn(&mut cmd) {
-                        eprintln!("Không chạy được {command}: {e}");
-                    }
+                    // Kèm mã kích hoạt; app chỉ chạy một bản đang mở thì đưa cửa sổ của nó ra trước
+                    // (activation.rs). Konsole vẫn gọn như Super+Enter (apps::launch_command).
+                    self.launch_app(&command, app_ids);
                 }
             }
             Command::Lock => {

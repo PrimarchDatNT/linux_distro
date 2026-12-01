@@ -89,6 +89,9 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 | `Super+kéo chuột phải` | Desktop 3: đổi cỡ từ góc/mép gần con trỏ nhất |
 | `Super+Shift+mũi tên` | Desktop 3: xếp cửa sổ nửa trái/phải, phóng to, ghép thành một phần tư, thôi xếp |
 | `Super+L` | Khoá màn hình |
+| `Print` | Mở Spectacle (trình chụp màn hình của KDE) |
+| `Shift+Print` / `Super+Print` | Chụp cả màn hình / cửa sổ đang chọn |
+| `Super+Shift+S` | Chụp một vùng (kéo chọn) |
 | `Super+Ctrl+=` / `Super+Ctrl+-` / `Super+Ctrl+0` | Phóng to / thu nhỏ / về tỉ lệ mặc định |
 | `Super+Shift+E` hoặc `Ctrl+Alt+Backspace` | Thoát phiên (không dùng được khi đang khoá) |
 | `Ctrl+Alt+F2`… | Sang TTY khác (khi bị kẹt, kể cả lúc đang khoá) |
@@ -141,7 +144,9 @@ app của máy (file .desktop trong `/usr/share/applications`, `~/.local/share/a
 dành riêng cho desktop khác thì không hiện). Gõ để tìm mờ như fzf (tên, loại app, từ khoá, tên chương
 trình; không cần dấu: "trinh duyet" ra Trình duyệt; gõ tắt "ffx" ra Firefox, "tlht" ra Thiết lập hệ
 thống; cú pháp của fzf: `^đầu`, `cuối$`, `'đúng-chữ`, `!loại-trừ`), mũi tên hoặc chuột để chọn, Enter
-hoặc bấm để mở, Esc hoặc bấm ra ngoài để đóng. App hay mở đứng trước. App dòng lệnh (htop…) mở trong
+hoặc bấm để mở, Esc hoặc bấm ra ngoài để đóng. App chỉ chạy một bản (Slack, Telegram, Discord…) đang
+mở thì nhảy về cửa sổ của nó, ở desktop nào cũng vậy; app mở được nhiều cửa sổ (konsole, trình
+duyệt) thì mở thêm cửa sổ mới. App hay mở đứng trước. App dòng lệnh (htop…) mở trong
 terminal. Tìm mờ dùng thư viện nucleo-matcher (cách chấm điểm của fzf), chạy ngay trong thanh bar.
 
 **Trung tâm điều khiển.** Bấm nhóm biểu tượng trạng thái hoặc đồng hồ ở góc phải thanh bar:
@@ -162,7 +167,8 @@ Bảng dùng công cụ có sẵn trên CachyOS: `nmcli` (NetworkManager), `blue
 **Khay ứng dụng chạy nền.** App chạy nền (Discord, Steam, Telegram, fcitx5, nm-applet…) hiện biểu
 tượng trên thanh bar, bên trái nút `+`, và trong mục "Background apps" của trung tâm điều khiển:
 
-- bấm trái: mở cửa sổ của app (app chỉ có menu thì mở menu);
+- bấm trái: mở cửa sổ của app, cửa sổ đang ở desktop khác thì nhảy sang đó (app chỉ có menu thì mở
+  menu);
 - bấm phải: menu của app hiện ngay trong trung tâm điều khiển (mục có dấu tích, nút chọn, menu con,
   `‹` hoặc `Esc` để lùi);
 - bấm giữa và cuộn chuột: chuyển cho app, mỗi app hiểu một kiểu (ví dụ đổi âm lượng);
@@ -175,6 +181,12 @@ tượng lấy từ ảnh app gửi, hoặc tìm theo tên trong theme biểu t�
 breeze-dark, Papirus, Adwaita, hicolor; đặt `LINUX_DISTRO_ICON_THEME` để chọn theme khác); biểu
 tượng một màu ("-symbolic") được tô sáng cho hợp nền tối. Mỗi theme chỉ nhớ danh sách thư mục (theo
 index.theme), không nhớ từng file, nên theme lớn như Papirus (300 nghìn file) không tốn RAM.
+
+**Chụp màn hình.** Dùng Spectacle của KDE (gói `spectacle`): `Print` mở Spectacle, `Shift+Print`
+chụp cả màn hình, `Super+Print` chụp cửa sổ đang chọn, `Super+Shift+S` kéo chọn một vùng; mọi chế
+độ trong cửa sổ Spectacle cũng dùng được ("cửa sổ dưới con trỏ" lấy ngay cửa sổ đang có con trỏ,
+không chờ bấm chọn). Spectacle trên Wayland chỉ chụp qua KWin, nên compositor tự làm dịch vụ D-Bus
+`org.kde.KWin.ScreenShot2` giống KWin (screenshot.rs). Chưa quay video màn hình được.
 
 **Phím âm lượng và độ sáng.** Các phím trên bàn phím (loa to/nhỏ, tắt tiếng, tắt micro, độ sáng
 màn hình) dùng được ngay, kể cả lúc đang khoá màn hình. Mỗi lần bấm hiện một bảng mức nhỏ ở giữa,
@@ -282,6 +294,9 @@ code của niri.
 - HiDPI: tỉ lệ tự đoán theo cỡ màn hình hoặc đặt trong cấu hình, đổi được lúc đang chạy; báo cho app
   qua fractional-scale (tỉ lệ lẻ) và preferred_buffer_scale (tỉ lệ nguyên); con trỏ và vạch trên
   khe vẽ đúng cỡ ở mọi tỉ lệ.
+- xdg-activation: app xin đưa cửa sổ ra trước thì sang desktop chứa nó và chọn nó, nhưng chỉ khi
+  người dùng muốn (vừa bấm vào thanh bar, app mở từ menu ứng dụng, hoặc app đang giữ bàn phím),
+  để app không tự giành bàn phím (activation.rs).
 - Khoá màn hình qua ext-session-lock: chỉ báo "đã khoá" khi mọi màn hình đã hiện khung che kín; chỉ
   chương trình đang giữ khoá mới mở được (chương trình khác xin mở hộ hoặc xin hiện màn khoá giả thì
   bị ngắt kết nối); tự khoá khi không dùng máy, tôn trọng idle-inhibit.

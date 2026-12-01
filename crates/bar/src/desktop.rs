@@ -32,6 +32,8 @@ pub struct App {
     pub exec: String,
     /// App dòng lệnh, cần mở trong terminal.
     pub terminal: bool,
+    /// `StartupWMClass`: app_id / lớp cửa sổ app dùng, khi khác tên file .desktop.
+    pub wm_class: String,
 }
 
 impl App {
@@ -83,6 +85,7 @@ pub fn parse(id: &str, text: &str, langs: &[String]) -> Option<App> {
             "Exec" => app.exec = v.to_string(),
             "Icon" => app.icon = v.to_string(),
             "Terminal" => app.terminal = v == "true",
+            "StartupWMClass" => app.wm_class = v.to_string(),
             "NoDisplay" | "Hidden" => hidden |= v == "true",
             "OnlyShowIn" => only = Some(list(v)),
             "NotShowIn" => not = list(v),
@@ -103,6 +106,30 @@ pub fn parse(id: &str, text: &str, langs: &[String]) -> Option<App> {
         && !not.iter().any(|d| d == DESKTOP)
         && try_exec.is_none_or(|t| program_exists(&t));
     shown.then_some(app)
+}
+
+/// Các tên nhận dạng cửa sổ của app, gửi kèm lệnh mở để compositor tìm cửa sổ đang có của nó: tên
+/// file .desktop (`slack`, `org.telegram.desktop`), `StartupWMClass`, tên chương trình trong `Exec`
+/// (bỏ `env`, biến môi trường đặt trước lệnh và đường dẫn). Không trùng nhau, giữ thứ tự.
+pub fn app_ids(app: &App) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    let mut add = |s: &str| {
+        let s = s.trim();
+        if !s.is_empty() && !ids.iter().any(|i| i.eq_ignore_ascii_case(s)) {
+            ids.push(s.to_string());
+        }
+    };
+    add(app.id.strip_suffix(".desktop").unwrap_or(&app.id));
+    add(&app.wm_class);
+    let program = app
+        .exec
+        .split_whitespace()
+        .find(|w| *w != "env" && !w.contains('=') && !w.starts_with('-'))
+        .map(|w| w.trim_matches('"').rsplit('/').next().unwrap_or(w));
+    if let Some(p) = program {
+        add(p);
+    }
+    ids
 }
 
 /// Có chương trình `name` (đường dẫn tuyệt đối, hoặc tên tìm trong PATH).
@@ -308,6 +335,20 @@ pub fn sample_apps() -> Vec<App> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn app_ids_from_desktop_entry() {
+        let app = App {
+            id: "slack.desktop".into(),
+            exec: "/home/u/.local/bin/slack-ime --password-store=kwallet6 -s %U".into(),
+            wm_class: "Slack".into(),
+            ..Default::default()
+        };
+        assert_eq!(app_ids(&app), vec!["slack".to_string(), "slack-ime".to_string()], "Slack trùng slack, bỏ");
+        let app = App { id: "org.telegram.desktop.desktop".into(), exec: "env QT_QPA_PLATFORM=wayland Telegram -- %u".into(), ..Default::default() };
+        assert_eq!(app_ids(&app), vec!["org.telegram.desktop".to_string(), "Telegram".to_string()]);
+        assert!(app_ids(&App::default()).is_empty());
+    }
+
     use super::*;
 
     fn langs() -> Vec<String> {

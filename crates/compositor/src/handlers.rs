@@ -373,7 +373,7 @@ fn popup_reason(toplevel: &ToplevelSurface) -> Option<&'static str> {
     (min.w > 0 && min.h > 0 && min == max).then_some("cỡ cố định")
 }
 
-fn toplevel_app_id(toplevel: &ToplevelSurface) -> String {
+pub fn toplevel_app_id(toplevel: &ToplevelSurface) -> String {
     with_states(toplevel.wl_surface(), |states| {
         states
             .data_map

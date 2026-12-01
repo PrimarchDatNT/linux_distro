@@ -22,8 +22,9 @@ use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface}
 use smithay::backend::renderer::element::memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement};
 use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree};
 use smithay::backend::renderer::element::Kind;
-use smithay::backend::renderer::gles::GlesRenderer;
-use smithay::backend::renderer::{ImportDma, ImportMemWl};
+use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
+use smithay::backend::renderer::{Bind, ExportMem, ImportDma, ImportMemWl, Offscreen, TextureMapping};
 use smithay::backend::session::libseat::{LibSeatSession, LibSeatSessionNotifier};
 use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu};
@@ -36,7 +37,7 @@ use smithay::reexports::drm::control::{ModeFlags, ModeTypeFlags, connector, crtc
 use smithay::reexports::input::Libinput;
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::reexports::wayland_server::backend::GlobalId;
-use smithay::utils::{DeviceFd, IsAlive, Logical, Point, Rectangle, Scale, Size, Transform};
+use smithay::utils::{Buffer as BufferCoord, DeviceFd, IsAlive, Logical, Point, Rectangle, Scale, Size, Transform};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState};
 use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
@@ -75,6 +76,74 @@ impl Screen {
         let refresh = self.output.current_mode().map_or(60_000, |m| m.refresh.max(1));
         Duration::from_secs_f64(1000.0 / refresh as f64)
     }
+}
+
+/// Con trỏ cần vẽ: hình app đặt (hoặc ẩn), hình theo việc đang làm, và vị trí.
+struct PointerLook<'a> {
+    status: &'a CursorImageStatus,
+    shape: CursorShape,
+    pos: Point<f64, Logical>,
+}
+
+/// Phần tử vẽ con trỏ trên màn hình `output` (rỗng nếu con trỏ không nằm trên màn hình này).
+fn cursor_elements(
+    renderer: &mut GlesRenderer,
+    cursor: &Cursor,
+    cursor_buffers: &mut HashMap<(CursorShape, u32), MemoryRenderBuffer>,
+    pointer: &PointerLook<'_>,
+    output: &Output,
+    out_geo: Rectangle<i32, Logical>,
+) -> Vec<OutputElement> {
+    let mut elements = Vec::new();
+    if !out_geo.to_f64().contains(pointer.pos) {
+        return elements;
+    }
+    let scale = Scale::from(output.current_scale().fractional_scale());
+    let pos = pointer.pos - out_geo.loc.to_f64();
+    match pointer.status {
+        CursorImageStatus::Hidden => {}
+        CursorImageStatus::Surface(surface) if surface.alive() => {
+            let hotspot = with_states(surface, |states| {
+                states
+                    .data_map
+                    .get::<Mutex<CursorImageAttributes>>()
+                    .map(|a| a.lock().expect("khoá dữ liệu con trỏ").hotspot)
+                    .unwrap_or_default()
+            });
+            let at = (pos - hotspot.to_f64()).to_physical(scale).to_i32_round();
+            let surface_elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                render_elements_from_surface_tree(renderer, surface, at, scale, 1.0, Kind::Cursor);
+            elements.extend(surface_elements.into_iter().map(OutputElement::Surface));
+        }
+        _ => {
+            // Hình theo việc đang làm (co giãn, di chuyển…), ảnh ở tỉ lệ nguyên gần nhất (đủ
+            // nét), vẽ ra đúng cỡ logic của con trỏ.
+            let shape = pointer.shape;
+            let int_scale = output.current_scale().integer_scale().max(1) as u32;
+            let image = cursor.image(shape, int_scale);
+            let per_px = cursor.size() as f64 / image.size.max(1) as f64;
+            let buffer = cursor_buffers.entry((shape, int_scale)).or_insert_with(|| {
+                MemoryRenderBuffer::from_slice(
+                    &image.pixels_rgba,
+                    Fourcc::Argb8888,
+                    (image.width as i32, image.height as i32),
+                    1,
+                    Transform::Normal,
+                    None,
+                )
+            });
+            let src = Rectangle::<f64, Logical>::from_size((image.width as f64, image.height as f64).into());
+            let size: Size<i32, Logical> =
+                ((image.width as f64 * per_px).round() as i32, (image.height as f64 * per_px).round() as i32).into();
+            let hotspot = Point::<f64, Logical>::from((image.xhot as f64 * per_px, image.yhot as f64 * per_px));
+            let at = (pos - hotspot).to_physical(scale);
+            match MemoryRenderBufferRenderElement::from_buffer(renderer, at, buffer, None, Some(src), Some(size), Kind::Cursor) {
+                Ok(el) => elements.push(OutputElement::Memory(el)),
+                Err(e) => eprintln!("Không vẽ được con trỏ: {e:?}"),
+            }
+        }
+    }
+    elements
 }
 
 pub struct UdevData {
@@ -376,6 +445,54 @@ impl Comp {
         self.schedule_render(crtc, Duration::ZERO);
     }
 
+    /// Vẽ màn hình `output` vào một ảnh ẩn rồi đọc điểm ảnh ra (để chụp màn hình): rộng × cao
+    /// pixel thật, mỗi điểm ảnh 4 byte R, G, B, A, dòng trên cùng trước. Giống hệt khung đang hiện,
+    /// trừ vạch xanh trên khe; có con trỏ nếu `include_cursor`.
+    pub fn render_output_pixels(&mut self, output: &Output, include_cursor: bool) -> Result<(i32, i32, Vec<u8>), String> {
+        let pointer_pos = self.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
+        self.prepare_decorations();
+        let shape = self.cursor;
+        let out_geo = self.space.output_geometry(output).ok_or("màn hình chưa sẵn sàng")?;
+        let mode = output.current_mode().ok_or("màn hình chưa có chế độ hiển thị")?;
+        let (w, h) = (mode.size.w, mode.size.h);
+        let scale = Scale::from(output.current_scale().fractional_scale());
+        let udev = self.udev.as_mut().ok_or("chỉ chụp được khi chạy thẳng trên phần cứng")?;
+        let UdevData { renderer, cursor, cursor_buffers, .. } = udev;
+
+        let mut elements: Vec<OutputElement> = Vec::new();
+        if include_cursor {
+            let pointer = PointerLook { status: &self.cursor_status, shape, pos: pointer_pos };
+            elements.extend(cursor_elements(renderer, cursor, cursor_buffers, &pointer, output, out_geo));
+        }
+        elements.extend(scene_elements(renderer, output, &self.space, &self.lock, Vec::new(), &self.decor)?);
+
+        let size = Size::<i32, BufferCoord>::from((w, h));
+        let err = |what: &str, e: &dyn std::fmt::Debug| format!("{what}: {e:?}");
+        let mut texture: GlesTexture =
+            renderer.create_buffer(Fourcc::Abgr8888, size).map_err(|e| err("không tạo được ảnh ẩn", &e))?;
+        let mut target = renderer.bind(&mut texture).map_err(|e| err("không vẽ được vào ảnh ẩn", &e))?;
+        let mut tracker = OutputDamageTracker::new((w, h), scale, Transform::Normal);
+        tracker
+            .render_output(renderer, &mut target, 0, &elements, CLEAR)
+            .map_err(|e| err("không vẽ được cảnh", &e))?;
+        let mapping = renderer
+            .copy_framebuffer(&target, Rectangle::from_size(size), Fourcc::Abgr8888)
+            .map_err(|e| err("không đọc được điểm ảnh", &e))?;
+        let flipped = mapping.flipped();
+        let data = renderer.map_texture(&mapping).map_err(|e| err("không đọc được điểm ảnh", &e))?;
+        let stride = w as usize * 4;
+        if data.len() < stride * h as usize {
+            return Err(format!("ảnh đọc ra thiếu dữ liệu ({} byte, cần {})", data.len(), stride * h as usize));
+        }
+        // OpenGL có thể đọc ra dòng dưới cùng trước: đảo lại cho dòng trên cùng đứng trước.
+        let pixels = if flipped {
+            data[..stride * h as usize].chunks_exact(stride).rev().flatten().copied().collect()
+        } else {
+            data[..stride * h as usize].to_vec()
+        };
+        Ok((w, h, pixels))
+    }
+
     fn connector_disconnected(&mut self, crtc: crtc::Handle) {
         let Some(screen) = self.udev.as_mut().and_then(|u| u.screens.remove(&crtc)) else { return };
         eprintln!("Màn hình {} đã rút.", screen.output.name());
@@ -463,67 +580,12 @@ impl Comp {
         screen.dirty = false;
         let output = screen.output.clone();
         let Some(out_geo) = self.space.output_geometry(&output) else { return };
-        let scale = Scale::from(output.current_scale().fractional_scale());
         let frame_time = screen.frame_time();
 
         let mut elements: Vec<OutputElement> = Vec::new();
         // Con trỏ (vẽ trên cùng).
-        if out_geo.to_f64().contains(pointer_pos) {
-            let pos = pointer_pos - out_geo.loc.to_f64();
-            match &self.cursor_status {
-                CursorImageStatus::Hidden => {}
-                CursorImageStatus::Surface(surface) if surface.alive() => {
-                    let hotspot = with_states(surface, |states| {
-                        states
-                            .data_map
-                            .get::<Mutex<CursorImageAttributes>>()
-                            .map(|a| a.lock().expect("khoá dữ liệu con trỏ").hotspot)
-                            .unwrap_or_default()
-                    });
-                    let at = (pos - hotspot.to_f64()).to_physical(scale).to_i32_round();
-                    let surface_elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-                        render_elements_from_surface_tree(renderer, surface, at, scale, 1.0, Kind::Cursor);
-                    elements.extend(surface_elements.into_iter().map(OutputElement::Surface));
-                }
-                _ => {
-                    // Hình theo việc đang làm (co giãn, di chuyển…), ảnh ở tỉ lệ nguyên gần nhất (đủ
-                    // nét), vẽ ra đúng cỡ logic của con trỏ.
-                    let int_scale = output.current_scale().integer_scale().max(1) as u32;
-                    let image = cursor.image(shape, int_scale);
-                    let per_px = cursor.size() as f64 / image.size.max(1) as f64;
-                    let buffer = cursor_buffers.entry((shape, int_scale)).or_insert_with(|| {
-                        MemoryRenderBuffer::from_slice(
-                            &image.pixels_rgba,
-                            Fourcc::Argb8888,
-                            (image.width as i32, image.height as i32),
-                            1,
-                            Transform::Normal,
-                            None,
-                        )
-                    });
-                    let src = Rectangle::<f64, Logical>::from_size((image.width as f64, image.height as f64).into());
-                    let size: Size<i32, Logical> = (
-                        (image.width as f64 * per_px).round() as i32,
-                        (image.height as f64 * per_px).round() as i32,
-                    )
-                        .into();
-                    let hotspot = Point::<f64, Logical>::from((image.xhot as f64 * per_px, image.yhot as f64 * per_px));
-                    let at = (pos - hotspot).to_physical(scale);
-                    match MemoryRenderBufferRenderElement::from_buffer(
-                        renderer,
-                        at,
-                        buffer,
-                        None,
-                        Some(src),
-                        Some(size),
-                        Kind::Cursor,
-                    ) {
-                        Ok(el) => elements.push(OutputElement::Memory(el)),
-                        Err(e) => eprintln!("Không vẽ được con trỏ: {e:?}"),
-                    }
-                }
-            }
-        }
+        let pointer = PointerLook { status: &self.cursor_status, shape, pos: pointer_pos };
+        elements.extend(cursor_elements(renderer, cursor, cursor_buffers, &pointer, &output, out_geo));
         // Vạch xanh trên khe đang kéo: desktop nằm trên màn hình đầu tiên (toạ độ 0, 0).
         let overlay = if out_geo.loc == (0, 0).into() { overlay } else { Vec::new() };
         // Cửa sổ và thanh bar, hoặc màn khoá.
