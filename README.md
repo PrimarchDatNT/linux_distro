@@ -128,6 +128,12 @@ Tự khởi động app:
   fcitx5 thì phiên này lấy lại, để gõ được tiếng Việt.
 - Thêm lệnh riêng: mỗi dòng một lệnh trong `~/.config/linux-distro/autostart`.
 
+Chữ của app GTK, Chromium, Electron (Brave, Slack, VS Code) và app X11 vẽ như bên KDE: lúc vào phiên
+compositor chép thiết lập khử răng cưa chữ của KDE (`XftAntialias`, `XftSubPixel`, `XftHintStyle`
+trong `kdeglobals`, chỉnh ở System Settings → Fonts) sang gsettings và tài nguyên Xft (fonts.rs).
+Trong Plasma, Chromium đọc thẳng thiết lập KDE qua Qt; ở đây nó đọc qua GTK, thiếu bước này thì chữ
+bị khử răng cưa xám, mảnh hơn.
+
 App Qt (konsole, Dolphin…) dùng theme, màu, font đã chọn trong KDE nếu máy có plasma-integration,
 và gõ tiếng Việt qua fcitx5-qt.
 

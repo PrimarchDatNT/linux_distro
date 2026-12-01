@@ -24,6 +24,7 @@ mod config;
 mod cursor;
 mod decor;
 mod desks;
+mod fonts;
 mod grabs;
 mod handlers;
 mod input;
@@ -92,6 +93,7 @@ fn start_xwayland_satellite() {
 /// - bộ gõ fcitx5 (trừ khi người dùng tắt mục tự khởi động của nó): compositor tự mở, và nếu một
 ///   phiên khác của cùng người dùng đang giữ fcitx5 (Plasma ở VT khác) thì bảo bản đó thoát trước;
 /// - trình hiện thông báo mako, nếu máy có (xem `start_notifications`);
+/// - thiết lập chữ của KDE cho app GTK, Chromium, Electron, X11 (fonts.rs);
 /// - các lệnh trong `~/.config/linux-distro/autostart`, mỗi dòng một lệnh.
 #[cfg(target_os = "linux")]
 fn autostart() {
@@ -110,6 +112,8 @@ fn autostart() {
         spawn(sh, &["-c", "fcitx5-remote -e >/dev/null 2>&1; sleep 0.5; exec fcitx5 -d -r"]);
     }
     start_notifications();
+    // Chữ của app GTK, Chromium, Electron, X11 vẽ như bên KDE (khử răng cưa điểm con…).
+    fonts::sync_from_kde(|cmd| spawn(sh, &["-c", cmd]));
     let text = config::dir().and_then(|d| std::fs::read_to_string(d.join("autostart")).ok());
     for line in text.iter().flat_map(|t| t.lines()).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         spawn(sh, &["-c", line]);
