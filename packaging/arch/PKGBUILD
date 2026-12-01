@@ -3,7 +3,7 @@
 # Sau khi cài: đăng xuất, chọn phiên "linux-distro" ở màn hình đăng nhập.
 
 pkgname=linux-distro-desktop
-pkgver=0.18.2
+pkgver=0.18.3
 pkgrel=1
 pkgdesc="Desktop thử nghiệm: compositor Wayland tự viết, ba desktop, thanh bar, màn khoá"
 arch=('x86_64' 'aarch64')
@@ -35,6 +35,8 @@ optdepends=(
   'brightnessctl: độ sáng màn hình khi logind không đặt được'
   'spectacle: chụp màn hình (Print, Super+Shift+S)'
   'mako: hiện thông báo (thiếu thì app như Slack treo 25 giây mỗi lần thông báo)'
+  'xdg-desktop-portal-kde: hộp chọn tệp, "mở bằng…" của KDE cho app GTK, Chromium, Electron, Flatpak'
+  'plasma-desktop: app mặc định theo kiểu file như KDE (Gwenview cho ảnh, Dolphin cho thư mục…)'
   'breeze-icons: biểu tượng cho app trong khay ứng dụng chạy nền (hoặc papirus-icon-theme)'
 )
 options=('!lto')
@@ -70,6 +72,12 @@ package() {
   install -Dm755 packaging/linux-distro-session "$pkgdir/usr/bin/linux-distro-session"
   install -Dm644 packaging/linux-distro.desktop "$pkgdir/usr/share/wayland-sessions/linux-distro.desktop"
   install -Dm644 packaging/mako.conf "$pkgdir/usr/share/linux-distro/mako.conf"
+  # Hộp chọn tệp, "mở bằng…" của KDE (xdg-desktop-portal chọn cổng theo tên phiên).
+  install -Dm644 packaging/linux-distro-portals.conf "$pkgdir/usr/share/xdg-desktop-portal/linux-distro-portals.conf"
+  # App mặc định theo kiểu file như KDE (ảnh: Gwenview, thư mục: Dolphin…): danh sách của Plasma
+  # chỉ được đọc trong phiên tên KDE, nên trỏ tên phiên này tới cùng danh sách đó.
+  install -d "$pkgdir/usr/share/applications"
+  ln -s kde-mimeapps.list "$pkgdir/usr/share/applications/linux-distro-mimeapps.list"
   # Ưu tiên CPU cho compositor khi máy có ananicy-cpp (CachyOS).
   install -Dm644 packaging/ananicy-linux-distro.rules "$pkgdir/etc/ananicy.d/linux-distro.rules"
   install -Dm644 README.md "$pkgdir/usr/share/doc/linux-distro/README.md"

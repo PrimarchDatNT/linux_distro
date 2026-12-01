@@ -12,4 +12,5 @@ mod layer_shell;
 mod output;
 mod seat;
 mod session_lock;
+mod xdg_foreign;
 mod xdg_shell;

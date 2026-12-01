@@ -32,6 +32,18 @@ impl XdgShellHandler for Comp {
         &mut self.xdg_shell_state
     }
 
+    /// Cửa sổ cha đổi (`xdg_toplevel.set_parent`, hay qua xdg-foreign: hộp chọn tệp của portal mở
+    /// cho cửa sổ của app khác): thành hộp thoại thì nổi lên ngay.
+    fn parent_changed(&mut self, surface: ToplevelSurface) {
+        let Some(id) = self.desks.id_of(surface.wl_surface()) else { return };
+        if self.desks.is_placed(id) {
+            let configured = with_states(surface.wl_surface(), |states| {
+                states.data_map.get::<XdgToplevelSurfaceData>().is_some_and(|d| d.lock().expect("khoá dữ liệu toplevel").initial_configure_sent)
+            });
+            self.float_if_dialog(id, &surface, configured);
+        }
+    }
+
     /// Cửa sổ mới: chỉ ghi nhận, xếp vào chỗ ở lần commit đầu (`handle_xdg_commit`), khi đã biết nó
     /// là hộp thoại, cửa sổ cỡ cố định hay xin toàn màn hình.
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
@@ -206,6 +218,39 @@ delegate_xdg_shell!(Comp);
 
 
 impl Comp {
+    /// Cửa sổ đã xếp vào desktop mà giờ mới thành hộp thoại (có cửa sổ cha, hay cỡ cố định): đưa
+    /// lên lớp nổi. `configured`: app đã nhận configure đầu, cần báo lại cỡ.
+    fn float_if_dialog(&mut self, id: WinId, toplevel: &ToplevelSurface, configured: bool) {
+        if self.desks.is_popup(id) {
+            return;
+        }
+        let Some(why) = popup_reason(toplevel) else { return };
+        if !self.desks.make_popup(id) {
+            return;
+        }
+        eprintln!("Cửa sổ {} nổi trên mọi desktop ({why}).", crate::state::surface::toplevel_app_id(toplevel));
+        // Bỏ cỡ và trạng thái xếp ô đã đặt khi cửa sổ còn ở desktop: app tự chọn cỡ.
+        toplevel.with_pending_state(|s| {
+            s.size = None;
+            for st in [
+                xdg_toplevel::State::TiledLeft,
+                xdg_toplevel::State::TiledRight,
+                xdg_toplevel::State::TiledTop,
+                xdg_toplevel::State::TiledBottom,
+                xdg_toplevel::State::Maximized,
+            ] {
+                s.states.unset(st);
+            }
+        });
+        // Lần commit này có thể đã kèm hình (GTK4 báo cỡ cố định cùng lúc): ghi cỡ và đặt chỗ
+        // ngay, không thì cửa sổ ẩn chờ commit mới, còn app chờ được vẽ.
+        self.reposition(id);
+        self.arrange();
+        if configured {
+            toplevel.send_pending_configure();
+        }
+    }
+
     /// Gửi configure đầu tiên khi app commit lần đầu, và xử lý commit của popup.
     pub(super) fn handle_xdg_commit(&mut self, surface: &WlSurface) {
         let found = self.desks.id_of(surface).and_then(|id| Some((id, self.desks.window(id)?.toplevel()?.clone())));
@@ -230,34 +275,10 @@ impl Comp {
                     }
                 }
                 self.arrange();
-            } else if !self.desks.is_popup(id) {
+            } else {
                 // Cửa sổ cha và cỡ tối thiểu/tối đa có thể tới sau configure đầu (GTK4 báo cỡ cố
                 // định sau), nên xét cả các lần commit sau.
-                if let Some(why) = popup_reason(&toplevel) {
-                    if self.desks.make_popup(id) {
-                        eprintln!("Cửa sổ {} nổi trên mọi desktop ({why}).", crate::state::surface::toplevel_app_id(&toplevel));
-                        // Bỏ cỡ và trạng thái xếp ô đã đặt khi cửa sổ còn ở desktop: app tự chọn cỡ.
-                        toplevel.with_pending_state(|s| {
-                            s.size = None;
-                            for st in [
-                                xdg_toplevel::State::TiledLeft,
-                                xdg_toplevel::State::TiledRight,
-                                xdg_toplevel::State::TiledTop,
-                                xdg_toplevel::State::TiledBottom,
-                                xdg_toplevel::State::Maximized,
-                            ] {
-                                s.states.unset(st);
-                            }
-                        });
-                        // Lần commit này có thể đã kèm hình (GTK4 báo cỡ cố định cùng lúc): ghi cỡ và
-                        // đặt chỗ ngay, không thì cửa sổ ẩn chờ commit mới, còn app chờ được vẽ.
-                        self.reposition(id);
-                        self.arrange();
-                        if initial_sent == Some(true) {
-                            toplevel.send_pending_configure();
-                        }
-                    }
-                }
+                self.float_if_dialog(id, &toplevel, initial_sent == Some(true));
             }
             if initial_sent == Some(false) {
                 // Kích thước đã được đặt sẵn trong pending state bởi Comp::arrange.

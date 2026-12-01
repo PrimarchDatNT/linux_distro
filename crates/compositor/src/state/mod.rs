@@ -39,6 +39,7 @@ use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
 use smithay::wayland::input_method::InputMethodManagerState;
 use smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState;
 use smithay::wayland::xdg_activation::XdgActivationState;
+use smithay::wayland::xdg_foreign::XdgForeignState;
 use smithay::wayland::session_lock::SessionLockManagerState;
 use smithay::wayland::text_input::TextInputManagerState;
 use smithay::wayland::viewporter::ViewporterState;
@@ -142,6 +143,8 @@ pub struct Comp {
     pub dmabuf: Option<(DmabufState, DmabufGlobal)>,
     /// App xin đưa cửa sổ ra trước (xem `state::launch`).
     pub xdg_activation_state: XdgActivationState,
+    /// Cửa sổ của app này làm cửa sổ cha cho hộp thoại của app khác (hộp chọn tệp của portal).
+    pub xdg_foreign_state: XdgForeignState,
     /// Lần gần nhất người dùng bấm vào thanh bar (biểu tượng ở khay…).
     pub bar_clicked_at: Option<std::time::Instant>,
     /// Số liệu khung hình, số lần app vẽ (`domain::stats`; `linux-distro --stats`).
@@ -185,6 +188,7 @@ impl Comp {
         IdleInhibitManagerState::new::<Self>(&dh);
         // App xin đưa cửa sổ ra trước (bấm biểu tượng ở khay, mở lại app đang chạy…): `state::launch`.
         let xdg_activation_state = XdgActivationState::new::<Self>(&dh);
+        let xdg_foreign_state = XdgForeignState::new::<Self>(&dh);
 
         let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "seat0");
         // Bàn phím và chuột luôn có. Compositor thật trên phần cứng sẽ theo dõi thiết bị cắm/rút.
@@ -236,6 +240,7 @@ impl Comp {
             backend: Box::new(NoBackend),
             dmabuf: None,
             xdg_activation_state,
+            xdg_foreign_state,
             bar_clicked_at: None,
             stats: crate::domain::stats::FrameStats::default(),
             launcher,

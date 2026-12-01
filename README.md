@@ -162,6 +162,12 @@ bị khử răng cưa xám, mảnh hơn.
 App Qt (konsole, Dolphin…) dùng theme, màu, font đã chọn trong KDE nếu máy có plasma-integration,
 và gõ tiếng Việt qua fcitx5-qt.
 
+Hộp chọn tệp, hộp "mở bằng…" của app GTK, Chromium, Electron và Flatpak là của KDE như trong Plasma
+(xdg-desktop-portal dùng bản KDE theo `linux-distro-portals.conf`, cần `xdg-desktop-portal-kde`), và
+nổi giữa cửa sổ của app đã mở nó (giao thức xdg-foreign). Mở file theo app mặc định của KDE: ảnh
+bằng Gwenview, thư mục bằng Dolphin, video bằng Haruna…; app bạn tự chọn (`~/.config/mimeapps.list`,
+chỉnh trong System Settings của Plasma) vẫn được ưu tiên.
+
 App GTK và app Wayland khác gõ tiếng Việt qua giao thức text-input v3. Chromium và app Electron
 (Slack, VS Code, Discord…) chạy Wayland với `--enable-wayland-ime` mặc định dùng text-input v1
 (KDE có, distro này không), nên cần thêm `--wayland-text-input-version=3`.
