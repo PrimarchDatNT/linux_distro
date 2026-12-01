@@ -1,5 +1,5 @@
-//! Bấm trên thanh bar và trong trung tâm điều khiển (Wi-Fi, Bluetooth, thanh trượt, lịch, nút
-//! nguồn, khay ứng dụng, menu của app); trạng thái máy và khay mới từ các luồng chạy nền.
+//! Bấm trên thanh bar và trong trung tâm điều khiển (Wi-Fi, Bluetooth, Night Light, clipboard, thanh
+//! trượt, lịch, nút nguồn, khay ứng dụng, menu của app); trạng thái máy và khay mới từ các luồng chạy nền.
 
 use std::time::{Duration, Instant};
 
@@ -57,9 +57,28 @@ impl Bar {
                 self.system.brightness = Some(v.max(0.02));
                 self.backend.send(Action::SetBrightness(v));
             }
+            PanelHit::NightTemp => {
+                // Mỗi nấc 100 K; chỉ gửi khi đổi nấc.
+                let (lo, hi) = (panel::NIGHT_MIN as f32, panel::NIGHT_MAX as f32);
+                let kelvin = ((lo + v * (hi - lo)) / 100.0).round() as u32 * 100;
+                if kelvin != self.state.night_light.temperature {
+                    self.state.night_light.temperature = kelvin;
+                    self.link.send(ipc::Command::NightTemperature { kelvin });
+                }
+            }
             _ => {}
         }
         self.draw_panel();
+    }
+
+    /// Bật / tắt Night Light: đổi ngay trên giao diện, compositor báo lại trạng thái thật.
+    fn toggle_night(&mut self) {
+        let night = &mut self.state.night_light;
+        if !night.available {
+            return;
+        }
+        night.enabled = !night.enabled;
+        self.link.send(ipc::Command::NightLight { on: night.enabled });
     }
 
     pub(super) fn panel_click(&mut self, hit: PanelHit, x: f32) {
@@ -78,6 +97,32 @@ impl Bar {
                 self.backend.send(Action::SetBluetooth(!on));
             }
             PanelHit::BtOpen => self.ui.page = Page::Bluetooth,
+            PanelHit::NightToggle => self.toggle_night(),
+            PanelHit::NightOpen => self.ui.page = Page::NightLight,
+            PanelHit::ClipOpen => self.open_clipboard_page(),
+            PanelHit::ClipItem(i) => {
+                // Đóng bảng sau khi chọn: không vẽ lại.
+                self.clip_pick(i);
+                return;
+            }
+            PanelHit::ClipDelete(i) => self.clip_delete(i),
+            PanelHit::ClipClear => {
+                if self.ui.clip_confirm_clear {
+                    self.ui.clip_confirm_clear = false;
+                    self.clip_clear();
+                } else {
+                    // Như nút nguồn: bấm lần hai trong 4 giây mới xoá.
+                    self.ui.clip_confirm_clear = true;
+                    let timer = Timer::from_duration(Duration::from_secs(4));
+                    let _ = self.loop_handle.insert_source(timer, |_, _, bar| {
+                        if bar.ui.clip_confirm_clear {
+                            bar.ui.clip_confirm_clear = false;
+                            bar.draw_panel();
+                        }
+                        TimeoutAction::Drop
+                    });
+                }
+            }
             PanelHit::Mute => self.backend.send(Action::ToggleMute),
             PanelHit::MediaPrev | PanelHit::MediaPlayPause | PanelHit::MediaNext => {
                 let cmd = match hit {
@@ -90,7 +135,7 @@ impl Bar {
                     self.mpris.send(cmd);
                 }
             }
-            PanelHit::Volume | PanelHit::Brightness => {
+            PanelHit::Volume | PanelHit::Brightness | PanelHit::NightTemp => {
                 let region = self.panel.as_ref().and_then(|v| v.regions.iter().find(|r| r.hit == hit).copied());
                 if let (Some(view), Some(region)) = (self.panel.as_mut(), region) {
                     view.slider = Some(region);
@@ -139,12 +184,13 @@ impl Bar {
                     let on = sys.bluetooth.as_ref().is_some_and(|b| b.powered);
                     self.backend.send(Action::SetBluetooth(!on));
                 }
-                Page::Main | Page::Tray => {}
+                Page::NightLight => self.toggle_night(),
+                Page::Main | Page::Tray | Page::Clipboard => {}
             },
             PanelHit::Scan => match self.ui.page {
                 Page::Wifi => self.backend.send(Action::ScanWifi),
                 Page::Bluetooth => self.backend.send(Action::ScanBluetooth),
-                Page::Main | Page::Tray => {}
+                Page::Main | Page::Tray | Page::NightLight | Page::Clipboard => {}
             },
             PanelHit::Network(i) => {
                 let Some(net) = sys.wifi.as_ref().and_then(|w| w.networks.get(i)).cloned() else { return };
@@ -225,8 +271,16 @@ impl Bar {
             return;
         }
         let k = event.keysym;
+        if self.ui.page == Page::Clipboard && self.clip_key(event) {
+            // Đã chọn một mục: bảng đã đóng.
+            if self.panel.is_some() {
+                self.draw_panel();
+            }
+            return;
+        }
         if k == Keysym::Escape {
-            if self.ui.page == Page::Main && self.ui.password.is_none() {
+            // Bảng mở thẳng vào trang con (Super+V): Esc đóng luôn.
+            if (self.ui.page == Page::Main || self.ui.direct) && self.ui.password.is_none() {
                 self.close_panel();
                 return;
             }

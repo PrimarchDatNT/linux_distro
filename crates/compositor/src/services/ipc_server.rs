@@ -155,7 +155,7 @@ impl Comp {
         // của nó (bấm để hiện lại khi đã thu nhỏ).
         let desk = self.desks.desk.number();
         windows.extend(self.desks.popups.list().into_iter().map(|id| info(id, desk)));
-        State { desk: self.desks.desk.number(), windows, focused: self.desks.focused() }
+        State { desk: self.desks.desk.number(), windows, focused: self.desks.focused(), night_light: self.night.info() }
     }
 
     /// Báo mọi bar: mở/đóng một phần giao diện (menu ứng dụng).
@@ -196,6 +196,14 @@ impl Comp {
             }
             Command::Terminal => crate::input::actions::spawn_terminal(&mut *self.launcher, self.config.terminal.as_deref()),
             Command::FocusPid { pid } => self.focus_pid(pid),
+            Command::NightLight { on } => {
+                self.night_set_enabled(on);
+                return;
+            }
+            Command::NightTemperature { kelvin } => {
+                self.night_set_temperature(kelvin);
+                return;
+            }
             // Trả lời ngay ở chỗ đọc lệnh (cần biết ai hỏi), xem `reply_stats`.
             Command::Stats { .. } => {}
             Command::Launch { command, terminal, app_ids } => {

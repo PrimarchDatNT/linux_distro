@@ -2,6 +2,7 @@
 
 pub mod apps;
 pub mod calendar;
+pub mod clipboard;
 pub mod devices;
 pub mod player;
 pub mod scroll;

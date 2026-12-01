@@ -1,5 +1,5 @@
-//! Các trang con của trung tâm điều khiển: Wi-Fi (mạng, ô mật khẩu), Bluetooth (thiết bị), menu của
-//! một app trong khay.
+//! Các trang con của trung tâm điều khiển: Wi-Fi (mạng, ô mật khẩu), Bluetooth (thiết bị), Night
+//! Light (nhiệt độ màu, lịch), menu của một app trong khay.
 
 
 use textrender::Renderer;
@@ -8,14 +8,14 @@ use ui_kit::palette::{ACCENT, CONTROL, DIM, FG, FIELD, HOVER, LINE, MUTED, ON_AC
 use crate::model::system::{BtDevice, Network, System};
 use crate::model::tray::{MenuItem, Toggle, TrayItem};
 use crate::ui::glyphs::{
-    I_BT, I_LOCK, I_SEARCH, wifi_icon,
+    I_BT, I_LOCK, I_NIGHT, I_SEARCH, wifi_icon,
 };
 
 
 use super::*;
 
-/// Đầu trang con: nút quay lại, tên trang, nút tìm, công tắc.
-pub(super) fn header(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, title: &str, on: bool, scan_icon: &str, scanning: bool) -> f32 {
+/// Nút quay lại và tên trang; trả về chỗ bắt đầu nội dung.
+pub(super) fn back_title(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, title: &str) -> f32 {
     let y = PAD - 2.0;
     if p.hovered(PanelHit::Back) {
         p.round_rect(PAD - 4.0, y, 32.0, 32.0, 16.0, HOVER);
@@ -24,6 +24,13 @@ pub(super) fn header(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, t
     p.region(PAD - 4.0, y, 32.0, 32.0, PanelHit::Back);
     let base = p.mid(b, 14.0, y + 16.0);
     p.text(b, title, 14.0, PAD + 34.0, base, FG);
+    y + 32.0 + 10.0
+}
+
+/// Đầu trang con: nút quay lại, tên trang, công tắc, nút tìm (`scan`: biểu tượng, đang tìm) khi bật.
+pub(super) fn header(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, title: &str, on: bool, scan: Option<(&str, bool)>) -> f32 {
+    let y = PAD - 2.0;
+    back_title(p, r, b, title);
     // Công tắc.
     let (sw, sh) = (40.0, 22.0);
     let sx = WIDTH - PAD - sw;
@@ -32,7 +39,7 @@ pub(super) fn header(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, t
     let kx = if on { sx + sw - sh + 3.0 } else { sx + 3.0 };
     p.round_rect(kx, sy + 3.0, sh - 6.0, sh - 6.0, (sh - 6.0) / 2.0, FG);
     p.region(sx - 4.0, y, sw + 8.0, 32.0, PanelHit::Switch);
-    if on {
+    if let (true, Some((scan_icon, scanning))) = (on, scan) {
         let bx = sx - 40.0;
         if p.hovered(PanelHit::Scan) {
             p.round_rect(bx, y, 32.0, 32.0, 16.0, HOVER);
@@ -108,12 +115,12 @@ pub(super) fn tray_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer
 
 pub(super) fn wifi_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, sys: &System, ui: &Ui) -> f32 {
     let Some(wifi) = &sys.wifi else {
-        let mut y = header(p, r, b, "Wi-Fi", false, I_REFRESH, false);
+        let mut y = header(p, r, b, "Wi-Fi", false, Some((I_REFRESH, false)));
         p.centered(r, "No Wi-Fi adapter (or NetworkManager is missing)", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
         y += 44.0;
         return y + PAD;
     };
-    let mut y = header(p, r, b, "Wi-Fi", wifi.enabled, I_REFRESH, false);
+    let mut y = header(p, r, b, "Wi-Fi", wifi.enabled, Some((I_REFRESH, false)));
     if !wifi.enabled {
         p.centered(r, "Wi-Fi is off", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
         y += 44.0;
@@ -190,12 +197,12 @@ pub(super) fn network_row(p: &mut PanelPainter, r: &mut Renderer, b: &mut Render
 pub(super) fn bt_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, sys: &System, ui: &Ui) -> f32 {
     let _ = ui;
     let Some(bt) = &sys.bluetooth else {
-        let mut y = header(p, r, b, "Bluetooth", false, I_SEARCH, false);
+        let mut y = header(p, r, b, "Bluetooth", false, Some((I_SEARCH, false)));
         p.centered(r, "No Bluetooth adapter", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
         y += 44.0;
         return y + PAD;
     };
-    let mut y = header(p, r, b, "Bluetooth", bt.powered, I_SEARCH, bt.scanning);
+    let mut y = header(p, r, b, "Bluetooth", bt.powered, Some((I_SEARCH, bt.scanning)));
     if !bt.powered {
         p.centered(r, "Bluetooth is off", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
         y += 44.0;
@@ -226,6 +233,52 @@ pub(super) fn bt_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, 
     }
     status_line(p, r, sys, &mut y);
     y + PAD
+}
+
+/// Trang Night Light: công tắc, trạng thái lúc này, thanh trượt nhiệt độ màu ban đêm, lịch.
+pub(super) fn night_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, night: &ipc::NightLight) -> f32 {
+    let mut y = header(p, r, b, "Night Light", night.enabled && night.available, None);
+    if !night.available {
+        p.centered(r, "Only available in a real session (not nested)", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
+        return y + 44.0 + PAD;
+    }
+    let status = night_status(night);
+    p.text_mid(r, &status, 12.0, PAD + 2.0, y + 8.0, if night.active { ACCENT } else { MUTED });
+    y += 24.0;
+    let span = (NIGHT_MAX - NIGHT_MIN) as f32;
+    let value = (night.temperature.clamp(NIGHT_MIN, NIGHT_MAX) - NIGHT_MIN) as f32 / span;
+    let label = format!("{}K", night.temperature);
+    super::main_page::slider_labeled(p, r, y, I_NIGHT, value, !night.enabled, None, PanelHit::NightTemp, &label);
+    y += 32.0;
+    p.text_mid(r, "Warm", 10.0, PAD + 34.0, y + 4.0, DIM);
+    p.right(r, "Cool", 10.0, WIDTH - PAD - 46.0, y + 4.0, DIM);
+    y += 20.0;
+    let schedule = match (&night.schedule, night.sun) {
+        (None, _) => "Schedule: always on".to_string(),
+        (Some((from, until)), true) => format!("Schedule: sunset to sunrise ({from} – {until})"),
+        (Some((from, until)), false) => format!("Schedule: {from} – {until}"),
+    };
+    let schedule = p.fit(r, &schedule, 12.0, WIDTH - 2.0 * PAD);
+    p.text_mid(r, &schedule, 12.0, PAD + 2.0, y + 8.0, FG);
+    y += 22.0;
+    let hint = p.fit(r, "Set the schedule in KDE System Settings, Night Light", 11.0, WIDTH - 2.0 * PAD);
+    p.text_mid(r, &hint, 11.0, PAD + 2.0, y + 8.0, DIM);
+    y + 18.0 + PAD
+}
+
+/// Nhiệt độ màu ban đêm chọn được trên thanh trượt (như KDE).
+pub const NIGHT_MIN: u32 = 1000;
+pub const NIGHT_MAX: u32 = 6500;
+
+/// Dòng trạng thái của Night Light (cũng là chữ nhỏ trên ô ở trang chính).
+pub(super) fn night_status(night: &ipc::NightLight) -> String {
+    match (&night.schedule, night.active) {
+        _ if !night.available => "Unavailable".into(),
+        _ if !night.enabled => "Off".into(),
+        (None, _) => format!("On · {}K", night.temperature),
+        (Some((_, until)), true) => format!("On until {until}"),
+        (Some((from, _)), false) => format!("Starts at {from}"),
+    }
 }
 
 pub(super) fn device_row(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, y: f32, i: usize, d: &BtDevice) -> f32 {

@@ -116,6 +116,10 @@ impl Comp {
                 self.send_toggle(ipc::BarSurface::Launcher);
                 return;
             }
+            Action::Clipboard => {
+                self.send_toggle(ipc::BarSurface::Clipboard);
+                return;
+            }
         }
         self.arrange();
     }

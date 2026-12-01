@@ -17,6 +17,8 @@ ipc.workspace = true
 libc.workspace = true
 # Đọc thiết lập màn hình KDE đã lưu (kwinoutputconfig.json).
 serde_json = "1.0.145"
+# Giờ địa phương cho lịch của Night Light (domain::night_light).
+chrono.workspace = true
 
 # Smithay chỉ chạy trên Linux. Trên macOS crate này biên dịch thành một chương trình báo lỗi,
 # để `cargo build --workspace` vẫn chạy được trên máy phát triển.

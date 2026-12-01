@@ -88,6 +88,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         crate::backend::winit::init_winit(&mut event_loop, &mut data)?;
     }
     eprintln!("Compositor chạy trên WAYLAND_DISPLAY={}", data.state.socket_name.to_string_lossy());
+    data.state.night_start();
 
     session::start_xwayland_satellite(&mut *data.state.launcher);
     if hardware {
@@ -154,6 +155,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     event_loop.run(None, &mut data, |data| {
         data.state.space.refresh();
         data.state.popups.cleanup();
+        if data.state.clients_gone.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            data.state.refresh_selection();
+        }
         let _ = data.display_handle.flush_clients();
     })?;
     let _ = std::fs::remove_file(&ipc_path);

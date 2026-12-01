@@ -309,5 +309,6 @@ pub fn sample_state() -> State {
             w(8, "~", "foot", 3),
         ],
         focused: Some(4),
+        ..Default::default()
     }
 }

@@ -7,7 +7,7 @@
 //! ```sh
 //! bar                              # chạy thật (compositor thường tự mở bar)
 //! bar --preview bar.png [--width 1280] [--scale 2] [--desk 3]   # xuất ảnh xem trước, chạy cả trên macOS
-//! bar --preview-panel bang.png [--page main|wifi|bt|tray] [--scale 2]   # xem trước trung tâm điều khiển
+//! bar --preview-panel bang.png [--page main|wifi|bt|tray|night|clipboard] [--scale 2]   # xem trước trung tâm điều khiển
 //! bar --preview-osd muc.png [--scale 2]   # xem trước bảng mức âm lượng / độ sáng
 //! bar --preview-launcher menu.png [--scale 2]   # xem trước menu ứng dụng
 //! ```
@@ -63,7 +63,31 @@ fn preview_panel(path: &str, scale: f32, page: &str) {
     };
     let mut sys = model::system::sample();
     let mut ui = ui::panel::Ui::default();
+    let clip = model::clipboard::sample();
+    let night = ipc::NightLight {
+        available: true,
+        enabled: true,
+        active: true,
+        temperature: 4500,
+        schedule: Some(("17:16".into(), "06:21".into())),
+        sun: true,
+    };
     match page {
+        "night" => {
+            ui.page = ui::panel::Page::NightLight;
+            ui.hover = Some(ui::panel::PanelHit::NightTemp);
+        }
+        "clipboard" => {
+            ui.page = ui::panel::Page::Clipboard;
+            ui.clip_query = String::new();
+            ui.clip_selected = 1;
+            ui.hover = Some(ui::panel::PanelHit::ClipItem(3));
+        }
+        "clipboard-search" => {
+            ui.page = ui::panel::Page::Clipboard;
+            ui.clip_query = "tieng".into();
+            ui.clip_confirm_clear = true;
+        }
         "wifi" => {
             ui.page = ui::panel::Page::Wifi;
             ui.password = Some(("TP-Link_5G".into(), 6));
@@ -91,7 +115,8 @@ fn preview_panel(path: &str, scale: f32, page: &str) {
     let tray = model::tray::sample_items();
     let menu = model::tray::sample_menu();
     let player = model::player::sample_player();
-    let drawn = ui::panel::draw(&mut fonts, &sys, &tray, Some(&menu), Some(&player), &ui, today, scale);
+    let extra = ui::panel::Extra { clip: &clip, clip_available: true, night: &night };
+    let drawn = ui::panel::draw(&mut fonts, &sys, &tray, Some(&menu), Some(&player), &extra, &ui, today, scale);
     let argb = ui::popup_argb(&drawn.canvas, scale, ui::panel::RADIUS);
     let m = (16.0 * scale) as u32;
     let mut out = textrender::Canvas::new(drawn.canvas.width + 2 * m, drawn.canvas.height + 2 * m, ui_kit::palette::WALLPAPER);

@@ -8,6 +8,10 @@ pub const I_BT: &str = "\u{f00af}";
 pub const I_LOCK: &str = "\u{f023}";
 pub const I_SEARCH: &str = "\u{f002}";
 pub const I_SUN: &str = "\u{f05a8}";
+/// Night Light (trăng và sao, Material Design).
+pub const I_NIGHT: &str = "\u{f0594}";
+/// Clipboard.
+pub const I_CLIP: &str = "\u{f0ea}";
 pub const I_MIC: &str = "\u{f130}";
 pub const I_MIC_OFF: &str = "\u{f131}";
 pub const I_MUSIC: &str = "\u{f001}";

@@ -36,6 +36,8 @@ pub enum Action {
     Media(ipc::KeyPress),
     /// Mở / đóng menu ứng dụng của thanh bar.
     Launcher,
+    /// Mở / đóng lịch sử clipboard của thanh bar.
+    Clipboard,
     /// Chụp màn hình: chạy Spectacle với các tham số này (xem `services::screenshot`).
     Screenshot(&'static [&'static str]),
 }
@@ -47,6 +49,7 @@ pub enum Action {
 /// | `1` `2` `3` | Chuyển Desktop 1 / 2 / 3 |
 /// | `Shift+1` `Shift+2` `Shift+3` | Chuyển cửa sổ đang chọn sang Desktop 1 / 2 / 3 |
 /// | `Space` | Mở / đóng menu ứng dụng (tìm app) |
+/// | `V` | Mở / đóng lịch sử clipboard (như KDE) |
 /// | `Enter` | Mở terminal |
 /// | `W` hoặc `Q` | Đóng cửa sổ đang chọn |
 /// | `M` | Chuyển cửa sổ sang desktop kế tiếp (1 → 2 → 3 → 1) |
@@ -86,6 +89,7 @@ fn binding(sym: Option<u32>, shift: bool, ctrl: bool) -> Option<Action> {
         keysyms::KEY_3 => Action::Desk(Desk::Three),
         keysyms::KEY_Return => Action::Terminal,
         keysyms::KEY_space => Action::Launcher,
+        keysyms::KEY_v => Action::Clipboard,
         keysyms::KEY_w | keysyms::KEY_q => Action::Close,
         keysyms::KEY_m => Action::Move,
         keysyms::KEY_r => Action::Equalize,
@@ -179,6 +183,8 @@ mod tests {
         // Kiểu bàn phím khác (ví dụ tiếng Nga): theo vị trí phím Latin.
         let cyrillic = KeyCombo { sym: keysyms::KEY_Cyrillic_tse, latin: Some(keysyms::KEY_w), held: true, ..Default::default() };
         assert_eq!(classify(&cyrillic, false), Some(Action::Close));
+        assert_eq!(classify(&KeyCombo { held: true, ..key(keysyms::KEY_v) }, false), Some(Action::Clipboard));
+        assert_eq!(classify(&key(keysyms::KEY_v), false), None, "V không kèm phím chính là của app");
     }
 
     #[test]

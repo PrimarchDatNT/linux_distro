@@ -31,6 +31,7 @@ use smithay::backend::udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu};
 use smithay::desktop::utils::OutputPresentationFeedback;
 use smithay::output::Output;
 use smithay::reexports::calloop::{Dispatcher, EventLoop, LoopHandle};
+use smithay::reexports::drm::control::Device as _;
 use smithay::reexports::drm::control::crtc;
 use smithay::reexports::input::Libinput;
 use smithay::reexports::rustix::fs::OFlags;
@@ -64,6 +65,10 @@ pub struct Udev {
     cursor_buffers: HashMap<(CursorShape, u32), MemoryRenderBuffer>,
     /// Để hẹn giờ vẽ (vẽ ngay, sau vblank, sau một chu kỳ làm mới).
     loop_handle: LoopHandle<'static, LoopData>,
+    /// Night Light: hệ số nhân cho đỏ, xanh lá, xanh dương đang đặt lên bảng gamma của mọi màn hình.
+    whitepoint: [f64; 3],
+    /// Đã báo lỗi đặt bảng gamma (chỉ báo một lần).
+    gamma_error: bool,
 }
 
 /// Backend đang chạy là backend phần cứng: lấy lại kiểu cụ thể (trong các callback backend này tự
@@ -92,6 +97,66 @@ impl Backend for Udev {
         if let Err(e) = self.session.change_vt(vt) {
             eprintln!("Không chuyển được sang TTY {vt}: {e}");
         }
+    }
+
+    fn gamma_supported(&self) -> bool {
+        let dev = self.manager.device();
+        self.screens.keys().any(|c| dev.get_crtc(*c).is_ok_and(|i| i.gamma_length() > 1))
+    }
+
+    fn set_whitepoint(&mut self, rgb: [f64; 3]) {
+        self.whitepoint = rgb;
+        let crtcs: Vec<crtc::Handle> = self.screens.keys().copied().collect();
+        for crtc in crtcs {
+            self.apply_gamma(crtc, rgb);
+        }
+    }
+}
+
+impl Udev {
+    /// Đặt bảng gamma cho màn hình `crtc` (legacy SETGAMMA: card nào cũng có, kể cả driver atomic,
+    /// kernel tự đổi thành GAMMA_LUT). Chỉ làm được khi phiên đang giữ màn hình.
+    fn apply_gamma(&mut self, crtc: crtc::Handle, rgb: [f64; 3]) {
+        if !self.session.is_active() {
+            return;
+        }
+        let dev = self.manager.device();
+        let Ok(info) = dev.get_crtc(crtc) else { return };
+        let len = info.gamma_length() as usize;
+        if len < 2 {
+            return;
+        }
+        let [r, g, b] = crate::domain::night_light::ramps(len, rgb);
+        if let Err(e) = dev.set_gamma(crtc, &r, &g, &b)
+            && !self.gamma_error
+        {
+            self.gamma_error = true;
+            eprintln!("Night Light: không đặt được bảng gamma ({e}).");
+        }
+    }
+
+    /// Màn hình vừa dựng (cắm vào) hoặc dựng lại: đặt màu Night Light, kể cả màu gốc (phiên khác,
+    /// như KDE bật Night Light, có thể để lại bảng gamma vàng trên card).
+    pub(super) fn reapply_gamma(&mut self, crtc: crtc::Handle) {
+        let rgb = self.whitepoint;
+        self.apply_gamma(crtc, rgb);
+    }
+
+    /// Trả màu gốc cho mọi màn hình trước khi nhường màn hình (sang TTY khác, thoát phiên): chỗ
+    /// khác (TTY, phiên KDE) không phải mang màu vàng của phiên này.
+    fn reset_gamma(&mut self) {
+        if self.whitepoint != [1.0; 3] {
+            let crtcs: Vec<crtc::Handle> = self.screens.keys().copied().collect();
+            for crtc in crtcs {
+                self.apply_gamma(crtc, [1.0; 3]);
+            }
+        }
+    }
+}
+
+impl Drop for Udev {
+    fn drop(&mut self) {
+        self.reset_gamma();
     }
 }
 
@@ -199,6 +264,7 @@ pub fn init_udev(event_loop: &mut EventLoop<'static, LoopData>, data: &mut LoopD
             SessionEvent::PauseSession => {
                 libinput.suspend();
                 if let Some(u) = udev_of(&mut data.state.backend) {
+                    u.reset_gamma();
                     u.manager.pause();
                 }
             }
@@ -212,6 +278,8 @@ pub fn init_udev(event_loop: &mut EventLoop<'static, LoopData>, data: &mut LoopD
                     }
                     u.screens.values_mut().for_each(|s| s.frame_pending = false);
                 }
+                // Phiên khác (KDE…) có thể đã đổi bảng gamma: đặt lại màu Night Light của phiên này.
+                data.state.night_reapply();
                 data.state.queue_redraw();
             }
         })
@@ -239,6 +307,8 @@ pub fn init_udev(event_loop: &mut EventLoop<'static, LoopData>, data: &mut LoopD
         cursor: Cursor::load(),
         cursor_buffers: HashMap::new(),
         loop_handle: event_loop.handle(),
+        whitepoint: [1.0; 3],
+        gamma_error: false,
     });
     connectors::scan_connectors(&mut data.state);
     if data.state.space.outputs().next().is_none() {

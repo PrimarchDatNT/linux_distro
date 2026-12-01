@@ -8,12 +8,14 @@ pub mod frame;
 pub mod geometry;
 pub mod launch;
 pub mod lock;
+pub mod night;
 pub mod outputs;
 pub mod surface;
 
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use layout::{Dir, NodeId, WinId};
@@ -92,6 +94,8 @@ pub struct Comp {
     pub output_manager_state: OutputManagerState,
     pub seat_state: SeatState<Comp>,
     pub data_device_state: DataDeviceState,
+    /// Dán bằng nút giữa chuột, và data-control cho trình quản lý clipboard (`wayland::seat`).
+    pub selection: crate::wayland::seat::Selection,
     pub session_lock_state: SessionLockManagerState,
     pub popups: PopupManager,
     pub seat: Seat<Self>,
@@ -154,6 +158,10 @@ pub struct Comp {
     pub stats: crate::domain::stats::FrameStats,
     /// Mở chương trình con (app, terminal, màn khoá…) và dọn khi chúng thoát.
     pub launcher: Box<dyn ProcessLauncher>,
+    /// Night Light: màn hình ngả vàng ban đêm (`state::night`).
+    pub night: crate::state::night::Night,
+    /// Có app vừa ngắt kết nối (đặt ở `ClientState::disconnected`, xử lý cuối mỗi vòng sự kiện).
+    pub clients_gone: Arc<AtomicBool>,
 }
 
 impl Comp {
@@ -174,6 +182,7 @@ impl Comp {
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&dh);
         let mut seat_state = SeatState::new();
         let data_device_state = DataDeviceState::new::<Self>(&dh);
+        let selection = crate::wayland::seat::Selection::new(&dh);
 
         // Gõ tiếng Việt: bộ gõ (fcitx5) nói chuyện qua input-method, app nhận chữ qua text-input.
         // fcitx5 chỉ dùng input-method khi có cả virtual-keyboard (để trả lại các phím nó không
@@ -199,6 +208,7 @@ impl Comp {
         seat.add_pointer();
 
         let socket_name = Self::init_wayland_listener(display, event_loop);
+        let night = crate::state::night::Night::load(&config);
 
         Self {
             start_time: Instant::now(),
@@ -215,6 +225,7 @@ impl Comp {
             output_manager_state,
             seat_state,
             data_device_state,
+            selection,
             session_lock_state,
             popups: PopupManager::default(),
             seat,
@@ -248,6 +259,8 @@ impl Comp {
             bar_clicked_at: None,
             stats: crate::domain::stats::FrameStats::default(),
             launcher,
+            night,
+            clients_gone: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -321,7 +334,8 @@ impl Comp {
         let handle = event_loop.handle();
         handle
             .insert_source(listening_socket, |client_stream, _, data| {
-                if let Err(e) = data.display_handle.insert_client(client_stream, Arc::new(ClientState::default())) {
+                let client = ClientState { compositor_state: Default::default(), gone: data.state.clients_gone.clone() };
+                if let Err(e) = data.display_handle.insert_client(client_stream, Arc::new(client)) {
                     eprintln!("Không nhận được client mới: {e}");
                 }
             })
@@ -361,14 +375,17 @@ impl Comp {
 
 }
 
-#[derive(Default)]
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
+    /// Cờ chung với `Comp::clients_gone`: app này vừa ngắt kết nối.
+    gone: Arc<AtomicBool>,
 }
 
 impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
-    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {
+        self.gone.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Dữ liệu của vòng sự kiện: `Comp` và đầu nối tới các app.

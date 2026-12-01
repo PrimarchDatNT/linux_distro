@@ -5,8 +5,8 @@
 //!
 //! - compositor → bar: [`State`], gửi ngay khi bar kết nối và mỗi khi có thay đổi; [`KeyPress`]
 //!   khi bấm phím âm lượng / độ sáng / phát nhạc (bar lo việc đổi mức và hiện bảng mức); [`Toggle`]
-//!   khi bấm phím Super một mình (bar mở/đóng menu ứng dụng). Các loại tin không lẫn được với
-//!   nhau; bar cũ không hiểu loại mới thì bỏ qua.
+//!   khi bấm phím Super một mình (bar mở/đóng menu ứng dụng) hay Super+V (lịch sử clipboard). Các
+//!   loại tin không lẫn được với nhau; bar cũ không hiểu loại mới thì bỏ qua.
 //! - bar → compositor: [`Command`].
 
 use std::ffi::OsString;
@@ -27,6 +27,27 @@ pub struct State {
     pub windows: Vec<WindowInfo>,
     /// Cửa sổ đang chọn ở desktop đang xem.
     pub focused: Option<u64>,
+    /// Night Light (màn hình ngả vàng ban đêm).
+    #[serde(default)]
+    pub night_light: NightLight,
+}
+
+/// Trạng thái Night Light để bar vẽ ô bật/tắt và trang của nó.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NightLight {
+    /// Compositor đổi được màu màn hình (chạy thẳng trên phần cứng, card có bảng gamma).
+    pub available: bool,
+    /// Người dùng đã bật.
+    pub enabled: bool,
+    /// Màn hình đang ngả vàng lúc này (đã bật và đang trong giờ ban đêm, kể cả lúc chuyển dần).
+    pub active: bool,
+    /// Nhiệt độ màu ban đêm đã chọn, độ K (thấp hơn là vàng hơn).
+    pub temperature: u32,
+    /// Lịch: `None` là luôn bật; có thì là giờ bắt đầu và kết thúc ban đêm hôm nay, dạng "18:00".
+    pub schedule: Option<(String, String)>,
+    /// Lịch theo giờ mặt trời lặn / mọc (KDE: "Sunset and sunrise").
+    #[serde(default)]
+    pub sun: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +128,8 @@ pub struct KeyPress {
 pub enum BarSurface {
     /// Menu ứng dụng.
     Launcher,
+    /// Lịch sử clipboard (trang của trung tâm điều khiển).
+    Clipboard,
 }
 
 /// Compositor báo bar: mở (hoặc đóng, nếu đang mở) một phần giao diện.
@@ -142,6 +165,10 @@ pub enum Command {
     },
     /// Bấm biểu tượng của app ở khay: chọn cửa sổ của tiến trình `pid` (sang desktop chứa nó).
     FocusPid { pid: u32 },
+    /// Bật / tắt Night Light.
+    NightLight { on: bool },
+    /// Đổi nhiệt độ màu ban đêm (độ K), ví dụ khi kéo thanh trượt.
+    NightTemperature { kelvin: u32 },
     /// Hỏi số liệu hiệu năng (`linux-distro --stats`): compositor trả [`StatsReply`] cho riêng
     /// người hỏi. `seconds`: tính khung hình trong chừng này giây gần nhất; `frames`: kèm chừng
     /// này khung hình chi tiết gần nhất.
@@ -354,6 +381,7 @@ mod tests {
                 WindowInfo { id: 3, title: "Tệp".into(), app_id: "nautilus".into(), desk: 3, minimized: true, pid: None },
             ],
             focused: Some(1),
+            ..Default::default()
         };
         let line = encode(&s);
         assert!(line.ends_with('\n') && !line[..line.len() - 1].contains('\n'));
@@ -413,6 +441,33 @@ mod tests {
         let f = Command::FocusPid { pid: 42 };
         assert_eq!(encode(&f), "{\"cmd\":\"focus_pid\",\"pid\":42}\n");
         assert_eq!(decode::<Command>(&encode(&f)), Some(f));
+        let c = Toggle { toggle: BarSurface::Clipboard };
+        assert_eq!(encode(&c), "{\"toggle\":\"clipboard\"}\n");
+        let n = Command::NightLight { on: true };
+        assert_eq!(encode(&n), "{\"cmd\":\"night_light\",\"on\":true}\n");
+        assert_eq!(decode::<Command>(&encode(&n)), Some(n));
+        let t = Command::NightTemperature { kelvin: 4200 };
+        assert_eq!(decode::<Command>(&encode(&t)), Some(t));
+    }
+
+    #[test]
+    fn night_light_state_is_optional() {
+        // Compositor cũ chưa gửi night_light: bar coi như không có.
+        let old: State = decode(r#"{"desk":1,"windows":[],"focused":null}"#).expect("đọc được");
+        assert_eq!(old.night_light, NightLight::default());
+        let s = State {
+            desk: 3,
+            night_light: NightLight {
+                available: true,
+                enabled: true,
+                active: false,
+                temperature: 4500,
+                schedule: Some(("18:00".into(), "06:00".into())),
+                sun: false,
+            },
+            ..Default::default()
+        };
+        assert_eq!(decode::<State>(&encode(&s)), Some(s));
     }
 
     #[test]

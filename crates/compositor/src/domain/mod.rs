@@ -6,5 +6,6 @@ pub mod config;
 pub mod font_settings;
 pub mod input;
 pub mod kde_outputs;
+pub mod night_light;
 pub mod shot;
 pub mod stats;

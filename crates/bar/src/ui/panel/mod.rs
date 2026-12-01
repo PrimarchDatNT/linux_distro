@@ -4,12 +4,15 @@
 //!   danh sách), thanh trượt âm lượng và độ sáng, pin, lịch tháng, hàng nút nguồn.
 //! - Trang Wi-Fi: các mạng tìm thấy, bấm để kết nối, mạng có mật khẩu thì hiện ô nhập ngay dưới.
 //! - Trang Bluetooth: thiết bị đã ghép đôi (bấm để kết nối/ngắt), thiết bị mới (bấm để ghép đôi).
+//! - Trang Night Light: công tắc, thanh trượt nhiệt độ màu, lịch.
+//! - Trang Clipboard: lịch sử clipboard (`clipboard.rs`).
 //!
 //! File này chỉ vẽ (CPU, textrender) và cho biết vùng bấm; dùng chung cho bản chạy thật và bản xem
 //! trước PNG. Toạ độ tính bằng pixel logic, nhân `scale` khi vẽ.
 
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
+pub mod clipboard;
 mod main_page;
 mod pages;
 
@@ -27,6 +30,7 @@ use crate::ui::bar::Fonts;
 use crate::ui::glyphs::I_LOCK;
 
 pub use ui_kit::hit_test;
+pub use pages::{NIGHT_MAX, NIGHT_MIN};
 
 /// Bề rộng bảng, pixel logic.
 pub const WIDTH: f32 = 360.0;
@@ -49,6 +53,8 @@ pub enum Page {
     Bluetooth,
     /// Menu của một app trong khay (`Ui::tray_key`).
     Tray,
+    NightLight,
+    Clipboard,
 }
 
 /// Nút nguồn.
@@ -120,6 +126,19 @@ pub enum PanelHit {
     MediaPrev,
     MediaPlayPause,
     MediaNext,
+    /// Ô Night Light: vòng tròn bật/tắt, phần còn lại mở trang của nó.
+    NightToggle,
+    NightOpen,
+    /// Thanh trượt nhiệt độ màu ban đêm.
+    NightTemp,
+    /// Ô Clipboard: mở lịch sử.
+    ClipOpen,
+    /// Một mục trong lịch sử (vị trí trong lịch sử, không phải trong danh sách đã lọc).
+    ClipItem(usize),
+    /// Nút × của một mục.
+    ClipDelete(usize),
+    /// Xoá hết lịch sử (bấm hai lần).
+    ClipClear,
 }
 
 /// Một vùng bấm được (pixel logic, gốc là góc trên trái của bảng).
@@ -148,6 +167,22 @@ pub struct Ui {
     pub tray_key: Option<String>,
     /// Đường vào menu con: id các mục đã bấm, từ gốc.
     pub menu_path: Vec<i32>,
+    /// Bảng mở thẳng vào một trang con (Super+V): Esc đóng bảng luôn, không về trang chính.
+    pub direct: bool,
+    /// Trang Clipboard: chữ đang gõ để tìm, mục đang chọn (trong danh sách đã lọc), dòng đầu đang
+    /// thấy, nút xoá hết đang chờ bấm lần hai.
+    pub clip_query: String,
+    pub clip_selected: usize,
+    pub clip_scroll: usize,
+    pub clip_confirm_clear: bool,
+}
+
+/// Dữ liệu khác của bảng ngoài trạng thái máy, khay, trình phát nhạc.
+pub struct Extra<'a> {
+    pub clip: &'a crate::model::clipboard::History,
+    /// Compositor có ext-data-control (bar đọc được clipboard).
+    pub clip_available: bool,
+    pub night: &'a ipc::NightLight,
 }
 
 /// Các mục của menu con đang xem, theo `path` (id các mục từ gốc).
@@ -219,6 +254,7 @@ pub fn draw(
     tray: &[TrayItem],
     menu: Option<&[MenuItem]>,
     player: Option<&Player>,
+    extra: &Extra,
     ui: &Ui,
     today: NaiveDate,
     scale: f32,
@@ -229,10 +265,12 @@ pub fn draw(
     let mut p = PanelPainter { p: Painter::new(&mut canvas, k), regions: Vec::new(), hover: ui.hover };
     let Fonts { regular, bold } = fonts;
     let y = match ui.page {
-        Page::Main => main_page::main_page(&mut p, regular, bold, sys, tray, player, ui, today),
+        Page::Main => main_page::main_page(&mut p, regular, bold, sys, tray, player, extra, ui, today),
         Page::Wifi => pages::wifi_page(&mut p, regular, bold, sys, ui),
         Page::Bluetooth => pages::bt_page(&mut p, regular, bold, sys, ui),
         Page::Tray => pages::tray_page(&mut p, regular, bold, tray, menu, ui),
+        Page::NightLight => pages::night_page(&mut p, regular, bold, extra.night),
+        Page::Clipboard => clipboard::clipboard_page(&mut p, regular, bold, extra.clip, extra.clip_available, ui),
     };
     let height = y.ceil();
     let regions = std::mem::take(&mut p.regions);

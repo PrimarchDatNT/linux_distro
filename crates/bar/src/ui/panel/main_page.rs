@@ -1,5 +1,5 @@
-//! Trang chính của trung tâm điều khiển: ô Wi-Fi / Bluetooth, thanh trượt âm lượng / độ sáng, pin,
-//! ô "đang phát", app chạy nền, lịch tháng, nút nguồn.
+//! Trang chính của trung tâm điều khiển: ô Wi-Fi / Bluetooth / Night Light / Clipboard, thanh trượt
+//! âm lượng / độ sáng, pin, ô "đang phát", app chạy nền, lịch tháng, nút nguồn.
 
 
 use chrono::{Datelike, NaiveDate};
@@ -10,7 +10,7 @@ use crate::model::player::{Playback, Player};
 use crate::model::system::System;
 use crate::model::tray::{Status, TrayItem};
 use crate::ui::glyphs::{
-    I_BT, I_MUSIC, I_NEXT, I_PAUSE, I_PLAY, I_PREV, I_SUN, I_WIFI, battery_icon, volume_icon, wifi_icon,
+    I_BT, I_CLIP, I_MUSIC, I_NEXT, I_NIGHT, I_PAUSE, I_PLAY, I_PREV, I_SUN, I_WIFI, battery_icon, volume_icon, wifi_icon,
 };
 
 
@@ -28,6 +28,7 @@ pub(super) fn main_page(
     sys: &System,
     tray: &[TrayItem],
     player: Option<&Player>,
+    extra: &Extra,
     ui: &Ui,
     today: NaiveDate,
 ) -> f32 {
@@ -52,6 +53,17 @@ pub(super) fn main_page(
     };
     let bt_on = sys.bluetooth.as_ref().is_some_and(|b| b.powered);
     tile(p, r, b, PAD + tw + 10.0, y, tw, I_BT, "Bluetooth", &bt_sub, bt_on, sys.bluetooth.is_some(), PanelHit::BtToggle, PanelHit::BtOpen);
+    y += 58.0 + 10.0;
+    // Night Light và Clipboard.
+    let night = extra.night;
+    let night_sub = super::pages::night_status(night);
+    tile(p, r, b, PAD, y, tw, I_NIGHT, "Night Light", &night_sub, night.enabled && night.available, night.available, PanelHit::NightToggle, PanelHit::NightOpen);
+    let clip_sub = if !extra.clip_available {
+        "Unavailable".to_string()
+    } else {
+        extra.clip.items.first().map_or("Empty".to_string(), |e| e.lines().0)
+    };
+    tile(p, r, b, PAD + tw + 10.0, y, tw, I_CLIP, "Clipboard", &clip_sub, false, extra.clip_available, PanelHit::ClipOpen, PanelHit::ClipOpen);
     y += 58.0 + 12.0;
 
     // Thanh trượt.
@@ -236,6 +248,13 @@ pub(super) fn media_card(p: &mut PanelPainter, r: &mut Renderer, b: &mut Rendere
 }
 
 pub(super) fn slider(p: &mut PanelPainter, r: &mut Renderer, y: f32, icon: &str, value: f32, muted: bool, icon_hit: Option<PanelHit>, hit: PanelHit) {
+    let label = format!("{}%", (value * 100.0).round() as i32);
+    slider_labeled(p, r, y, icon, value, muted, icon_hit, hit, &label);
+}
+
+/// Thanh trượt kèm chữ `label` bên phải (giá trị đang chọn).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn slider_labeled(p: &mut PanelPainter, r: &mut Renderer, y: f32, icon: &str, value: f32, muted: bool, icon_hit: Option<PanelHit>, hit: PanelHit, label: &str) {
     let cy = y + 16.0;
     let icon_color = if icon_hit.is_some_and(|h| p.hovered(h)) { FG } else { MUTED };
     p.centered(r, icon, 15.0, PAD + 10.0, cy, icon_color);
@@ -252,7 +271,7 @@ pub(super) fn slider(p: &mut PanelPainter, r: &mut Renderer, y: f32, icon: &str,
     }
     let knob = if p.hovered(hit) { 18.0 } else { 16.0 };
     p.round_rect(x0 + len * v - knob / 2.0, cy - knob / 2.0, knob, knob, knob / 2.0, FG);
-    p.right(r, &format!("{}%", (value * 100.0).round() as i32), 12.0, WIDTH - PAD, cy, MUTED);
+    p.right(r, label, 12.0, WIDTH - PAD, cy, MUTED);
     p.region(x0 - SLIDER_INSET, y, len + 2.0 * SLIDER_INSET, 32.0, hit);
 }
 

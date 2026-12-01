@@ -10,6 +10,7 @@
 //! gaps = 4                 # khe giữa các ô ở Desktop 2 (px); mặc định tự chọn theo cỡ màn hình
 //! mode = auto              # chế độ màn hình; "auto" (mặc định) = độ phân giải ưu tiên, tần số cao nhất
 //! mode.HDMI-A-1 = 2560x1440@75   # riêng một màn hình; "preferred" = đúng chế độ màn hình đề nghị
+//! night-light = 19:00-06:00      # lịch Night Light: "always", "sun" (mặt trời lặn tới mọc) hoặc giờ
 //! ```
 //!
 //! Module này không phụ thuộc Smithay nên test chạy được trên mọi máy (`cargo test -p compositor`).
@@ -42,6 +43,8 @@ pub struct Config {
     pub mode: ModeChoice,
     /// Chế độ riêng theo tên màn hình, ưu tiên hơn `mode`.
     pub output_mode: HashMap<String, ModeChoice>,
+    /// Lịch Night Light (`always`, `sun`, `19:00-06:00`); `None` = theo thiết lập của KDE.
+    pub night_light: Option<String>,
 }
 
 impl Default for Config {
@@ -55,6 +58,7 @@ impl Default for Config {
             gaps: None,
             mode: ModeChoice::Auto,
             output_mode: HashMap::new(),
+            night_light: None,
         }
     }
 }
@@ -198,6 +202,12 @@ impl Config {
                         .ok_or_else(|| format!("dòng {}: gaps phải là 'auto' hoặc số pixel từ 0 tới {MAX_GAP}", n + 1)),
                 },
                 "mode" => mode().map(|m| c.mode = m),
+                "night-light" => {
+                    // "sun" cần toạ độ của KDE, chỉ biết lúc chạy: kiểm tra dạng với một toạ độ tạm.
+                    crate::domain::night_light::Schedule::parse(value, Some((0.0, 0.0)))
+                        .map(|_| c.night_light = Some(value.to_string()))
+                        .ok_or_else(|| format!("dòng {}: night-light phải là 'always', 'sun' hoặc dạng 19:00-06:00", n + 1))
+                }
                 _ if key.starts_with("mode.") => mode().map(|m| {
                     c.output_mode.insert(key["mode.".len()..].to_string(), m);
                 }),
@@ -304,7 +314,10 @@ mod tests {
         assert_eq!(c.terminal.as_deref(), Some("konsole --profile datnt"));
         assert_eq!(c.gaps, Some(2));
         assert!(!Config::parse("gaps = 99\n").1.is_empty(), "quá lớn thì báo");
-        assert_eq!(Config::parse("gaps = auto\n").0.gaps, None);
+        assert_eq!(Config::parse("gaps = auto\n").0.gaps, None);        assert_eq!(c.night_light, None);
+        assert_eq!(Config::parse("night-light = 19:00-06:00\n").0.night_light.as_deref(), Some("19:00-06:00"));
+        assert_eq!(Config::parse("night-light = sun\n").0.night_light.as_deref(), Some("sun"));
+        assert_eq!(Config::parse("night-light = tối\n").1.len(), 1, "sai dạng thì báo");
     }
 
     #[test]

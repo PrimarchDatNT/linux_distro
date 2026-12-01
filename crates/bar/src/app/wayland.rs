@@ -127,7 +127,9 @@ impl SeatHandler for Bar {
         &mut self.seat_state
     }
 
-    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        self.clip_attach(&seat);
+    }
 
     fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, capability: Capability) {
         if capability == Capability::Pointer && self.pointer.is_none() {
@@ -313,6 +315,21 @@ impl PointerHandler for Bar {
                     }
                 }
                 PointerEventKind::Release { button: BTN_LEFT, .. } => view.slider = None,
+                // Cuộn danh sách clipboard: một nấc bánh xe (hoặc chừng 15 đơn vị bàn di chuột) là một dòng.
+                PointerEventKind::Axis { vertical, .. } if self.ui.page == panel::Page::Clipboard => {
+                    self.clip_scroll_acc += axis_amount(vertical.value120, vertical.discrete, vertical.absolute) / 120.0;
+                    let rows = self.clip_scroll_acc.trunc();
+                    if rows != 0.0 {
+                        self.clip_scroll_acc -= rows;
+                        let len = self.clip.history.filter(&self.ui.clip_query).len();
+                        panel::clipboard::scroll(&mut self.ui, len, rows as i32);
+                        self.draw_panel();
+                        if let Some(view) = self.panel.as_ref() {
+                            self.ui.hover = panel::hit_test(&view.regions, x, y);
+                        }
+                        self.draw_panel();
+                    }
+                }
                 _ => {}
             }
         }

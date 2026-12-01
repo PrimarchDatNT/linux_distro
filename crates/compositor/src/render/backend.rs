@@ -20,6 +20,13 @@ pub trait Backend: Any {
     fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool;
     /// Ctrl+Alt+F1…F12: sang TTY khác (chỉ khi chạy trên phần cứng).
     fn change_vt(&mut self, vt: i32);
+    /// Đổi được màu màn hình (bảng gamma của card) cho Night Light không.
+    fn gamma_supported(&self) -> bool {
+        false
+    }
+    /// Night Light: nhân đỏ, xanh lá, xanh dương với các hệ số này (0–1, `[1, 1, 1]` là màu gốc)
+    /// trên mọi màn hình, kể cả màn hình cắm sau.
+    fn set_whitepoint(&mut self, _rgb: [f64; 3]) {}
 }
 
 /// Chưa có backend (lúc mới dựng `Comp`, trước khi mở màn hình): không làm gì.

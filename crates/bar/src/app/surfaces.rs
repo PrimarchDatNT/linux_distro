@@ -114,7 +114,8 @@ impl Bar {
             .as_ref()
             .filter(|(key, _)| self.ui.tray_key.as_ref() == Some(key))
             .map(|(_, items)| items.as_slice());
-        let drawn = panel::draw(&mut self.fonts, &self.system, &self.tray_items, menu, self.player.as_ref(), &self.ui, today, scale);
+        let extra = panel::Extra { clip: &self.clip.history, clip_available: self.clip.available(), night: &self.state.night_light };
+        let drawn = panel::draw(&mut self.fonts, &self.system, &self.tray_items, menu, self.player.as_ref(), &extra, &self.ui, today, scale);
         view.regions = drawn.regions;
         let height = drawn.height as u32;
         if height != view.height {

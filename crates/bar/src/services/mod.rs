@@ -4,6 +4,7 @@
 
 pub mod apps;
 pub mod art;
+pub mod clipboard;
 #[cfg(target_os = "linux")]
 pub mod dbus;
 #[cfg(target_os = "linux")]

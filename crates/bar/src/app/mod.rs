@@ -17,8 +17,11 @@
 //!   compositor chạy (lệnh IPC `Launch`), để nó là con của compositor như mọi app khác.
 //! - Màn hình tỉ lệ cao: compositor báo tỉ lệ lẻ qua wp_fractional_scale, vẽ ảnh đúng số pixel thật
 //!   rồi dùng viewport đặt cỡ logic. Không có hai giao thức đó thì dùng tỉ lệ nguyên.
+//! - Lịch sử clipboard (`clipboard.rs`, như Klipper): trình quản lý clipboard qua ext-data-control;
+//!   Super+V (compositor báo qua IPC) mở thẳng trang Clipboard của trung tâm điều khiển.
 
 mod apps_menu;
+mod clipboard;
 mod controls;
 mod media;
 mod surfaces;
@@ -192,6 +195,10 @@ struct Bar {
     tab_icon_px: u32,
     /// Tìm biểu tượng app: hình chính app cài trước, rồi Papirus (`IconFinder::for_apps`).
     tab_icon_finder: Option<IconFinder>,
+    /// Lịch sử clipboard.
+    clip: clipboard::Clip,
+    /// Phần lẻ của lần cuộn bàn di chuột trên danh sách clipboard.
+    clip_scroll_acc: f64,
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -230,6 +237,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (tray, tray_channel) = tray::spawn();
     let devices_channel = crate::services::devices::spawn();
     let (mpris, mpris_channel) = mpris::spawn();
+    let (clip_tx, clip_channel) = channel::channel();
+    let clip = clipboard::Clip::new(&globals, &qh, clip_tx);
 
     let all_apps = app_files::load_all();
     let mut bar = Bar {
@@ -285,7 +294,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         tab_icons: HashMap::new(),
         tab_icon_px: 0,
         tab_icon_finder: None,
+        clip,
+        clip_scroll_acc: 0.0,
     };
+    // Theo dõi clipboard của seat compositor đã báo (seat báo sau thì ở `new_seat`).
+    if let Some(seat) = bar.seat_state.seats().next() {
+        bar.clip_attach(&seat);
+    }
 
     if let Some(channel) = channel {
         event_loop
@@ -298,6 +313,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 channel::Event::Msg(FromCompositor::Key(press)) => bar.media_key(press),
                 channel::Event::Msg(FromCompositor::Toggle(t)) => match t.toggle {
                     ipc::BarSurface::Launcher => bar.toggle_launcher(),
+                    ipc::BarSurface::Clipboard => bar.toggle_clipboard(),
                 },
                 channel::Event::Closed => {}
             })
@@ -325,6 +341,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .insert_source(devices_channel, |event, _, bar| {
             if let channel::Event::Msg(launch) = event {
                 bar.run_command(launch.command, crate::model::devices::dolphin_ids());
+            }
+        })
+        .map_err(|e| e.error)?;
+    event_loop
+        .handle()
+        .insert_source(clip_channel, |event, _, bar| {
+            if let channel::Event::Msg(event) = event {
+                bar.clip_event(event);
             }
         })
         .map_err(|e| e.error)?;

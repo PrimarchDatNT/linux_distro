@@ -149,6 +149,8 @@ fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc:
         rates.join(" / ")
     );
     udev.screens.insert(crtc, Screen::new(output, global, drm));
+    // Night Light đang bật: màn hình mới cũng ngả vàng (bảng gamma mặc định của card là màu gốc).
+    udev.reapply_gamma(crtc);
     udev.schedule_render(crtc, Duration::ZERO);
 }
 

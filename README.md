@@ -120,6 +120,7 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 | `Super+kéo chuột trái` | Desktop 3: di chuyển cửa sổ (nắm ở đâu cũng được) |
 | `Super+kéo chuột phải` | Desktop 3: đổi cỡ từ góc/mép gần con trỏ nhất |
 | `Super+Shift+mũi tên` | Desktop 3: xếp cửa sổ nửa trái/phải, phóng to, ghép thành một phần tư, thôi xếp |
+| `Super+V` | Mở / đóng lịch sử clipboard (như KDE) |
 | `Super+L` | Khoá màn hình |
 | `Print` | Mở Spectacle (trình chụp màn hình của KDE) |
 | `Shift+Print` / `Super+Print` | Chụp cả màn hình / cửa sổ đang chọn |
@@ -223,6 +224,8 @@ terminal. Tìm mờ dùng thư viện nucleo-matcher (cách chấm điểm của
 - ô Wi-Fi và Bluetooth: bấm vòng tròn để bật/tắt, bấm phần còn lại để mở danh sách. Trang Wi-Fi:
   bấm mạng để kết nối (mạng có khoá thì gõ mật khẩu ngay dưới, Enter), bấm mạng đang dùng để ngắt.
   Trang Bluetooth: kính lúp để tìm, bấm thiết bị để kết nối/ngắt, thiết bị mới thì ghép đôi;
+- ô Night Light (vòng tròn để bật/tắt, phần còn lại mở trang của nó) và ô Clipboard (mở lịch sử
+  clipboard), xem hai mục bên dưới;
 - thanh trượt âm lượng (bấm biểu tượng loa để tắt tiếng) và độ sáng màn hình; tình trạng pin;
 - ô "đang phát" khi có trình phát nhạc mở: ảnh bìa, tên bài, ca sĩ · app, nút bài trước / phát-dừng /
   bài sau (trình phát nào thì xem mục Phím phát nhạc bên dưới);
@@ -283,6 +286,34 @@ khác đang phát; không ai phát thì giữ trình vừa dùng. Giữ phím tu
 tiếp không nhảy liền nhiều bài. Ảnh bìa: ảnh trong máy (`file://`, Firefox, Chromium, mpv) đọc thẳng,
 ảnh trên mạng (`https://`, Spotify) tải bằng `curl`; đọc được PNG và JPEG.
 
+**Lịch sử clipboard** (như Klipper của KDE). `Super+V` hoặc ô Clipboard trong trung tâm điều khiển:
+20 thứ chép gần nhất (chữ, ảnh PNG), mới nhất trên cùng, có dấu ✓ là thứ đang trong clipboard.
+
+- gõ để tìm (không cần dấu: "tieng" ra "tiếng"), mũi tên lên xuống để chọn, `Enter` hoặc bấm vào
+  một mục để đặt lại nó vào clipboard (rồi `Ctrl+V` trong app), `Delete` hoặc nút × để xoá một mục,
+  "Clear history" (bấm hai lần) để xoá hết; `Esc` xoá chữ đang tìm, bấm lần nữa để đóng;
+- app vừa chép rồi đóng vẫn dán được: clipboard trống thì bar đặt lại thứ mới nhất (Klipper cũng
+  vậy). Đăng nhập lại, clipboard có sẵn thứ chép cuối của lần trước;
+- thứ chép từ trình quản lý mật khẩu (KeePassXC… đánh dấu bằng `x-kde-passwordManagerHint`) không
+  bao giờ được lưu; chữ dài quá 512 KB, ảnh quá 24 MB cũng không lưu;
+- lưu ở `~/.local/state/linux-distro/clipboard/` (chỉ chủ máy đọc được), xoá thư mục này là mất hết.
+
+Compositor có giao thức data-control (ext và wlr), nên `wl-copy`, `wl-paste`, cliphist… dùng được;
+và có vùng chọn để dán bằng nút giữa chuột (primary selection) như KDE.
+
+**Night Light** (như KDE). Ban đêm màn hình ngả vàng cho đỡ chói. Ô Night Light trong trung tâm điều
+khiển để bật/tắt (màu chuyển dần trong hơn một giây); trang của nó có thanh trượt nhiệt độ màu (1000 K
+vàng đậm tới 6500 K không đổi màu, mặc định 4500 K) và lịch đang dùng.
+
+- Lịch lấy từ Night Light của KDE (System Settings, file `~/.config/kwinrc`): luôn bật, giờ cố định,
+  hoặc từ lúc mặt trời lặn tới lúc mọc ở vị trí KDE đã biết; lúc chuyển giữa ngày và đêm màu đổi dần
+  trong 30 phút (hoặc thời gian đặt trong KDE). Chưa từng đặt trong KDE thì bật lên là ngả vàng luôn.
+  Đặt lịch riêng cho phiên này bằng dòng `night-light = …` trong file cấu hình (bên dưới).
+- Bật/tắt và nhiệt độ chọn ở đây được nhớ (`~/.local/state/linux-distro/night-light`), không đổi
+  thiết lập của KDE.
+- Đổi màu bằng bảng gamma của card màn hình (như KDE), nên ảnh chụp màn hình không bị ngả vàng. Chỉ
+  có khi chạy thẳng trên phần cứng; chuyển sang TTY khác hay thoát phiên thì màu trở lại như cũ.
+
 **Cấu hình** (không bắt buộc), file `~/.config/linux-distro/config`, đọc lúc vào phiên:
 
 ```text
@@ -296,6 +327,8 @@ gaps = 4                 # khe giữa các ô ở Desktop 2 (px); mặc định 
 mode = auto              # chế độ màn hình; "auto" (mặc định) = độ phân giải màn hình đề nghị, tần số
                          # quét cao nhất; "preferred" = đúng chế độ màn hình đề nghị (thường 60 Hz)
 mode.HDMI-A-1 = 2560x1440@75   # riêng một màn hình: độ phân giải, tần số (Hz) gần nhất; bỏ "@…" = cao nhất
+night-light = 19:00-06:00      # lịch Night Light: "always" (luôn bật), "sun" (mặt trời lặn tới mọc, cần
+                               # vị trí trong Night Light của KDE) hoặc giờ; mặc định theo KDE
 ```
 
 **Tần số quét.** Nhiều màn hình 75/100/144 Hz vẫn đề nghị chế độ 60 Hz, nên compositor tự chọn tần
@@ -325,7 +358,9 @@ hình đầu; chưa tự khoá trước khi máy ngủ (gập máy); chưa có c
 thích khi rê chuột lên biểu tượng, chưa vẽ biểu tượng nhỏ cạnh mục menu, không hỗ trợ khay kiểu X11
 cũ (XEmbed). Phím bàn phím: chưa có đèn bàn phím; chỉnh độ sáng một màn hình (đèn nền laptop), chưa
 chỉnh màn hình rời qua DDC. Ô "đang phát": chưa có thanh thời gian (đang ở phút nào, kéo để tua),
-chưa bấm vào để mở cửa sổ trình phát.
+chưa bấm vào để mở cửa sổ trình phát. Lịch sử clipboard: chỉ giữ chữ và ảnh PNG (chữ có định dạng
+dán lại thành chữ thường), không lưu vùng chọn để dán bằng nút giữa chuột. Night Light: chưa tự dò
+vị trí (dùng vị trí KDE đã lưu), chưa chỉnh lịch ngay trong trung tâm điều khiển.
 
 ## Compositor
 
@@ -393,6 +428,12 @@ code của niri.
 - Khoá màn hình qua ext-session-lock: chỉ báo "đã khoá" khi mọi màn hình đã hiện khung che kín; chỉ
   chương trình đang giữ khoá mới mở được (chương trình khác xin mở hộ hoặc xin hiện màn khoá giả thì
   bị ngắt kết nối); tự khoá khi không dùng máy, tôn trọng idle-inhibit.
+- Clipboard: data-device, primary selection (dán bằng nút giữa chuột), ext-data-control và
+  wlr-data-control cho trình quản lý clipboard. App giữ clipboard thoát thì báo ngay cho mọi bên là
+  clipboard trống (Smithay chỉ biết khi focus đổi), để thanh bar đặt lại thứ mới nhất.
+- Night Light: bảng gamma của card cho mọi màn hình (`state/night.rs`, luật ở
+  `domain/night_light.rs`: lịch, giờ mặt trời mọc/lặn, màu theo nhiệt độ), đặt lại khi cắm màn
+  hình hay quay lại từ TTY khác, trả màu gốc khi nhường màn hình.
 
 Chạy trên Linux (cần một phiên desktop đồ hoạ, và một terminal Wayland như foot hoặc alacritty):
 

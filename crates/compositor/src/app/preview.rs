@@ -2,7 +2,7 @@
 
 /// Ảnh xem trước các trạng thái của thanh tiêu đề, xếp chồng (chỉ để xem trên máy phát triển).
 pub fn titlebar(path: &str, scale: f32) {
-    use crate::titlebar::{self, Button, Spec};
+    use crate::ui::titlebar::{self, Button, Spec};
     let mut fonts = titlebar::Fonts::load();
     let spec = |title: &str, focused, maximized, hover| Spec {
         title: title.into(),

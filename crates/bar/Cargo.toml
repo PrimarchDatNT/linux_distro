@@ -22,6 +22,10 @@ zvariant.workspace = true
 jpeg-decoder = { version = "0.3", default-features = false }
 # Tìm mờ trong menu ứng dụng: cách chấm điểm của fzf (của trình soạn thảo Helix).
 nucleo-matcher = "0.3"
+# Lịch sử clipboard lưu xuống đĩa (history.json).
+serde_json = "1.0.145"
+# Đọc / ghi pipe của clipboard có giới hạn thời gian (poll, fcntl).
+libc.workspace = true
 
 
 [target.'cfg(target_os = "linux")'.dependencies]
