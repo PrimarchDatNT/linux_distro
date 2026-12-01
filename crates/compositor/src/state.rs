@@ -414,6 +414,8 @@ impl Comp {
         }
 
         let focused = self.desks.focused();
+        // Bấm chọn cửa sổ, chuyển tab, đổi desktop…: cửa sổ đang chọn thành cửa sổ dùng gần nhất.
+        self.desks.note_focus();
         // Đặt theo thứ tự trả về (Desktop 3: dưới cùng trước), mỗi lần đặt là đưa lên trên cùng.
         for (id, rect) in visible {
             let Some(w) = self.desks.window(id).cloned() else { continue };

@@ -3,6 +3,7 @@
 //! - [`Tabs`]: Desktop 1. Mọi cửa sổ toàn màn hình, mỗi lúc chỉ hiện một cửa sổ, chuyển qua lại như tab.
 //! - [`TileTree`]: Desktop 2. Một vùng cố định tự chia ô cho cửa sổ mới, kéo khe giữa hai ô để đổi tỉ lệ.
 //! - [`Floating`]: Desktop 3. Cửa sổ tự do, kéo thả chồng lên nhau như KDE.
+//! - [`Switcher`]: Alt+Tab, chuyển sang cửa sổ dùng gần nhất trên desktop đang xem.
 //!
 //! Crate này không phụ thuộc thư viện giao diện hay compositor nào. Shell dùng nó để vẽ
 //! bản xem trước; sau này compositor (bản fork niri) có thể dùng chính nó để xếp cửa sổ thật.
@@ -10,7 +11,9 @@
 use std::collections::HashMap;
 
 mod floating;
+mod switcher;
 pub use floating::{Anchor, Floating, Geo, Placed, Snap};
+pub use switcher::Switcher;
 
 pub type WinId = u64;
 pub type NodeId = u64;

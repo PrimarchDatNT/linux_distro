@@ -33,6 +33,8 @@ pub enum Action {
     /// Desktop 3: xếp cửa sổ đang chọn vào nửa / một phần tư màn hình, phóng to, thôi xếp.
     Snap(Direction),
     Arrow(Direction),
+    /// Alt+Tab (`1`) / Alt+Shift+Tab (`-1`): cửa sổ dùng gần nhất trên desktop đang xem.
+    Switch(isize),
     Equalize,
     TogglePolicy,
     /// Khoá màn hình.
@@ -65,6 +67,9 @@ pub enum Action {
 /// | `L` | Khoá màn hình |
 /// | `Ctrl+=` `Ctrl+-` `Ctrl+0` | Phóng to / thu nhỏ / về tỉ lệ mặc định (màn hình có con trỏ) |
 /// | `Shift+E` | Thoát compositor |
+///
+/// `Alt+Tab` chuyển sang cửa sổ dùng gần nhất trên desktop đang xem (cả khi phím chính là Super;
+/// khi đó `Super+Tab` cũng được). Giữ Alt bấm Tab tiếp để lùi xa hơn, thêm Shift để đi ngược lại.
 ///
 /// `Ctrl+Alt+T` mở terminal, không cần phím chính. Phím âm lượng / độ sáng trên bàn phím không cần
 /// phím chính và chạy cả khi khoá màn hình: xem media.rs.
@@ -247,6 +252,7 @@ impl Comp {
                 }
             }
             Action::Arrow(dir) => self.desks.arrow(dir, out),
+            Action::Switch(step) => self.desks.switch(step),
             Action::Equalize => self.desks.tree.equalize(),
             Action::TogglePolicy => {
                 self.desks.policy = match self.desks.policy {
@@ -345,6 +351,14 @@ impl Comp {
                         } else if is_super && std::mem::take(&mut state.super_alone) && !locked {
                             state.launcher_request = true;
                         }
+                        let held = match mod_key {
+                            Mod::Alt => mods.alt,
+                            Mod::Super => mods.logo,
+                        };
+                        // Đã thả Alt (và phím chính) sau Alt+Tab: chốt cửa sổ vừa chọn.
+                        if state.desks.switching() && !mods.alt && !held {
+                            state.desks.finish_switch();
+                        }
                         if !pressed {
                             return FilterResult::Forward;
                         }
@@ -371,10 +385,13 @@ impl Comp {
                         if mods.ctrl && mods.alt && !mods.shift && latin == Some(keysyms::KEY_t) {
                             return FilterResult::Intercept(Action::Terminal);
                         }
-                        let held = match mod_key {
-                            Mod::Alt => mods.alt,
-                            Mod::Super => mods.logo,
-                        };
+                        // Alt+Tab như mọi desktop khác, dù phím chính là Alt hay Super.
+                        if (mods.alt || held)
+                            && !mods.ctrl
+                            && matches!(latin, Some(keysyms::KEY_Tab | keysyms::KEY_ISO_Left_Tab))
+                        {
+                            return FilterResult::Intercept(Action::Switch(if mods.shift { -1 } else { 1 }));
+                        }
                         if !held {
                             return FilterResult::Forward;
                         }

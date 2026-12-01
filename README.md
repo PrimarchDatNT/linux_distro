@@ -83,6 +83,7 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 | `Super+Shift+1` / `2` / `3` | Chuyển cửa sổ đang chọn sang Desktop 1 / 2 / 3 |
 | `Super+M` | Chuyển cửa sổ sang desktop kế tiếp (1 → 2 → 3 → 1) |
 | `Super+W` | Đóng cửa sổ |
+| `Alt+Tab` | Về cửa sổ vừa dùng trước đó trên desktop đang xem; giữ Alt bấm Tab tiếp để lùi xa hơn, `Alt+Shift+Tab` đi ngược lại |
 | `Super+mũi tên` | Chuyển tab (Desktop 1), chuyển ô (Desktop 2), cửa sổ trước/sau (Desktop 3) |
 | `Super+kéo chuột trái` | Desktop 3: di chuyển cửa sổ (nắm ở đâu cũng được) |
 | `Super+kéo chuột phải` | Desktop 3: đổi cỡ từ góc/mép gần con trỏ nhất |
@@ -281,7 +282,8 @@ bấm `+` để mở terminal.
 Phím tắt (giữ phím chính): `1`/`2`/`3` chuyển desktop, `Shift+1/2/3` chuyển cửa sổ sang desktop
 đó, `Enter` mở terminal, `W`/`Q` đóng cửa sổ, `M` chuyển cửa sổ sang desktop kế tiếp, kéo chuột
 trái/phải để di chuyển/đổi cỡ cửa sổ ở Desktop 3, mũi tên chuyển tab hoặc chuyển ô, `R` chia đều, `P` đổi kiểu
-chia, `L` khoá màn hình, `Ctrl+=`/`Ctrl+-`/`Ctrl+0` đổi tỉ lệ, `Shift+E` thoát.
+chia, `L` khoá màn hình, `Ctrl+=`/`Ctrl+-`/`Ctrl+0` đổi tỉ lệ, `Shift+E` thoát. `Alt+Tab` (phím
+chính là Alt hay Super đều được) chọn cửa sổ dùng gần nhất trên desktop đang xem.
 
 Kiểm tra biên dịch cho Linux ngay trên Mac:
 

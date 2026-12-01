@@ -94,6 +94,10 @@ fn code(name: &str) -> Option<(u32, bool)> {
         "XF86MonBrightnessUp" => 225,
         "XF86AudioMicMute" => 248,
         "Super_L" => 125,
+        // Để giữ phím bổ trợ bằng keydown/keyup, ví dụ giữ Alt bấm Tab nhiều lần.
+        "Alt_L" => 56,
+        "Shift_L" => 42,
+        "Control_L" => 29,
         "XF86AudioNext" => 163,
         "XF86AudioPlay" => 164,
         "XF86AudioPrev" => 165,

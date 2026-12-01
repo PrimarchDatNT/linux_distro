@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use layout::{Direction, Floating, Geo, Policy, Rect, Tabs, TileTree, WinId};
+use layout::{Direction, Floating, Geo, Policy, Rect, Switcher, Tabs, TileTree, WinId};
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Rectangle};
@@ -57,6 +57,8 @@ pub struct Desks {
     pub tree: TileTree,
     pub floating: Floating,
     pub policy: Policy,
+    /// Thứ tự cửa sổ dùng gần nhất, cho Alt+Tab.
+    switcher: Switcher,
     windows: HashMap<WinId, Window>,
     /// Vị trí đã giao cho từng cửa sổ đang hiện, để đặt lại khi app đổi viền của nó.
     targets: HashMap<WinId, Rectangle32>,
@@ -71,6 +73,7 @@ impl Desks {
             tree: TileTree::default(),
             floating: Floating::new(),
             policy: Policy::Smart,
+            switcher: Switcher::new(),
             windows: HashMap::new(),
             targets: HashMap::new(),
             next: 1,
@@ -133,6 +136,7 @@ impl Desks {
     pub fn remove(&mut self, id: WinId) -> Option<Window> {
         self.take(id);
         self.floating.forget(id);
+        self.switcher.forget(id);
         self.targets.remove(&id);
         self.windows.remove(&id)
     }
@@ -202,6 +206,37 @@ impl Desks {
             }
             (Desk::Three, Direction::Left | Direction::Up) => self.floating.cycle(-1),
             (Desk::Three, Direction::Right | Direction::Down) => self.floating.cycle(1),
+        }
+    }
+
+    /// Alt+Tab (`step = 1`) / Alt+Shift+Tab (`-1`): chọn cửa sổ dùng gần nhất trên desktop đang
+    /// xem. Giữ Alt bấm tiếp thì lùi về cửa sổ dùng lâu hơn (xem `layout::Switcher`).
+    pub fn switch(&mut self, step: isize) {
+        let wins = match self.desk {
+            Desk::One => self.tabs.list().to_vec(),
+            Desk::Two => self.tree.windows(),
+            Desk::Three => self.floating.list(),
+        };
+        if let Some(id) = self.switcher.step(&wins, self.focused(), step) {
+            self.focus(id);
+        }
+    }
+
+    /// Đang giữ Alt sau khi bấm Alt+Tab.
+    pub fn switching(&self) -> bool {
+        self.switcher.is_running()
+    }
+
+    /// Thả Alt sau Alt+Tab: cửa sổ đang chọn thành cửa sổ dùng gần nhất.
+    pub fn finish_switch(&mut self) {
+        let focused = self.focused();
+        self.switcher.finish(focused);
+    }
+
+    /// Ghi lại cửa sổ đang chọn là cửa sổ dùng gần nhất (gọi mỗi lần xếp lại cửa sổ).
+    pub fn note_focus(&mut self) {
+        if let Some(id) = self.focused() {
+            self.switcher.focused(id);
         }
     }
 
