@@ -32,17 +32,17 @@ use smithay::output::{Mode as WlMode, Output, PhysicalProperties, Scale as Outpu
 use smithay::reexports::calloop::{Dispatcher, EventLoop, RegistrationToken};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::drm::Device as _;
-use smithay::reexports::drm::control::{ModeTypeFlags, connector, crtc};
+use smithay::reexports::drm::control::{ModeFlags, ModeTypeFlags, connector, crtc};
 use smithay::reexports::input::Libinput;
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::utils::{DeviceFd, IsAlive, Logical, Point, Rectangle, Scale, Size, Transform};
 use smithay::wayland::compositor::with_states;
-use smithay::wayland::dmabuf::DmabufState;
+use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState};
 use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
 
 use crate::LoopData;
-use crate::config::guess_scale;
+use crate::config::{ModeChoice, ModeInfo, guess_scale, pick_mode};
 use crate::cursor::Cursor;
 use crate::render::{CLEAR, OutputElement, scene_elements};
 use crate::state::{Comp, CursorShape};
@@ -148,8 +148,16 @@ pub fn init_udev(event_loop: &mut EventLoop<'static, LoopData>, data: &mut LoopD
 
     // App vẽ bằng CPU (wl_shm) và bằng GPU (dmabuf) đều được.
     data.state.shm_state.update_formats(renderer.shm_formats());
+    // Báo kèm GPU chính (linux-dmabuf v4+, "default feedback"): Xwayland cần biết GPU nào để vẽ
+    // bằng GPU (glamor); thiếu thì mọi app X11 (JetBrains Toolbox…) vẽ bằng CPU, cuộn rất giật.
     let mut dmabuf_state = DmabufState::new();
-    let dmabuf_global = dmabuf_state.create_global::<Comp>(&data.display_handle, renderer.dmabuf_formats());
+    let dmabuf_global = match DmabufFeedbackBuilder::new(render_node.dev_id(), renderer.dmabuf_formats()).build() {
+        Ok(feedback) => dmabuf_state.create_global_with_default_feedback::<Comp>(&data.display_handle, &feedback),
+        Err(e) => {
+            eprintln!("Không dựng được dmabuf feedback ({e}), app X11 sẽ vẽ bằng CPU.");
+            dmabuf_state.create_global::<Comp>(&data.display_handle, renderer.dmabuf_formats())
+        }
+    };
     data.state.dmabuf = Some((dmabuf_state, dmabuf_global));
 
     let allocator = GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT);
@@ -260,12 +268,31 @@ impl Comp {
     fn connector_connected(&mut self, connector: connector::Info, crtc: crtc::Handle) {
         let name = format!("{}-{}", connector.interface().as_str(), connector.interface_id());
         let modes = connector.modes();
-        let Some(mode) = modes.iter().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).or(modes.first()).copied()
-        else {
+        let infos: Vec<ModeInfo> = modes
+            .iter()
+            .map(|m| ModeInfo {
+                width: m.size().0,
+                height: m.size().1,
+                refresh: WlMode::from(*m).refresh,
+                preferred: m.mode_type().contains(ModeTypeFlags::PREFERRED),
+                interlaced: m.flags().contains(ModeFlags::INTERLACE),
+            })
+            .collect();
+        let choice = self.config.mode_for(&name);
+        let picked = pick_mode(&infos, choice).or_else(|| {
+            eprintln!("Màn hình {name} không có chế độ {choice:?} đặt trong cấu hình, dùng chế độ tự chọn.");
+            pick_mode(&infos, ModeChoice::Auto)
+        });
+        let Some(preferred) = pick_mode(&infos, ModeChoice::Preferred) else {
             eprintln!("Màn hình {name} không báo chế độ hiển thị nào, bỏ qua.");
             return;
         };
-        let wl_mode = WlMode::from(mode);
+        // Thử chế độ đã chọn trước; card không dựng được thì lùi về chế độ màn hình đề nghị.
+        let mut attempts = vec![picked.unwrap_or(preferred)];
+        if attempts[0] != preferred {
+            attempts.push(preferred);
+        }
+        let wl_mode = WlMode::from(modes[attempts[0]]);
         let (phys_w, phys_h) = connector.size().unwrap_or((0, 0));
         let output = Output::new(
             name.clone(),
@@ -283,7 +310,7 @@ impl Comp {
         let scale = crate::config::normalize_scale(self.preferred_scale(&output));
         // Màn hình mới đặt bên phải các màn hình đã có (outputs_changed xếp lại theo cỡ logic).
         let x = self.space.outputs().fold(0, |acc, o| acc + self.space.output_geometry(o).map_or(0, |g| g.size.w));
-        output.set_preferred(wl_mode);
+        output.set_preferred(WlMode::from(modes[preferred]));
         output.change_current_state(
             Some(wl_mode),
             Some(Transform::Normal),
@@ -304,28 +331,46 @@ impl Comp {
                 p.overlay.clear();
             }
         }
-        let drm = match udev.manager.initialize_output::<_, OutputElement>(
-            crtc,
-            mode,
-            &[connector.handle()],
-            &output,
-            planes,
-            &mut udev.renderer,
-            &DrmOutputRenderElements::default(),
-        ) {
-            Ok(drm) => drm,
-            Err(e) => {
-                eprintln!("Không dựng được màn hình {name}: {e}");
-                self.space.unmap_output(&output);
-                self.display_handle.remove_global::<Comp>(global);
-                return;
+        let hz = |m: &WlMode| format!("{}×{} @ {:.2} Hz", m.size.w, m.size.h, m.refresh as f64 / 1000.0);
+        let mut drm = None;
+        for &i in &attempts {
+            let mode = modes[i];
+            let wl_mode = WlMode::from(mode);
+            output.change_current_state(Some(wl_mode), None, None, None);
+            match udev.manager.initialize_output::<_, OutputElement>(
+                crtc,
+                mode,
+                &[connector.handle()],
+                &output,
+                planes.clone(),
+                &mut udev.renderer,
+                &DrmOutputRenderElements::default(),
+            ) {
+                Ok(d) => {
+                    drm = Some((d, wl_mode));
+                    break;
+                }
+                Err(e) => eprintln!("Không dựng được màn hình {name} ở {}: {e}", hz(&wl_mode)),
             }
+        }
+        let Some((drm, wl_mode)) = drm else {
+            self.space.unmap_output(&output);
+            self.display_handle.remove_global::<Comp>(global);
+            return;
         };
+        // Các tần số có ở cùng độ phân giải, để biết đặt gì cho `mode = …` trong cấu hình.
+        let mut rates: Vec<i32> = infos
+            .iter()
+            .filter(|m| (m.width as i32, m.height as i32) == (wl_mode.size.w, wl_mode.size.h) && !m.interlaced)
+            .map(|m| m.refresh)
+            .collect();
+        rates.sort_unstable_by(|a, b| b.cmp(a));
+        rates.dedup();
+        let rates: Vec<String> = rates.iter().map(|r| format!("{:.2}", *r as f64 / 1000.0)).collect();
         eprintln!(
-            "Màn hình {name}: {}×{} @ {} Hz, {phys_w}×{phys_h} mm, tỉ lệ {scale} (tự đoán {guess})",
-            wl_mode.size.w,
-            wl_mode.size.h,
-            wl_mode.refresh / 1000
+            "Màn hình {name}: {}, {phys_w}×{phys_h} mm, tỉ lệ {scale} (tự đoán {guess}); chế độ {choice:?}, có {} Hz",
+            hz(&wl_mode),
+            rates.join(" / ")
         );
         udev.screens.insert(crtc, Screen::new(output, global, drm));
         self.schedule_render(crtc, Duration::ZERO);

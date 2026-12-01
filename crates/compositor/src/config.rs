@@ -8,6 +8,8 @@
 //! lock-command = swaylock  # dùng chương trình khoá khác thay cho linux-distro-lock
 //! terminal = konsole       # terminal mở bằng Super+Enter / Ctrl+Alt+T, có thể kèm tham số
 //! gaps = 4                 # khe giữa các ô ở Desktop 2 (px); mặc định tự chọn theo cỡ màn hình
+//! mode = auto              # chế độ màn hình; "auto" (mặc định) = độ phân giải ưu tiên, tần số cao nhất
+//! mode.HDMI-A-1 = 2560x1440@75   # riêng một màn hình; "preferred" = đúng chế độ màn hình đề nghị
 //! ```
 //!
 //! Module này không phụ thuộc Smithay nên test chạy được trên mọi máy (`cargo test -p compositor`).
@@ -37,11 +39,88 @@ pub struct Config {
     pub terminal: Option<String>,
     /// Khe giữa các ô (và lề ngoài) ở Desktop 2, pixel logic; `None` = tự chọn theo màn hình.
     pub gaps: Option<u32>,
+    /// Chế độ hiển thị cho mọi màn hình.
+    pub mode: ModeChoice,
+    /// Chế độ riêng theo tên màn hình, ưu tiên hơn `mode`.
+    pub output_mode: HashMap<String, ModeChoice>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { scale: None, output_scale: HashMap::new(), lock_after_secs: 10 * 60, lock_command: None, terminal: None, gaps: None }
+        Self {
+            scale: None,
+            output_scale: HashMap::new(),
+            lock_after_secs: 10 * 60,
+            lock_command: None,
+            terminal: None,
+            gaps: None,
+            mode: ModeChoice::Auto,
+            output_mode: HashMap::new(),
+        }
+    }
+}
+
+/// Chế độ hiển thị (độ phân giải, tần số quét) muốn dùng cho một màn hình.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ModeChoice {
+    /// Độ phân giải màn hình đề nghị, ở tần số quét cao nhất màn hình có (mặc định). Nhiều màn
+    /// hình 75/100/144 Hz vẫn đề nghị 60 Hz; KDE, GNOME cũng phải chọn tay mới lên tần số cao.
+    Auto,
+    /// Đúng chế độ màn hình đề nghị (cờ PREFERRED trong EDID), thường là 60 Hz.
+    Preferred,
+    /// Độ phân giải cho trước; tần số gần nhất với số Hz cho trước, không ghi thì cao nhất.
+    Exact { width: u16, height: u16, refresh_hz: Option<f64> },
+}
+
+impl ModeChoice {
+    /// Đọc `auto`, `preferred`, `2560x1440` hoặc `2560x1440@100`.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "auto" => return Some(Self::Auto),
+            "preferred" => return Some(Self::Preferred),
+            _ => {}
+        }
+        let (size, refresh) = match value.split_once('@') {
+            Some((size, hz)) => (size, Some(hz.trim().parse::<f64>().ok().filter(|hz| *hz > 0.0)?)),
+            None => (value, None),
+        };
+        let (w, h) = size.trim().split_once(['x', 'X', '×'])?;
+        let (width, height) = (w.trim().parse::<u16>().ok()?, h.trim().parse::<u16>().ok()?);
+        (width > 0 && height > 0).then_some(Self::Exact { width, height, refresh_hz: refresh })
+    }
+}
+
+/// Những gì cần biết về một chế độ màn hình báo để chọn (không phụ thuộc DRM, để test được).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModeInfo {
+    pub width: u16,
+    pub height: u16,
+    /// Tần số quét, mHz (như `smithay::output::Mode::refresh`).
+    pub refresh: i32,
+    /// Màn hình đề nghị chế độ này.
+    pub preferred: bool,
+    /// Quét xen kẽ (TV cũ): không tự chọn, chỉ dùng khi không còn cách nào khác.
+    pub interlaced: bool,
+}
+
+/// Chọn chế độ trong danh sách màn hình báo; trả về vị trí trong `modes`. `None` khi danh sách
+/// rỗng, hoặc `Exact` mà màn hình không có độ phân giải đó (người gọi quay về `Auto`).
+pub fn pick_mode(modes: &[ModeInfo], choice: ModeChoice) -> Option<usize> {
+    let preferred = modes.iter().position(|m| m.preferred).or((!modes.is_empty()).then_some(0))?;
+    let (width, height, target) = match choice {
+        ModeChoice::Preferred => return Some(preferred),
+        ModeChoice::Auto => (modes[preferred].width, modes[preferred].height, None),
+        ModeChoice::Exact { width, height, refresh_hz } => (width, height, refresh_hz.map(|hz| (hz * 1000.0).round() as i64)),
+    };
+    let same_size = |m: &&ModeInfo| m.width == width && m.height == height;
+    // Bỏ chế độ xen kẽ nếu cùng độ phân giải còn chế độ quét liền.
+    let progressive = modes.iter().filter(same_size).any(|m| !m.interlaced);
+    let candidates = modes.iter().enumerate().filter(|(_, m)| same_size(m) && (!progressive || !m.interlaced));
+    match target {
+        // Gần tần số muốn nhất; bằng nhau thì lấy chế độ đề nghị, rồi chế độ đứng trước.
+        Some(t) => candidates.min_by_key(|(i, m)| ((m.refresh as i64 - t).abs(), !m.preferred, *i)).map(|(i, _)| i),
+        // Tần số cao nhất; bằng nhau thì lấy chế độ đề nghị, rồi chế độ đứng trước.
+        None => candidates.max_by_key(|(i, m)| (m.refresh, m.preferred, std::cmp::Reverse(*i))).map(|(i, _)| i),
     }
 }
 
@@ -88,6 +167,11 @@ impl Config {
                     .map(|s| Some(normalize_scale(s)))
                     .ok_or_else(|| format!("dòng {}: tỉ lệ phải là 'auto' hoặc một số từ {MIN_SCALE} tới {MAX_SCALE}", n + 1)),
             };
+            let mode = || {
+                ModeChoice::parse(value).ok_or_else(|| {
+                    format!("dòng {}: chế độ phải là 'auto', 'preferred' hoặc dạng 2560x1440 / 2560x1440@100", n + 1)
+                })
+            };
             let result = match key {
                 "scale" => scale().map(|s| c.scale = s),
                 _ if key.starts_with("scale.") => scale().map(|s| {
@@ -123,6 +207,10 @@ impl Config {
                         .map(|g| c.gaps = Some(g))
                         .ok_or_else(|| format!("dòng {}: gaps phải là 'auto' hoặc số pixel từ 0 tới {MAX_GAP}", n + 1)),
                 },
+                "mode" => mode().map(|m| c.mode = m),
+                _ if key.starts_with("mode.") => mode().map(|m| {
+                    c.output_mode.insert(key["mode.".len()..].to_string(), m);
+                }),
                 _ => Err(format!("dòng {}: không hiểu khoá '{key}'", n + 1)),
             };
             if let Err(w) = result {
@@ -135,6 +223,11 @@ impl Config {
     /// Tỉ lệ người dùng đặt cho màn hình `output`, nếu có.
     pub fn scale_for(&self, output: &str) -> Option<f64> {
         self.output_scale.get(output).copied().or(self.scale)
+    }
+
+    /// Chế độ hiển thị muốn dùng cho màn hình `output`.
+    pub fn mode_for(&self, output: &str) -> ModeChoice {
+        self.output_mode.get(output).copied().unwrap_or(self.mode)
     }
 }
 
@@ -216,6 +309,57 @@ mod tests {
         assert_eq!(c.gaps, Some(2));
         assert!(!Config::parse("gaps = 99\n").1.is_empty(), "quá lớn thì báo");
         assert_eq!(Config::parse("gaps = auto\n").0.gaps, None);
+    }
+
+    #[test]
+    fn parse_modes() {
+        let (c, warnings) = Config::parse("mode = preferred\nmode.HDMI-A-1 = 2560x1440@100\nmode.DP-1 = 1920x1080\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(c.mode_for("eDP-1"), ModeChoice::Preferred);
+        assert_eq!(c.mode_for("HDMI-A-1"), ModeChoice::Exact { width: 2560, height: 1440, refresh_hz: Some(100.0) });
+        assert_eq!(c.mode_for("DP-1"), ModeChoice::Exact { width: 1920, height: 1080, refresh_hz: None });
+        assert_eq!(Config::default().mode_for("HDMI-A-1"), ModeChoice::Auto);
+        assert_eq!(ModeChoice::parse("2560×1440 @ 59.95"), Some(ModeChoice::Exact { width: 2560, height: 1440, refresh_hz: Some(59.95) }));
+        for bad in ["mode = 2560", "mode = 0x1440", "mode = 2560x1440@", "mode = 2560x1440@-5", "mode = max"] {
+            assert_eq!(Config::parse(bad).1.len(), 1, "{bad}");
+        }
+    }
+
+    fn m(width: u16, height: u16, refresh: i32, preferred: bool) -> ModeInfo {
+        ModeInfo { width, height, refresh, preferred, interlaced: false }
+    }
+
+    #[test]
+    fn picks_highest_refresh_at_preferred_size() {
+        // ViewSonic VA2708-QHD: đề nghị 2560×1440 @ 59,95 Hz, có cả 100 Hz và 75 Hz.
+        let modes = [
+            m(2560, 1440, 59_951, true),
+            m(2560, 1440, 100_000, false),
+            m(2560, 1440, 74_968, false),
+            m(1920, 1080, 120_000, false),
+            m(1920, 1080, 60_000, false),
+        ];
+        assert_eq!(pick_mode(&modes, ModeChoice::Auto), Some(1), "100 Hz, không nhảy sang 1080p 120 Hz");
+        assert_eq!(pick_mode(&modes, ModeChoice::Preferred), Some(0));
+        let exact = |w, h, hz| ModeChoice::Exact { width: w, height: h, refresh_hz: hz };
+        assert_eq!(pick_mode(&modes, exact(2560, 1440, Some(75.0))), Some(2));
+        assert_eq!(pick_mode(&modes, exact(2560, 1440, Some(60.0))), Some(0));
+        assert_eq!(pick_mode(&modes, exact(2560, 1440, Some(144.0))), Some(1), "không có thì lấy gần nhất");
+        assert_eq!(pick_mode(&modes, exact(1920, 1080, None)), Some(3));
+        assert_eq!(pick_mode(&modes, exact(3840, 2160, None)), None, "không có độ phân giải đó");
+        assert_eq!(pick_mode(&[], ModeChoice::Auto), None);
+    }
+
+    #[test]
+    fn pick_mode_edge_cases() {
+        // Không chế độ nào có cờ đề nghị: lấy độ phân giải của chế độ đầu tiên.
+        assert_eq!(pick_mode(&[m(1366, 768, 60_000, false), m(1366, 768, 40_000, false)], ModeChoice::Auto), Some(0));
+        // Cùng tần số: giữ chế độ đề nghị.
+        assert_eq!(pick_mode(&[m(1920, 1080, 60_000, false), m(1920, 1080, 60_000, true)], ModeChoice::Auto), Some(1));
+        // Chế độ xen kẽ không được chọn dù "tần số" cao hơn.
+        let interlaced = ModeInfo { interlaced: true, ..m(1920, 1080, 120_000, false) };
+        assert_eq!(pick_mode(&[m(1920, 1080, 60_000, true), interlaced], ModeChoice::Auto), Some(0));
+        assert_eq!(pick_mode(&[interlaced], ModeChoice::Auto), Some(0), "chỉ có chế độ xen kẽ thì vẫn dùng");
     }
 
     #[test]

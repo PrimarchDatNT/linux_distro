@@ -105,6 +105,10 @@ Tự khởi động app:
 App Qt (konsole, Dolphin…) dùng theme, màu, font đã chọn trong KDE nếu máy có plasma-integration,
 và gõ tiếng Việt qua fcitx5-qt.
 
+App GTK và app Wayland khác gõ tiếng Việt qua giao thức text-input v3. Chromium và app Electron
+(Slack, VS Code, Discord…) chạy Wayland với `--enable-wayland-ime` mặc định dùng text-input v1
+(KDE có, distro này không), nên cần thêm `--wayland-text-input-version=3`.
+
 **Desktop 3 (cửa sổ tự do).** App mới mở ở cỡ nó tự chọn, đặt vào chỗ ít đè lên cửa sổ khác nhất
 (màn hình trống thì ở giữa). Bấm vào cửa sổ nào thì nó lên trên cùng. Mỗi cửa sổ có thanh tiêu đề mảnh theo màu của distro
 (foot, alacritty, kitty, app Qt, Chromium…; app GTK và Firefox giữ thanh tiêu đề của chính chúng):
@@ -123,6 +127,14 @@ và gõ tiếng Việt qua fcitx5-qt.
 - mép cửa sổ dính vào mép màn hình và mép cửa sổ khác khi kéo tới gần (trong vòng 10 px).
 
 Chuyển cửa sổ sang desktop khác rồi quay lại thì nó về đúng chỗ cũ.
+
+**Cửa sổ nổi (hộp thoại, cửa sổ cỡ cố định).** Hộp thoại (cửa sổ có cửa sổ cha) và cửa sổ không đổi
+cỡ được (như JetBrains Toolbox, màn hình chờ của app) không thành tab hay ô mà nổi lên trên, hiện
+trên cả ba desktop, luôn ở trên cửa sổ của desktop. Hộp thoại mở ở giữa cửa sổ cha. Cửa sổ nổi có
+thanh tiêu đề, kéo, đổi cỡ, xếp nửa màn hình… như ở Desktop 3; trên thanh bar nó có tab ở desktop
+đang xem (thu nhỏ rồi thì bấm tab để hiện lại). Bấm vào cửa sổ của desktop thì bàn phím về cửa sổ
+đó, cửa sổ nổi vẫn hiện. Muốn đưa một cửa sổ nổi vào hẳn một desktop: `Super+Shift+1` / `2` / `3`.
+session.log ghi mỗi lần một cửa sổ được cho nổi và vì sao.
 
 **Menu ứng dụng.** Bấm nút `+` trên thanh bar hoặc phím Super (bấm một mình): ô tìm kiếm và danh sách
 app của máy (file .desktop trong `/usr/share/applications`, `~/.local/share/applications`; app ẩn hay
@@ -194,7 +206,15 @@ lock-command = swaylock  # dùng chương trình khoá khác thay cho linux-dist
 terminal = foot          # terminal mở bằng Super+Enter / Ctrl+Alt+T (mặc định konsole), kèm tham số được
 gaps = 4                 # khe giữa các ô ở Desktop 2 (px); mặc định theo cỡ màn hình: ≤1440 px rộng
                          # thì 4, Full HD 6, lớn hơn 8
+mode = auto              # chế độ màn hình; "auto" (mặc định) = độ phân giải màn hình đề nghị, tần số
+                         # quét cao nhất; "preferred" = đúng chế độ màn hình đề nghị (thường 60 Hz)
+mode.HDMI-A-1 = 2560x1440@75   # riêng một màn hình: độ phân giải, tần số (Hz) gần nhất; bỏ "@…" = cao nhất
 ```
+
+**Tần số quét.** Nhiều màn hình 75/100/144 Hz vẫn đề nghị chế độ 60 Hz, nên compositor tự chọn tần
+số cao nhất ở độ phân giải đề nghị (ví dụ 2560×1440: 100 Hz thay vì 59,95 Hz). Chế độ đang dùng và
+các tần số có sẵn ghi trong session.log. Card không bật được chế độ đó thì tự lùi về chế độ màn hình
+đề nghị; màn hình báo "out of range" hay nháy thì đặt `mode = preferred` hoặc một tần số thấp hơn.
 
 **Màn hình tỉ lệ cao (HiDPI).** Lúc cắm màn hình, compositor tính mật độ điểm ảnh từ cỡ (mm) và độ
 phân giải rồi chọn tỉ lệ theo bậc 0,25 (ví dụ laptop 14" 2880×1800 → 1,75; 13,3" Full HD → 1,25;
@@ -227,8 +247,8 @@ code của niri.
   (udev: DRM/KMS, libinput, libseat) như một desktop thật, tự vẽ con trỏ theo theme xcursor. Phiên
   mở trên một VT chưa hiện thì chờ tới lượt rồi mới lấy màn hình. Đã chạy trên máy thật: laptop HP,
   Intel HD Graphics 3000 (2011), màn 1366×768.
-- Gõ tiếng Việt qua input-method/text-input (fcitx5); app X11 qua xwayland-satellite; app vẽ bằng
-  GPU qua dmabuf.
+- Gõ tiếng Việt qua input-method v2 + virtual-keyboard (fcitx5 cần cả hai) và text-input v3; app
+  X11 qua xwayland-satellite; app vẽ bằng GPU qua dmabuf.
 - Chỉ vẽ khi có thay đổi (app vẽ khung mới, bàn phím/chuột, thanh bar ra lệnh, xếp lại cửa sổ…),
   tối đa theo tần số quét của màn hình; không ai làm gì thì compositor không tốn CPU.
 - Desktop 1 và Desktop 2 xếp cửa sổ bằng `layout::Tabs` và `layout::TileTree`, cùng luật với shell.

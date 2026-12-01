@@ -17,6 +17,7 @@ use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportN
 use smithay::wayland::input_method::{InputMethodHandler, PopupSurface as ImePopupSurface};
 use smithay::{
     delegate_dmabuf, delegate_input_method_manager, delegate_text_input_manager, delegate_viewporter,
+    delegate_virtual_keyboard_manager,
 };
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_output;
@@ -39,7 +40,8 @@ use smithay::wayland::selection::data_device::{
     ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler, set_data_device_focus,
 };
 use smithay::wayland::shell::xdg::{
-    PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
+    PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler, XdgShellState,
+    XdgToplevelSurfaceData,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::{
@@ -162,7 +164,8 @@ impl XdgShellHandler for Comp {
         let Ok(mut grab) = self.popups.grab_popup(root, kind, &seat, serial) else { return };
 
         if let Some(keyboard) = seat.get_keyboard() {
-            if keyboard.is_grabbed()
+            // Bộ gõ đang giữ bàn phím (đang gõ trong ô nhập liệu) thì menu vẫn được giữ thay.
+            if crate::state::grabbed_except_ime(&keyboard)
                 && !(keyboard.has_grab(serial) || keyboard.has_grab(grab.previous_serial().unwrap_or(serial)))
             {
                 grab.ungrab(PopupUngrabStrategy::All);
@@ -210,8 +213,8 @@ impl XdgShellHandler for Comp {
     /// Nút thu nhỏ của app: cửa sổ ẩn, bấm tab trên thanh bar để hiện lại (chỉ cửa sổ tự do).
     fn minimize_request(&mut self, surface: ToplevelSurface) {
         let Some(id) = self.desks.id_of(surface.wl_surface()) else { return };
-        if self.desks.floating.contains(id) {
-            self.desks.floating.minimize(id);
+        if let Some(f) = self.desks.float_of_mut(id) {
+            f.minimize(id);
             self.arrange();
         }
     }
@@ -227,10 +230,12 @@ impl Comp {
     }
 
     fn set_maximized(&mut self, surface: &ToplevelSurface, on: bool) {
-        if let Some(id) = self.desks.id_of(surface.wl_surface()).filter(|&id| self.desks.floating.contains(id)) {
+        if let Some(id) = self.desks.id_of(surface.wl_surface()) {
             let area = float_area(self.usable_rect());
-            self.desks.floating.set_maximized(id, on, area);
-            self.arrange();
+            if let Some(f) = self.desks.float_of_mut(id) {
+                f.set_maximized(id, on, area);
+                self.arrange();
+            }
         }
         // Giao thức đòi một configure trả lời, kể cả khi không đổi gì (Desktop 1, 2).
         if surface.is_initial_configure_sent() {
@@ -286,14 +291,44 @@ delegate_xdg_decoration!(Comp);
 impl Comp {
     /// Gửi configure đầu tiên khi app commit lần đầu, và xử lý commit của popup.
     fn handle_xdg_commit(&mut self, surface: &WlSurface) {
-        if let Some(toplevel) = self.desks.id_of(surface).and_then(|id| self.desks.window(id)).and_then(|w| w.toplevel())
-        {
+        let found = self.desks.id_of(surface).and_then(|id| Some((id, self.desks.window(id)?.toplevel()?.clone())));
+        if let Some((id, toplevel)) = found {
             let initial_sent = with_states(surface, |states| {
                 states
                     .data_map
                     .get::<XdgToplevelSurfaceData>()
                     .map(|d| d.lock().expect("khoá dữ liệu toplevel").initial_configure_sent)
             });
+            // Hộp thoại, cửa sổ cỡ cố định: đưa lên lớp nổi. Cửa sổ cha và cỡ tối thiểu/tối đa có
+            // thể tới ở lần commit đầu (xwayland-satellite thường vậy) hoặc ngay sau configure đầu
+            // (GTK4 báo cỡ cố định sau), nên xét ở mọi lần commit.
+            if !self.desks.is_popup(id) {
+                if let Some(why) = popup_reason(&toplevel) {
+                    if self.desks.make_popup(id) {
+                        eprintln!("Cửa sổ {} nổi trên mọi desktop ({why}).", toplevel_app_id(&toplevel));
+                        // Bỏ cỡ và trạng thái xếp ô đã đặt khi cửa sổ còn ở desktop: app tự chọn cỡ.
+                        toplevel.with_pending_state(|s| {
+                            s.size = None;
+                            for st in [
+                                xdg_toplevel::State::TiledLeft,
+                                xdg_toplevel::State::TiledRight,
+                                xdg_toplevel::State::TiledTop,
+                                xdg_toplevel::State::TiledBottom,
+                                xdg_toplevel::State::Maximized,
+                            ] {
+                                s.states.unset(st);
+                            }
+                        });
+                        // Lần commit này có thể đã kèm hình (GTK4 báo cỡ cố định cùng lúc): ghi cỡ và
+                        // đặt chỗ ngay, không thì cửa sổ ẩn chờ commit mới, còn app chờ được vẽ.
+                        self.reposition(id);
+                        self.arrange();
+                        if initial_sent == Some(true) {
+                            toplevel.send_pending_configure();
+                        }
+                    }
+                }
+            }
             if initial_sent == Some(false) {
                 // Kích thước đã được đặt sẵn trong pending state bởi Comp::arrange.
                 toplevel.send_configure();
@@ -321,6 +356,31 @@ impl Comp {
             state.geometry = state.positioner.get_unconstrained_geometry(target);
         });
     }
+}
+
+/// Cửa sổ nên nổi trên mọi desktop thay vì thành tab / ô: hộp thoại (có cửa sổ cha) hoặc cửa sổ
+/// không đổi cỡ được (cỡ tối thiểu bằng cỡ tối đa, như JetBrains Toolbox, màn hình chờ). Sway, i3,
+/// niri cũng cho các cửa sổ này nổi. Trả về lý do để ghi log.
+fn popup_reason(toplevel: &ToplevelSurface) -> Option<&'static str> {
+    if toplevel.parent().is_some() {
+        return Some("hộp thoại");
+    }
+    let (min, max) = with_states(toplevel.wl_surface(), |states| {
+        let mut guard = states.cached_state.get::<SurfaceCachedState>();
+        let data = guard.current();
+        (data.min_size, data.max_size)
+    });
+    (min.w > 0 && min.h > 0 && min == max).then_some("cỡ cố định")
+}
+
+fn toplevel_app_id(toplevel: &ToplevelSurface) -> String {
+    with_states(toplevel.wl_surface(), |states| {
+        states
+            .data_map
+            .get::<XdgToplevelSurfaceData>()
+            .and_then(|d| d.lock().expect("khoá dữ liệu toplevel").app_id.clone())
+            .unwrap_or_default()
+    })
 }
 
 // ----- wlr-layer-shell (thanh bar) -----
@@ -489,4 +549,5 @@ impl InputMethodHandler for Comp {
 
 delegate_input_method_manager!(Comp);
 delegate_text_input_manager!(Comp);
+delegate_virtual_keyboard_manager!(Comp);
 delegate_viewporter!(Comp);

@@ -247,8 +247,10 @@ impl Comp {
             }
             Action::Snap(dir) => {
                 if let Some(id) = self.desks.focused().filter(|&id| self.desks.is_floating(id)) {
-                    let next = layout::Snap::step(self.desks.floating.snap(id), dir);
-                    self.desks.floating.set_snap(id, next, crate::desks::float_area(out));
+                    if let Some(f) = self.desks.float_of_mut(id) {
+                        let next = layout::Snap::step(f.snap(id), dir);
+                        f.set_snap(id, next, crate::desks::float_area(out));
+                    }
                 }
             }
             Action::Arrow(dir) => self.desks.arrow(dir, out),
@@ -299,20 +301,24 @@ impl Comp {
         }
     }
 
-    /// Desktop 3: phím chính + chuột trái để di chuyển, + chuột phải để đổi cỡ từ góc/mép gần
-    /// nhất. Trả về `true` nếu đã bắt đầu kéo.
+    /// Cửa sổ tự do (Desktop 3, lớp nổi): phím chính + chuột trái để di chuyển, + chuột phải để
+    /// đổi cỡ từ góc/mép gần nhất. Trả về `true` nếu đã bắt đầu kéo.
     fn start_mod_drag(&mut self, button: u32, serial: smithay::utils::Serial) -> bool {
-        if !(button == BTN_LEFT || button == BTN_RIGHT) || self.desks.desk != Desk::Three || !self.mod_held() {
+        if !(button == BTN_LEFT || button == BTN_RIGHT) || !self.mod_held() {
             return false;
         }
         let Some(pointer) = self.seat.get_pointer() else { return false };
         let Some(id) = self.window_id_under(pointer.current_location()) else { return false };
+        if !self.desks.is_floating(id) {
+            return false;
+        }
         let Some(start) = self.own_grab_start(button) else { return false };
         if button == BTN_LEFT {
             self.start_move(id, start, serial);
         } else {
-            let Some(geo) = self.desks.floating.geo(id) else { return false };
-            if self.desks.floating.is_maximized(id) {
+            let Some(f) = self.desks.float_of(id) else { return false };
+            let Some(geo) = f.geo(id) else { return false };
+            if f.is_maximized(id) {
                 return false;
             }
             let edges = Edges::nearest(geo, start.location);

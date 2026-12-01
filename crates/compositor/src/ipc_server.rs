@@ -124,12 +124,16 @@ impl Comp {
                     })
                 })
                 .unwrap_or_default();
-            let minimized = self.desks.floating.is_minimized(id);
+            let minimized = self.desks.float_of(id).is_some_and(|f| f.is_minimized(id));
             WindowInfo { id, title, app_id, desk, minimized, pid }
         };
         let mut windows: Vec<WindowInfo> = self.desks.tabs.list().iter().map(|&id| info(id, 1)).collect();
         windows.extend(self.desks.tree.windows().into_iter().map(|id| info(id, 2)));
         windows.extend(self.desks.floating.list().into_iter().map(|id| info(id, 3)));
+        // Cửa sổ ở lớp nổi hiện trên mọi desktop: báo thuộc desktop đang xem để bar luôn có tab
+        // của nó (bấm để hiện lại khi đã thu nhỏ).
+        let desk = self.desks.desk.number();
+        windows.extend(self.desks.popups.list().into_iter().map(|id| info(id, desk)));
         State { desk: self.desks.desk.number(), windows, focused: self.desks.focused() }
     }
 

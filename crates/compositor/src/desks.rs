@@ -1,13 +1,15 @@
 #![cfg(target_os = "linux")]
 //! Ba desktop: Desktop 1 dùng `layout::Tabs` (mỗi cửa sổ toàn màn hình, chỉ hiện một),
 //! Desktop 2 dùng `layout::TileTree` (tự chia ô), Desktop 3 dùng `layout::Floating` (cửa sổ tự
-//! do, chồng lên nhau). File này chỉ giữ mô hình; việc đặt cửa sổ lên màn hình và báo kích thước
-//! cho app nằm ở `Comp::arrange`.
+//! do, chồng lên nhau). Thêm một lớp nổi (`popups`, cũng là `layout::Floating`) cho hộp thoại và
+//! cửa sổ cỡ cố định (như JetBrains Toolbox): hiện trên cả ba desktop, luôn ở trên cửa sổ của
+//! desktop. File này chỉ giữ mô hình; việc đặt cửa sổ lên màn hình và báo kích thước cho app nằm ở
+//! `Comp::arrange`.
 //!
 //! Mọi hàm nhận `usable`: vùng màn hình còn lại sau khi trừ chỗ thanh bar (và các bề mặt
 //! layer-shell khác) giữ riêng.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use layout::{Direction, Floating, Geo, Policy, Rect, Switcher, Tabs, TileTree, WinId};
 use smithay::desktop::Window;
@@ -56,6 +58,12 @@ pub struct Desks {
     pub tabs: Tabs,
     pub tree: TileTree,
     pub floating: Floating,
+    /// Lớp nổi: hộp thoại, cửa sổ cỡ cố định. Hiện trên mọi desktop, trên cùng.
+    pub popups: Floating,
+    /// Bàn phím đang ở lớp nổi (cửa sổ nổi trên cùng) chứ không ở cửa sổ của desktop.
+    popup_focus: bool,
+    /// Cửa sổ người dùng đã đưa từ lớp nổi vào hẳn một desktop: không tự cho nổi lại.
+    pinned_down: HashSet<WinId>,
     pub policy: Policy,
     /// Thứ tự cửa sổ dùng gần nhất, cho Alt+Tab.
     switcher: Switcher,
@@ -72,6 +80,9 @@ impl Desks {
             tabs: Tabs::new(),
             tree: TileTree::default(),
             floating: Floating::new(),
+            popups: Floating::new(),
+            popup_focus: false,
+            pinned_down: HashSet::new(),
             policy: Policy::Smart,
             switcher: Switcher::new(),
             windows: HashMap::new(),
@@ -134,14 +145,72 @@ impl Desks {
     }
 
     pub fn remove(&mut self, id: WinId) -> Option<Window> {
+        // Đóng cửa sổ nổi đang chọn: bàn phím về cửa sổ cha (đóng hộp thoại thì về app của nó),
+        // không có cửa sổ cha thì về cửa sổ của desktop.
+        let was_focused = self.popup_focus && self.popups.focused() == Some(id);
+        let parent = self
+            .windows
+            .get(&id)
+            .and_then(|w| w.toplevel()?.parent())
+            .and_then(|p| self.id_of(&p))
+            .filter(|&p| p != id);
         self.take(id);
         self.floating.forget(id);
+        self.popups.remove(id);
+        self.popups.forget(id);
+        self.pinned_down.remove(&id);
         self.switcher.forget(id);
         self.targets.remove(&id);
-        self.windows.remove(&id)
+        let window = self.windows.remove(&id);
+        if was_focused {
+            match parent {
+                Some(p) => self.focus(p),
+                None => self.popup_focus = false,
+            }
+        }
+        window
     }
 
-    /// Desktop đang chứa cửa sổ.
+    /// Đưa cửa sổ lên lớp nổi (hiện trên mọi desktop) và chọn nó. Trả về `false` nếu nó đã ở đó.
+    pub fn make_popup(&mut self, id: WinId) -> bool {
+        if self.popups.contains(id) || self.pinned_down.contains(&id) || !self.windows.contains_key(&id) {
+            return false;
+        }
+        self.take(id);
+        self.floating.forget(id);
+        self.targets.remove(&id);
+        self.popups.add_new(id);
+        self.popup_focus = true;
+        true
+    }
+
+    /// Cửa sổ nằm ở lớp nổi.
+    pub fn is_popup(&self, id: WinId) -> bool {
+        self.popups.contains(id)
+    }
+
+    /// Bộ xếp cửa sổ tự do chứa cửa sổ: lớp nổi, hoặc Desktop 3 (kể cả khi đang xem desktop khác).
+    pub fn float_of(&self, id: WinId) -> Option<&Floating> {
+        if self.popups.contains(id) {
+            Some(&self.popups)
+        } else if self.floating.contains(id) {
+            Some(&self.floating)
+        } else {
+            None
+        }
+    }
+
+    pub fn float_of_mut(&mut self, id: WinId) -> Option<&mut Floating> {
+        if self.popups.contains(id) {
+            Some(&mut self.popups)
+        } else if self.floating.contains(id) {
+            Some(&mut self.floating)
+        } else {
+            None
+        }
+    }
+
+    /// Desktop đang chứa cửa sổ (`None` với cửa sổ ở lớp nổi).
     pub fn desk_of(&self, id: WinId) -> Option<Desk> {
         if self.tabs.contains(id) {
             Some(Desk::One)
@@ -154,12 +223,23 @@ impl Desks {
         }
     }
 
-    /// Cửa sổ là cửa sổ tự do đang hiện trên Desktop 3 (đang xem).
+    /// Cửa sổ tự do đang hiện: ở lớp nổi, hoặc ở Desktop 3 khi đang xem Desktop 3.
     pub fn is_floating(&self, id: WinId) -> bool {
-        self.desk == Desk::Three && self.floating.contains(id)
+        self.popups.contains(id) || (self.desk == Desk::Three && self.floating.contains(id))
     }
 
+    /// Cửa sổ đang chọn: cửa sổ nổi trên cùng nếu bàn phím đang ở lớp nổi, không thì cửa sổ đang
+    /// chọn của desktop đang xem.
     pub fn focused(&self) -> Option<WinId> {
+        if self.popup_focus {
+            if let Some(id) = self.popups.focused() {
+                return Some(id);
+            }
+        }
+        self.desk_focused()
+    }
+
+    fn desk_focused(&self) -> Option<WinId> {
         match self.desk {
             Desk::One => self.tabs.active(),
             Desk::Two => self.tree.focused_window(),
@@ -167,8 +247,14 @@ impl Desks {
         }
     }
 
-    /// Chọn cửa sổ. Ở Desktop 3: đưa lên trên cùng, hiện lại nếu đang thu nhỏ.
+    /// Chọn cửa sổ. Ở Desktop 3 và lớp nổi: đưa lên trên cùng, hiện lại nếu đang thu nhỏ.
     pub fn focus(&mut self, id: WinId) {
+        if self.popups.contains(id) {
+            self.popups.raise(id);
+            self.popup_focus = true;
+            return;
+        }
+        self.popup_focus = false;
         match self.desk_of(id) {
             Some(Desk::One) => {
                 self.tabs.activate(id);
@@ -183,8 +269,16 @@ impl Desks {
         }
     }
 
-    /// Chuyển cửa sổ sang desktop `to`. Trả về `false` nếu nó đã ở đó.
+    /// Chuyển cửa sổ sang desktop `to` (cửa sổ ở lớp nổi thì thôi nổi, vào hẳn desktop đó). Trả
+    /// về `false` nếu nó đã ở đó.
     pub fn move_to(&mut self, id: WinId, to: Desk, usable: Rectangle32) -> bool {
+        if self.popups.remove(id) {
+            self.popups.forget(id);
+            self.pinned_down.insert(id);
+            self.insert(id, to, usable, false);
+            self.popup_focus = false;
+            return true;
+        }
         match self.desk_of(id) {
             Some(from) if from != to => {
                 self.take(id);
@@ -197,6 +291,8 @@ impl Desks {
 
     /// Phím mũi tên: Desktop 1 chuyển tab, Desktop 2 chuyển ô, Desktop 3 chọn cửa sổ trước/sau.
     pub fn arrow(&mut self, dir: Direction, usable: Rectangle32) {
+        // Đi giữa các cửa sổ của desktop: bàn phím rời lớp nổi.
+        self.popup_focus = false;
         match (self.desk, dir) {
             (Desk::One, Direction::Left) => self.tabs.cycle(-1),
             (Desk::One, Direction::Right) => self.tabs.cycle(1),
@@ -210,13 +306,15 @@ impl Desks {
     }
 
     /// Alt+Tab (`step = 1`) / Alt+Shift+Tab (`-1`): chọn cửa sổ dùng gần nhất trên desktop đang
-    /// xem. Giữ Alt bấm tiếp thì lùi về cửa sổ dùng lâu hơn (xem `layout::Switcher`).
+    /// xem (kể cả cửa sổ ở lớp nổi). Giữ Alt bấm tiếp thì lùi về cửa sổ dùng lâu hơn (xem
+    /// `layout::Switcher`).
     pub fn switch(&mut self, step: isize) {
-        let wins = match self.desk {
+        let mut wins = match self.desk {
             Desk::One => self.tabs.list().to_vec(),
             Desk::Two => self.tree.windows(),
             Desk::Three => self.floating.list(),
         };
+        wins.extend(self.popups.list());
         if let Some(id) = self.switcher.step(&wins, self.focused(), step) {
             self.focus(id);
         }
@@ -240,9 +338,10 @@ impl Desks {
         }
     }
 
-    /// Các cửa sổ đang hiện và vị trí của chúng trên màn hình.
+    /// Các cửa sổ đang hiện và vị trí của chúng trên màn hình, dưới cùng trước: cửa sổ của desktop
+    /// đang xem, rồi tới lớp nổi.
     pub fn visible(&mut self, usable: Rectangle32) -> Vec<(WinId, Rectangle32)> {
-        let list = match self.desk {
+        let mut list = match self.desk {
             Desk::One => self.tabs.active().map(|id| vec![(id, usable)]).unwrap_or_default(),
             Desk::Two => {
                 let lay = self.tree.layout(tile_area(usable, self.tree.params.gap as i32));
@@ -259,6 +358,7 @@ impl Desks {
                 self.floating.visible(float_area(usable)).into_iter().map(|p| (p.id, from_geo(p.geo))).collect()
             }
         };
+        list.extend(self.popups.visible(float_area(usable)).into_iter().map(|p| (p.id, from_geo(p.geo))));
         self.targets = list.iter().copied().collect();
         list
     }

@@ -170,10 +170,10 @@ fn frame_hit(frame: Rectangle32, pos: Point<f64, Logical>, maximized: bool) -> O
 }
 
 impl Comp {
-    /// Cửa sổ dùng thanh tiêu đề của compositor: đang ở Desktop 3 và đã đồng ý để compositor vẽ
-    /// viền (xdg-decoration).
+    /// Cửa sổ dùng thanh tiêu đề của compositor: đang ở Desktop 3 hoặc lớp nổi, và đã đồng ý để
+    /// compositor vẽ viền (xdg-decoration).
     pub fn has_ssd(&self, id: WinId) -> bool {
-        self.desks.desk_of(id) == Some(Desk::Three)
+        (self.desks.desk_of(id) == Some(Desk::Three) || self.desks.is_popup(id))
             && self
                 .desks
                 .window(id)
@@ -197,14 +197,16 @@ impl Comp {
     /// Phần trang trí dưới con trỏ, theo đúng thứ tự chồng: nội dung của cửa sổ ở trên che thanh
     /// tiêu đề của cửa sổ ở dưới và ngược lại.
     pub fn deco_at(&self, pos: Point<f64, Logical>) -> Option<(WinId, DecoHit)> {
-        if self.lock.active() || self.desks.desk != Desk::Three || self.top_layer_under(pos) {
+        let any_floating = self.desks.desk == Desk::Three || !self.desks.popups.is_empty();
+        if self.lock.active() || !any_floating || self.top_layer_under(pos) {
             return None;
         }
         for window in self.space.elements().rev() {
             let Some(id) = self.desks.id_of_window(window) else { continue };
             if self.has_ssd(id) {
                 let Some(frame) = self.shown_frame(id, window) else { continue };
-                if let Some(hit) = frame_hit(frame, pos, self.desks.floating.is_maximized(id)) {
+                let maximized = self.desks.float_of(id).is_some_and(|f| f.is_maximized(id));
+                if let Some(hit) = frame_hit(frame, pos, maximized) {
                     return Some((id, hit));
                 }
                 if frame.to_f64().contains(pos) {
@@ -264,7 +266,9 @@ impl Comp {
                 if self.deco_at(pos) == Some((id, DecoHit::Button(b))) {
                     match b {
                         Button::Minimize => {
-                            self.desks.floating.minimize(id);
+                            if let Some(f) = self.desks.float_of_mut(id) {
+                                f.minimize(id);
+                            }
                             self.arrange();
                         }
                         Button::Maximize => self.toggle_maximized(id),
@@ -281,9 +285,10 @@ impl Comp {
     }
 
     fn toggle_maximized(&mut self, id: WinId) {
-        let on = !self.desks.floating.is_maximized(id);
         let area = float_area(self.usable_rect());
-        self.desks.floating.set_maximized(id, on, area);
+        let Some(f) = self.desks.float_of_mut(id) else { return };
+        let on = !f.is_maximized(id);
+        f.set_maximized(id, on, area);
         self.arrange();
     }
 
@@ -293,14 +298,17 @@ impl Comp {
         let scale = self.main_output().map_or(1.0, |o| o.current_scale().fractional_scale());
         let focused = self.desks.focused();
         let mut wanted = Vec::new();
-        if self.desks.desk == Desk::Three && !self.lock.active() {
-            for id in self.desks.floating.list() {
+        if !self.lock.active() {
+            // Cửa sổ tự do đang hiện: của Desktop 3 (khi đang xem nó), rồi lớp nổi.
+            let mut ids = if self.desks.desk == Desk::Three { self.desks.floating.list() } else { Vec::new() };
+            ids.extend(self.desks.popups.list());
+            for id in ids {
                 if !self.has_ssd(id) {
                     continue;
                 }
                 let Some(window) = self.desks.window(id).cloned() else { continue };
                 let Some(frame) = self.shown_frame(id, &window) else { continue };
-                let maximized = self.desks.floating.is_maximized(id);
+                let maximized = self.desks.float_of(id).is_some_and(|f| f.is_maximized(id));
                 let spec = Spec {
                     title: window_title(&window),
                     width: frame.size.w,
@@ -318,7 +326,7 @@ impl Comp {
 
         // Khung xem trước ô sẽ xếp vào (đang kéo chạm mép màn hình).
         let area = float_area(self.usable_rect());
-        self.decor.preview.rect = self.snap_preview.filter(|_| self.desks.desk == Desk::Three).map(|(_, snap)| {
+        self.decor.preview.rect = self.snap_preview.filter(|(id, _)| self.desks.is_floating(*id)).map(|(_, snap)| {
             let r = snap.rect(area);
             let i = PREVIEW_INSET;
             Rectangle::new((r.x + i, r.y + i).into(), ((r.w - 2 * i).max(1), (r.h - 2 * i).max(1)).into())

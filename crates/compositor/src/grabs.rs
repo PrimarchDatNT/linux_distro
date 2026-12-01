@@ -116,8 +116,8 @@ impl Comp {
     /// Bắt đầu kéo di chuyển cửa sổ `id`. Cửa sổ đang xếp ô thì về cỡ cũ khi bắt đầu kéo đi
     /// (xem `MoveGrab::motion`).
     pub fn start_move(&mut self, id: WinId, start: GrabStartData<Comp>, serial: Serial) {
-        let floating = &mut self.desks.floating;
-        floating.raise(id);
+        self.desks.focus(id);
+        let Some(floating) = self.desks.float_of_mut(id) else { return };
         let snapped = floating.snap(id).is_some();
         let Some(geo) = floating.geo(id) else { return };
         self.grab_cursor = Some(CursorShape::Move);
@@ -131,13 +131,13 @@ impl Comp {
 
     /// Bắt đầu kéo đổi cỡ cửa sổ `id` theo các mép `edges`.
     pub fn start_resize(&mut self, id: WinId, edges: Edges, start: GrabStartData<Comp>, serial: Serial) {
-        let floating = &mut self.desks.floating;
-        if floating.is_maximized(id) {
+        if self.desks.float_of(id).is_none_or(|f| f.is_maximized(id)) {
             return; // đang phóng to thì không kéo mép
         }
+        self.desks.focus(id);
+        let Some(floating) = self.desks.float_of_mut(id) else { return };
         // Đang nửa / một phần tư màn hình: thôi xếp, đổi cỡ từ đúng chỗ đang hiện.
         floating.unsnap_in_place(id);
-        floating.raise(id);
         let Some(geo) = floating.geo(id) else { return };
         let (min, max) = self
             .desks
@@ -157,7 +157,9 @@ impl Comp {
         let max = (if max.w > 0 { max.w } else { i32::MAX }, if max.h > 0 { max.h + top } else { i32::MAX });
         // Neo các mép đối diện ngay từ lúc bấm: app có thể đổi cỡ trước cả khi chuột di (ví dụ foot
         // làm tròn cỡ theo ô chữ khi vừa thôi xếp nửa màn hình), mép đó vẫn phải đứng yên.
-        self.desks.floating.request_size(id, geo.w, geo.h, Anchor { right: edges.left, bottom: edges.top });
+        if let Some(f) = self.desks.float_of_mut(id) {
+            f.request_size(id, geo.w, geo.h, Anchor { right: edges.left, bottom: edges.top });
+        }
         self.resizing = Some(id);
         self.grab_cursor = Some(edges.cursor());
         self.update_cursor();
@@ -172,12 +174,16 @@ impl Comp {
     /// của chuột, nên chỉ hẹn xếp lại.
     fn end_grab(&mut self) {
         if let Some(id) = self.resizing.take() {
-            self.desks.floating.end_resize(id);
+            if let Some(f) = self.desks.float_of_mut(id) {
+                f.end_resize(id);
+            }
         }
         // Thả chuột khi đang chạm mép màn hình: xếp cửa sổ vào ô đang xem trước.
         if let Some((id, snap)) = self.snap_preview.take() {
             let area = float_area(self.usable_rect());
-            self.desks.floating.set_snap(id, Some(snap), area);
+            if let Some(f) = self.desks.float_of_mut(id) {
+                f.set_snap(id, Some(snap), area);
+            }
         }
         self.grab_cursor = None;
         self.update_cursor();
@@ -272,7 +278,7 @@ impl PointerGrab<Comp> for MoveGrab {
                 return;
             }
             self.snapped = false;
-            let floating = &mut data.desks.floating;
+            let Some(floating) = data.desks.float_of_mut(self.id) else { return };
             let before = floating.geo(self.id);
             floating.set_snap(self.id, None, area);
             let target = floating.visible(area).into_iter().find(|p| p.id == self.id).map(|p| p.geo);
@@ -293,7 +299,7 @@ impl PointerGrab<Comp> for MoveGrab {
         let delta = pos - self.origin;
         let x = (self.initial.0 as f64 + delta.x).round() as i32;
         let y = (self.initial.1 as f64 + delta.y).round() as i32;
-        let floating = &mut data.desks.floating;
+        let Some(floating) = data.desks.float_of_mut(self.id) else { return };
         let (x, y) = floating.magnet(self.id, x, y, area, MAGNET);
         floating.move_to(self.id, x, y, area);
         // Con trỏ chạm mép màn hình: xem trước ô sẽ xếp vào khi thả chuột.
@@ -330,7 +336,9 @@ impl PointerGrab<Comp> for ResizeGrab {
         let w = w.clamp(self.min.0, self.max.0.max(self.min.0));
         let h = h.clamp(self.min.1, self.max.1.max(self.min.1));
         let anchor = Anchor { right: self.edges.left, bottom: self.edges.top };
-        data.desks.floating.request_size(self.id, w, h, anchor);
+        if let Some(f) = data.desks.float_of_mut(self.id) {
+            f.request_size(self.id, w, h, anchor);
+        }
         data.arrange_soon();
     }
 

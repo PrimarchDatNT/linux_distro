@@ -28,7 +28,9 @@ use smithay::input::pointer::CursorImageStatus;
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
-use smithay::wayland::input_method::InputMethodManagerState;
+use smithay::input::keyboard::KeyboardHandle;
+use smithay::wayland::input_method::{InputMethodKeyboardGrab, InputMethodManagerState};
+use smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState;
 use smithay::wayland::session_lock::SessionLockManagerState;
 use smithay::wayland::text_input::TextInputManagerState;
 use smithay::wayland::viewporter::ViewporterState;
@@ -167,8 +169,11 @@ impl Comp {
         let data_device_state = DataDeviceState::new::<Self>(&dh);
 
         // Gõ tiếng Việt: bộ gõ (fcitx5) nói chuyện qua input-method, app nhận chữ qua text-input.
+        // fcitx5 chỉ dùng input-method khi có cả virtual-keyboard (để trả lại các phím nó không
+        // xử lý); thiếu nó thì fcitx5 bỏ qua, app Wayland (Slack, Chromium…) không gõ được tiếng Việt.
         TextInputManagerState::new::<Self>(&dh);
         InputMethodManagerState::new::<Self, _>(&dh, |_client| true);
+        VirtualKeyboardManagerState::new::<Self, _>(&dh, |_client| true);
         // xwayland-satellite và nhiều app cần viewporter để co giãn ảnh; app vẽ sắc nét ở tỉ lệ lẻ
         // (1,25; 1,5…) nhờ fractional-scale cùng viewporter.
         ViewporterState::new::<Self>(&dh);
@@ -424,7 +429,7 @@ impl Comp {
             let top = self.deco_top(id);
             let rect = Rectangle::new((rect.loc.x, rect.loc.y + top).into(), (rect.size.w, (rect.size.h - top).max(1)).into());
             let floating = self.desks.is_floating(id);
-            let snap = if floating { self.desks.floating.snap(id) } else { None };
+            let snap = if floating { self.desks.float_of(id).and_then(|f| f.snap(id)) } else { None };
             let maximized = snap == Some(layout::Snap::Maximized);
             // Cửa sổ tự do xếp nửa / một phần tư màn hình cũng sát cạnh như ô ở Desktop 2.
             let tiled = !floating || (snap.is_some() && !maximized);
@@ -488,8 +493,9 @@ impl Comp {
             self.lock_focus()
         } else if let Some(layer) = self.exclusive_layer() {
             Some(layer)
-        } else if keyboard.is_grabbed() {
+        } else if grabbed_except_ime(&keyboard) {
             // Menu (popup) đang giữ bàn phím thì để yên, nếu không menu sẽ mất phím và tự đóng.
+            // Bộ gõ giữ bàn phím suốt lúc ô nhập liệu bật: vẫn đổi focus như thường.
             return;
         } else {
             self.desks
@@ -505,7 +511,7 @@ impl Comp {
 
     /// Đặt lại vị trí một cửa sổ sau khi app commit (viền của app có thể đổi theo kích thước mới).
     pub fn reposition(&mut self, id: WinId) {
-        if self.desks.floating.contains(id) {
+        if self.desks.float_of(id).is_some() {
             self.floating_committed(id);
             return;
         }
@@ -531,31 +537,56 @@ impl Comp {
         });
     }
 
-    /// Cửa sổ tự do vừa vẽ: cập nhật cỡ thật (lần đầu thì đặt vào giữa vùng). Vị trí đổi thì xếp
-    /// lại cả desktop, vì đặt riêng một cửa sổ sẽ đưa nó lên trên cùng, sai thứ tự chồng.
+    /// Cửa sổ tự do (Desktop 3 hoặc lớp nổi) vừa vẽ: cập nhật cỡ thật (lần đầu thì đặt vào chỗ
+    /// trống; hộp thoại thì vào giữa cửa sổ cha). Vị trí đổi thì xếp lại cả desktop, vì đặt riêng
+    /// một cửa sổ sẽ đưa nó lên trên cùng, sai thứ tự chồng.
     fn floating_committed(&mut self, id: WinId) {
         let Some(w) = self.desks.window(id).cloned() else { return };
         let size = w.geometry().size;
         // Mô hình tính theo khung: cộng thêm thanh tiêu đề của compositor (nếu có).
         let top = self.deco_top(id);
         let (fw, fh) = (size.w, if size.h > 0 { size.h + top } else { 0 });
+        let area = float_area(self.usable_rect());
         // Desktop 3 đang ẩn: chỉ ghi lần vẽ đầu (để biết cỡ app chọn). Các lần khác có thể là cỡ cũ
         // từ desktop trước, chưa theo cỡ mới (app chưa nhận configure khi đang ẩn).
-        if self.desks.desk != Desk::Three {
+        if !self.desks.is_floating(id) {
             if self.desks.floating.geo(id).is_none() {
-                let area = float_area(self.usable_rect());
                 self.desks.floating.committed(id, fw, fh, area);
             }
             return;
         }
-        let area = float_area(self.usable_rect());
-        let changed = self.desks.floating.committed(id, fw, fh, area);
+        let parent = self.parent_frame(&w);
+        let Some(f) = self.desks.float_of_mut(id) else { return };
+        let first = f.geo(id).is_none();
+        let mut changed = f.committed(id, fw, fh, area);
+        if let (true, Some(p), Some(g)) = (first, parent, f.geo(id)) {
+            // Hộp thoại mở lần đầu: vào giữa cửa sổ cha (vẫn giữ trong màn hình).
+            f.move_to(id, p.loc.x + (p.size.w - g.w) / 2, p.loc.y + (p.size.h - g.h) / 2, area);
+            changed = true;
+        }
         let mapped = self.space.element_location(&w);
-        let wanted = self.desks.floating.geo(id).map(|g| Point::from((g.x, g.y + top)));
+        let wanted = self.desks.float_of(id).and_then(|f| f.geo(id)).map(|g| Point::from((g.x, g.y + top)));
         if changed || (mapped.is_some() && mapped != wanted) {
             self.arrange();
         }
     }
+
+    /// Khung đang hiện của cửa sổ cha (hộp thoại), nếu cửa sổ cha đang hiện.
+    fn parent_frame(&self, window: &Window) -> Option<Rectangle<i32, Logical>> {
+        let parent = window.toplevel()?.parent()?;
+        let pid = self.desks.id_of(&parent)?;
+        let pw = self.desks.window(pid)?;
+        let loc = self.space.element_location(pw)?;
+        let size = pw.geometry().size;
+        let top = self.deco_top(pid);
+        Some(Rectangle::new((loc.x, loc.y - top).into(), (size.w, size.h + top).into()))
+    }
+}
+
+/// Bàn phím đang bị giữ bởi thứ khác bộ gõ (menu của app…). Bộ gõ (fcitx5) giữ bàn phím suốt lúc
+/// một ô nhập liệu đang bật, việc đó không được chặn đổi focus hay mở menu.
+pub fn grabbed_except_ime(keyboard: &KeyboardHandle<Comp>) -> bool {
+    keyboard.is_grabbed() && !keyboard.with_grab(|_, g| g.is::<InputMethodKeyboardGrab>()).unwrap_or(false)
 }
 
 #[derive(Default)]
