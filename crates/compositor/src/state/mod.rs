@@ -145,6 +145,9 @@ pub struct Comp {
     pub xdg_activation_state: XdgActivationState,
     /// Cửa sổ của app này làm cửa sổ cha cho hộp thoại của app khác (hộp chọn tệp của portal).
     pub xdg_foreign_state: XdgForeignState,
+    /// Bề mặt layer-shell (thanh bar…) chưa có màn hình nào để hiện: màn hình của nó vừa rút, hay
+    /// nó mở lúc không có màn hình. Cắm màn hình vào thì đặt lên đó (`outputs_changed`).
+    pub orphan_layers: Vec<smithay::desktop::LayerSurface>,
     /// Lần gần nhất người dùng bấm vào thanh bar (biểu tượng ở khay…).
     pub bar_clicked_at: Option<std::time::Instant>,
     /// Số liệu khung hình, số lần app vẽ (`domain::stats`; `linux-distro --stats`).
@@ -241,6 +244,7 @@ impl Comp {
             dmabuf: None,
             xdg_activation_state,
             xdg_foreign_state,
+            orphan_layers: Vec::new(),
             bar_clicked_at: None,
             stats: crate::domain::stats::FrameStats::default(),
             launcher,

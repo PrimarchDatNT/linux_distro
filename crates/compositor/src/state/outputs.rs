@@ -9,7 +9,8 @@
 //! Chromium, foot… vẽ sắc nét đúng tỉ lệ) và tỉ lệ nguyên qua wl_surface.preferred_buffer_scale
 //! (app cũ vẽ ở tỉ lệ nguyên lớn hơn rồi compositor thu nhỏ lại).
 
-use smithay::desktop::layer_map_for_output;
+use smithay::desktop::{LayerSurface, layer_map_for_output};
+use smithay::utils::IsAlive;
 use smithay::output::{Mode, Output, Scale};
 use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -110,7 +111,33 @@ impl Comp {
 
     /// Sau khi cắm/rút màn hình hoặc đổi tỉ lệ: xếp các màn hình thành một hàng ngang theo cỡ
     /// logic, xếp lại thanh bar và cửa sổ, báo cỡ và tỉ lệ mới cho mọi app, rồi vẽ lại.
+    /// Màn hình `output` sắp bị bỏ: gỡ các bề mặt layer-shell trên nó, chờ đặt lại.
+    pub fn orphan_layers_of(&mut self, output: &Output) {
+        let mut map = layer_map_for_output(output);
+        let layers: Vec<LayerSurface> = map.layers().cloned().collect();
+        for layer in &layers {
+            map.unmap_layer(layer);
+        }
+        self.orphan_layers.extend(layers);
+    }
+
+    /// Đặt các bề mặt layer-shell đang chờ lên màn hình chính (nếu đã có màn hình).
+    pub fn place_orphan_layers(&mut self) {
+        if self.orphan_layers.is_empty() {
+            return;
+        }
+        let Some(output) = self.main_output() else { return };
+        let mut map = layer_map_for_output(&output);
+        for layer in std::mem::take(&mut self.orphan_layers).into_iter().filter(|l| l.alive()) {
+            eprintln!("Đặt lại bề mặt layer-shell \"{}\" lên màn hình {}.", layer.namespace(), output.name());
+            if let Err(e) = map.map_layer(&layer) {
+                eprintln!("Không đặt lại được bề mặt layer-shell: {e}");
+            }
+        }
+    }
+
     pub fn outputs_changed(&mut self) {
+        self.place_orphan_layers();
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         let mut x = 0;
         for o in &outputs {

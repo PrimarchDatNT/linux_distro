@@ -216,6 +216,12 @@ impl Config {
     }
 
     /// Chế độ hiển thị muốn dùng cho màn hình `output`.
+    /// Chế độ người dùng tự đặt cho màn hình `output` (riêng nó, hay chung mọi màn hình); `None` nếu
+    /// để tự chọn (`auto`, mặc định).
+    pub fn configured_mode(&self, output: &str) -> Option<ModeChoice> {
+        Some(self.mode_for(output)).filter(|m| *m != ModeChoice::Auto)
+    }
+
     pub fn mode_for(&self, output: &str) -> ModeChoice {
         self.output_mode.get(output).copied().unwrap_or(self.mode)
     }

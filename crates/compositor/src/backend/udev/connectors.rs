@@ -7,6 +7,7 @@ use std::time::Duration;
 use smithay::backend::drm::output::DrmOutputRenderElements;
 use smithay::output::{Mode as WlMode, Output, PhysicalProperties};
 use smithay::reexports::drm::Device as _;
+use smithay::reexports::drm::control::Device as ControlDevice;
 use smithay::reexports::drm::control::{ModeFlags, ModeTypeFlags, connector, crtc};
 use smithay::utils::Transform;
 use smithay_drm_extras::drm_scanner::DrmScanEvent;
@@ -14,6 +15,7 @@ use smithay_drm_extras::drm_scanner::DrmScanEvent;
 use super::frames::Screen;
 use super::udev_of;
 use crate::domain::config::{ModeChoice, ModeInfo, guess_scale, pick_mode};
+use crate::domain::kde_outputs;
 use crate::render::elements::OutputElement;
 use crate::state::Comp;
 
@@ -51,9 +53,21 @@ fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc:
             interlaced: m.flags().contains(ModeFlags::INTERLACE),
         })
         .collect();
-    let choice = state.config.mode_for(&name);
+    eprintln!("Màn hình {name} có các chế độ (* là chế độ màn hình đề nghị): {}", mode_list(&infos));
+    // Chế độ: tự đặt trong cấu hình, không có thì như KDE đã lưu cho màn hình này (theo EDID), không
+    // có nữa thì độ phân giải màn hình đề nghị ở tần số cao nhất.
+    let kde = udev_of(&mut state.backend)
+        .and_then(|u| read_edid(u.manager.device(), connector.handle()))
+        .and_then(|edid| kde_outputs::load_for(&edid, &name));
+    let (choice, source) = match (state.config.configured_mode(&name), kde.as_ref().and_then(|k| k.mode)) {
+        (Some(c), _) => (c, "cấu hình"),
+        (None, Some((width, height, refresh))) => {
+            (ModeChoice::Exact { width, height, refresh_hz: Some(refresh as f64 / 1000.0) }, "như KDE")
+        }
+        (None, None) => (ModeChoice::Auto, "tự chọn"),
+    };
     let picked = pick_mode(&infos, choice).or_else(|| {
-        eprintln!("Màn hình {name} không có chế độ {choice:?} đặt trong cấu hình, dùng chế độ tự chọn.");
+        eprintln!("Màn hình {name} không có chế độ {choice:?} ({source}), dùng chế độ tự chọn.");
         pick_mode(&infos, ModeChoice::Auto)
     });
     let Some(preferred) = pick_mode(&infos, ModeChoice::Preferred) else {
@@ -76,8 +90,9 @@ fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc:
             model: "Unknown".into(),
         },
     );
-    // Tỉ lệ: trong cấu hình, không có thì đoán theo cỡ và độ phân giải màn hình.
-    let guess = guess_scale((phys_w as i32, phys_h as i32), (wl_mode.size.w, wl_mode.size.h));
+    // Tỉ lệ: trong cấu hình, không có thì như KDE đã lưu, không có nữa thì đoán theo cỡ và độ phân
+    // giải màn hình.
+    let guess = kde.as_ref().and_then(|k| k.scale).unwrap_or_else(|| guess_scale((phys_w as i32, phys_h as i32), (wl_mode.size.w, wl_mode.size.h)));
     let (global, scale) = state.add_output(&output, wl_mode, WlMode::from(modes[preferred]), Transform::Normal, guess);
 
     let Some(udev) = udev_of(&mut state.backend) else { return };
@@ -129,7 +144,7 @@ fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc:
     rates.dedup();
     let rates: Vec<String> = rates.iter().map(|r| format!("{:.2}", *r as f64 / 1000.0)).collect();
     eprintln!(
-        "Màn hình {name}: {}, {phys_w}×{phys_h} mm, tỉ lệ {scale} (tự đoán {guess}); chế độ {choice:?}, có {} Hz",
+        "Màn hình {name}: {}, {phys_w}×{phys_h} mm, tỉ lệ {scale} (tự đoán {guess}); chế độ {choice:?} ({source}), có {} Hz",
         hz(&wl_mode),
         rates.join(" / ")
     );
@@ -140,6 +155,75 @@ fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc:
 fn connector_disconnected(state: &mut Comp, crtc: crtc::Handle) {
     let Some(screen) = udev_of(&mut state.backend).and_then(|u| u.screens.remove(&crtc)) else { return };
     eprintln!("Màn hình {} đã rút.", screen.output.name());
+    // Thanh bar và các bề mặt layer-shell khác trên màn hình này chuyển sang màn hình còn lại (hay
+    // chờ màn hình cắm vào sau), không thì chúng mất theo màn hình (`Comp::outputs_changed`).
+    state.orphan_layers_of(&screen.output);
     state.space.unmap_output(&screen.output);
     state.display_handle.remove_global::<Comp>(screen.global);
+}
+
+/// EDID của màn hình đang cắm vào cổng `conn` (thuộc tính `EDID` của DRM).
+fn read_edid(device: &impl ControlDevice, conn: connector::Handle) -> Option<Vec<u8>> {
+    let props = device.get_properties(conn).ok()?;
+    let (handles, values) = props.as_props_and_values();
+    let i = handles.iter().position(|h| device.get_property(*h).is_ok_and(|p| p.name().to_bytes() == b"EDID"))?;
+    let blob = values[i];
+    if blob == 0 {
+        return None;
+    }
+    device.get_property_blob(blob).ok()
+}
+
+/// Các chế độ của màn hình, gọn trên một dòng: `2560x1440@100*/75/60, 1920x1080@60…`.
+fn mode_list(modes: &[ModeInfo]) -> String {
+    let mut sizes: Vec<(u16, u16)> = Vec::new();
+    for m in modes {
+        if !sizes.contains(&(m.width, m.height)) {
+            sizes.push((m.width, m.height));
+        }
+    }
+    sizes
+        .iter()
+        .map(|&(w, h)| {
+            let rates: Vec<String> = modes
+                .iter()
+                .filter(|m| (m.width, m.height) == (w, h))
+                .map(|m| format!("{:.0}{}{}", m.refresh as f64 / 1000.0, if m.interlaced { "i" } else { "" }, if m.preferred { "*" } else { "" }))
+                .collect();
+            format!("{w}x{h}@{}", rates.join("/"))
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use smithay::backend::drm::DrmDeviceFd;
+    use smithay::reexports::drm::control::connector::State;
+    use smithay::utils::DeviceFd;
+
+    use super::*;
+
+    /// Đọc EDID của màn hình đang cắm qua DRM rồi tạo mã nhận dạng như KWin. Cần GPU và màn hình
+    /// thật: `cargo test -p compositor -- --ignored edid`.
+    #[test]
+    #[ignore]
+    fn edid_of_connected_screens() {
+        let card = std::fs::read_dir("/dev/dri").unwrap().flatten().map(|e| e.path()).find(|p| p.to_string_lossy().contains("card")).expect("có card");
+        let file = std::fs::OpenOptions::new().read(true).write(true).open(card).expect("mở card");
+        let fd = DrmDeviceFd::new(DeviceFd::from(std::os::fd::OwnedFd::from(file)));
+        let res = fd.resource_handles().expect("đọc tài nguyên DRM");
+        let mut found = 0;
+        for conn in res.connectors() {
+            let info = fd.get_connector(*conn, false).unwrap();
+            if info.state() != State::Connected {
+                continue;
+            }
+            let edid = read_edid(&fd, *conn).expect("màn hình đang cắm có EDID");
+            let id = kde_outputs::edid_identifier(&edid).expect("EDID hợp lệ");
+            eprintln!("{}-{}: {id}", info.interface().as_str(), info.interface_id());
+            found += 1;
+        }
+        assert!(found > 0, "không có màn hình nào đang cắm");
+    }
 }

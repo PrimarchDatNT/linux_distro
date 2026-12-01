@@ -5,5 +5,6 @@ pub mod apps;
 pub mod config;
 pub mod font_settings;
 pub mod input;
+pub mod kde_outputs;
 pub mod shot;
 pub mod stats;

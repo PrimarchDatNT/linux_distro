@@ -29,17 +29,21 @@ impl WlrLayerShellHandler for Comp {
         _layer: Layer,
         namespace: String,
     ) {
+        let layer = LayerSurface::new(surface, namespace);
         let Some(output) = wl_output.as_ref().and_then(Output::from_resource).or_else(|| self.space.outputs().next().cloned())
         else {
+            // Chưa có màn hình nào (vừa rút màn hình duy nhất): chờ màn hình cắm vào.
+            self.orphan_layers.push(layer);
             return;
         };
         let mut map = layer_map_for_output(&output);
-        if let Err(e) = map.map_layer(&LayerSurface::new(surface, namespace)) {
+        if let Err(e) = map.map_layer(&layer) {
             eprintln!("Không đặt được bề mặt layer-shell: {e}");
         }
     }
 
     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
+        self.orphan_layers.retain(|l| l.layer_surface() != &surface);
         let found = self.space.outputs().find_map(|o| {
             let map = layer_map_for_output(o);
             let layer = map.layers().find(|l| l.layer_surface() == &surface).cloned();

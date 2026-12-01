@@ -294,6 +294,11 @@ số cao nhất ở độ phân giải đề nghị (ví dụ 2560×1440: 100 Hz
 các tần số có sẵn ghi trong session.log. Card không bật được chế độ đó thì tự lùi về chế độ màn hình
 đề nghị; màn hình báo "out of range" hay nháy thì đặt `mode = preferred` hoặc một tần số thấp hơn.
 
+**Màn hình đã chỉnh bên KDE.** Màn hình (hay TV) đã chỉnh độ phân giải, tỉ lệ trong System Settings →
+Display của Plasma thì cắm vào phiên này cũng ra như vậy: compositor nhận ra màn hình theo EDID như
+KWin và đọc `~/.config/kwinoutputconfig.json`. `mode` hay `scale` đặt trong file cấu hình ở trên vẫn
+được ưu tiên. Rút màn hình thì thanh bar chuyển sang màn hình còn lại, hoặc chờ màn hình cắm vào sau.
+
 **Màn hình tỉ lệ cao (HiDPI).** Lúc cắm màn hình, compositor tính mật độ điểm ảnh từ cỡ (mm) và độ
 phân giải rồi chọn tỉ lệ theo bậc 0,25 (ví dụ laptop 14" 2880×1800 → 1,75; 13,3" Full HD → 1,25;
 màn 27" 2K → 1). Tỉ lệ đã chọn ghi trong session.log; chưa vừa mắt thì chỉnh bằng phím
