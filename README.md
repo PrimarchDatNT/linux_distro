@@ -181,7 +181,9 @@ App GTK và app Wayland khác gõ tiếng Việt qua giao thức text-input v3. 
 
 **Desktop 3 (cửa sổ tự do).** App mới mở ở cỡ nó tự chọn, đặt vào chỗ ít đè lên cửa sổ khác nhất
 (màn hình trống thì ở giữa). Bấm vào cửa sổ nào thì nó lên trên cùng. Mỗi cửa sổ có thanh tiêu đề mảnh theo màu của distro
-(foot, alacritty, kitty, app Qt, Chromium…; app GTK và Firefox giữ thanh tiêu đề của chính chúng):
+(foot, alacritty, kitty, app Qt, Chromium/Brave khi bật "Use system title bar and borders"…). App tự vẽ
+thanh tiêu đề giữ thanh của chính chúng, không thêm thanh thứ hai: app GTK, Firefox, Chromium/Brave mặc
+định, app Electron có thanh tiêu đề riêng (VS Code…):
 
 - kéo thanh tiêu đề để di chuyển, bấm đúp để phóng to / thu về;
 - nút thu nhỏ, phóng to, đóng bên phải; cửa sổ thu nhỏ vẫn có tab mờ trên bar, bấm để hiện lại;
@@ -367,7 +369,8 @@ code của niri.
 - Menu của app (chuột phải, menu thả xuống) giữ chuột và bàn phím: bấm ra ngoài thì menu đóng,
   phím mũi tên và Enter đi vào menu.
 - Xin app không tự vẽ thanh tiêu đề và viền (xdg-decoration, chế độ server-side) để các ô gọn.
-  App GTK vẫn tự vẽ, nhưng bỏ bóng đổ và bo góc nhờ trạng thái tiled.
+  App GTK vẫn tự vẽ, nhưng bỏ bóng đổ và bo góc nhờ trạng thái tiled. App nói rõ muốn tự vẽ
+  (client-side: Chromium, Brave, Electron có thanh tiêu đề riêng) thì được tự vẽ, như KWin.
 - Layer-shell: thanh bar giữ riêng dải trên cùng, cửa sổ xếp vào phần còn lại (tính từ vùng
   bar giữ, không cố định). Không có bar thì cửa sổ dùng cả màn hình.
 - IPC cho bar: compositor mở socket `$XDG_RUNTIME_DIR/linux-distro-<wayland>.sock`, đặt đường dẫn

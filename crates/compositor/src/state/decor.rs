@@ -2,7 +2,8 @@
 //! Thanh tiêu đề và viền do compositor vẽ cho cửa sổ tự do ở Desktop 3.
 //!
 //! - Chỉ vẽ cho app đã đồng ý để compositor lo viền (xdg-decoration "server-side": foot,
-//!   alacritty, kitty, app Qt, Chromium…). App tự vẽ thanh tiêu đề (GTK, Firefox) giữ thanh của nó.
+//!   alacritty, kitty, app Qt, Chromium bật thanh tiêu đề hệ thống…). App tự vẽ thanh tiêu đề (GTK,
+//!   Firefox, hay xin "client-side" như Chromium, Brave mặc định, Electron) giữ thanh của nó.
 //! - Khung của một cửa sổ = thanh tiêu đề cao [`TITLE_H`] + phần nội dung của app. Mô hình
 //!   `layout::Floating` tính theo khung; app chỉ được báo cỡ phần nội dung.
 //! - Kéo thanh tiêu đề để di chuyển, bấm đúp để phóng to / thu về; ba nút thu nhỏ, phóng to, đóng;
