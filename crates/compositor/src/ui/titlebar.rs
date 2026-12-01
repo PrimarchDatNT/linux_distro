@@ -58,8 +58,9 @@ pub struct Fonts {
 }
 
 impl Fonts {
-    /// Google Sans cho tên cửa sổ (biểu tượng nút lấy từ RobotoMono Nerd Font Propo); chưa có thì
-    /// RobotoMono Nerd Font Propo hoặc một font đơn cách thường gặp.
+    /// Font chung đã chọn trong KDE cho tên cửa sổ, chưa chọn thì Google Sans (biểu tượng nút lấy từ
+    /// RobotoMono Nerd Font Propo); không có thì RobotoMono Nerd Font Propo hoặc một font đơn cách
+    /// thường gặp.
     pub fn load() -> Option<Self> {
         let files = [NERD_REGULAR, "DejaVuSansMono.ttf", "dejavu/DejaVuSansMono.ttf", "NotoSansMono-Regular.ttf"];
         Some(Self { regular: load_single(400.0, &files)? })

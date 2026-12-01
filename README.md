@@ -6,9 +6,10 @@ Distro nhẹ dựa trên CachyOS, phần riêng là giao diện: một thanh bar
 - **Desktop 2**: một vùng cố định tự chia ô cho cửa sổ mới, kéo khe giữa hai ô để chỉnh tỉ lệ.
 - **Desktop 3**: cửa sổ tự do, kéo thả chồng lên nhau như KDE.
 
-Giao diện dùng bảng màu "Materia Manjaro" (giống Ghostty); chữ là Google Sans (giấy phép OFL, gói của
-distro cài kèm), biểu tượng lấy từ RobotoMono Nerd Font; chữ trên giao diện bằng tiếng Anh (README và
-chú thích trong code vẫn tiếng Việt).
+Giao diện dùng bảng màu "Materia Manjaro" (giống Ghostty). Chữ dùng font chung đã chọn trong KDE
+(System Settings → Text & Fonts, ví dụ Noto Sans Medium), giống mọi app KDE; chưa chọn thì dùng Google
+Sans (giấy phép OFL, gói của distro cài kèm). Biểu tượng lấy từ RobotoMono Nerd Font. Chữ trên giao
+diện bằng tiếng Anh (README và chú thích trong code vẫn tiếng Việt).
 
 ## Cấu trúc
 
@@ -469,9 +470,15 @@ nằm trong `textrender::Settings`, chỉnh rồi chạy lại `font-lab` để 
 
 **Kiểu mặc định của distro là kiểu 5** (`Settings::RECOMMENDED`): thanh bar, trung tâm điều
 khiển, menu ứng dụng, màn khoá và thanh tiêu đề do compositor vẽ đều dùng thiết lập này (qua
-`ui_kit::fonts`), chữ giao diện là Google Sans đậm hơn một chút (`UI_WEIGHT_BOOST`). Mỗi đoạn chữ
-được vẽ ở độ phân giải thật của màn hình (có tính tỉ lệ HiDPI). Máy chưa cài Google Sans thì dùng
-RobotoMono Nerd Font Propo, không có nữa thì một font đơn cách thường gặp.
+`ui_kit::fonts`). Mỗi đoạn chữ được vẽ ở độ phân giải thật của màn hình (có tính tỉ lệ HiDPI).
+Chọn font theo thứ tự:
+
+1. Font chung đã chọn trong KDE: dòng `font=` nhóm `[General]` của `kdeglobals`. File font tìm bằng
+   `fc-match` như app Qt, GTK. Chữ thường đúng độ đậm đã chọn (Medium thì 500), chữ đậm 700. Cỡ chữ vẫn
+   theo thiết kế của từng giao diện. Đổi font trong KDE thì màn khoá nhận ngay lần khoá sau, thanh bar
+   và thanh tiêu đề nhận ở lần vào phiên sau.
+2. Chưa chọn (hoặc máy không có font đó): Google Sans, đậm hơn một chút (`UI_WEIGHT_BOOST`).
+3. Không có Google Sans: RobotoMono Nerd Font Propo, không có nữa thì một font đơn cách thường gặp.
 
 ## Luật chia ở Desktop 2 (kiểu thông minh)
 
@@ -490,6 +497,6 @@ RobotoMono Nerd Font Propo, không có nữa thì một font đơn cách thườ
 
 ## Ghi chú
 
-- Font: giao diện tìm Google Sans và "RobotoMono Nerd Font Propo" trong font hệ thống. Máy chưa
-  cài thì chữ vẫn hiện bằng font khác, nhưng biểu tượng Nerd Font sẽ thành ô vuông.
+- Font: giao diện dùng font chung của KDE (hoặc Google Sans) và "RobotoMono Nerd Font Propo" trong
+  font hệ thống. Máy chưa cài thì chữ vẫn hiện bằng font khác, nhưng biểu tượng Nerd Font sẽ thành ô vuông.
 - Giấy phép: chưa chọn. Nếu fork niri (GPL-3.0) thì phần đó phải theo GPL-3.0.

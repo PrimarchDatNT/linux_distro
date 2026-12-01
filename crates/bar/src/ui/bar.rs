@@ -55,9 +55,10 @@ pub struct Fonts {
 }
 
 impl Fonts {
-    /// Chữ: Google Sans (thường 400, đậm 700), biểu tượng lấy từ RobotoMono Nerd Font Propo. Máy
-    /// chưa có Google Sans thì dùng RobotoMono Nerd Font Propo (có biểu tượng), không có nữa thì một
-    /// font đơn cách thường gặp.
+    /// Chữ: font chung đã chọn trong KDE (thường đúng độ đậm đã chọn, ví dụ Medium; đậm 700), chưa
+    /// chọn thì Google Sans (thường 400, đậm 700); biểu tượng lấy từ RobotoMono Nerd Font Propo. Máy
+    /// không có cả hai thì dùng RobotoMono Nerd Font Propo (có biểu tượng), không có nữa thì một font
+    /// đơn cách thường gặp.
     pub fn load() -> Option<Self> {
         let pair = ui_kit::fonts::load_pair((400.0, 700.0), ui_kit::fonts::NERD_BOLD)?;
         Some(Self { regular: pair.first, bold: pair.second })

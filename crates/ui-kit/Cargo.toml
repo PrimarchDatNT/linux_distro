@@ -1,11 +1,12 @@
 [package]
 name = "ui-kit"
-description = "Bộ phận giao diện dùng chung: bảng màu, vẽ chữ và hình bằng CPU, nạp font, biểu tượng, ảnh PNG."
+description = "Bộ phận giao diện dùng chung: bảng màu, vẽ chữ và hình bằng CPU, nạp font (theo font đã chọn trong KDE), biểu tượng, ảnh PNG."
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
 textrender.workspace = true
+platform.workspace = true
 png.workspace = true
 
 [features]

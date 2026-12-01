@@ -1,6 +1,6 @@
 [package]
 name = "platform"
-description = "Phần dùng chung không dính giao diện: thư mục XDG, file .desktop / kdeglobals, PATH, giờ, mật khẩu."
+description = "Phần dùng chung không dính giao diện: thư mục XDG, file .desktop / kdeglobals, font của KDE, PATH, giờ, mật khẩu."
 version.workspace = true
 edition.workspace = true
 

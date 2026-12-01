@@ -6,7 +6,7 @@
 
 use textrender::{Canvas, Renderer};
 use ui_kit::Painter;
-use ui_kit::fonts::{self, Source};
+use ui_kit::fonts;
 use ui_kit::palette::{ACCENT, FG, LOCK_DIM as DIM, MUTED, PAGE, RAISE, RED, YELLOW};
 
 const ICON_LOCK: &str = "\u{f023}";
@@ -48,12 +48,12 @@ pub struct Fonts {
 }
 
 impl Fonts {
-    /// Google Sans (biểu tượng lấy từ RobotoMono Nerd Font Propo; mảnh nhất là 400, đồng hồ lớn
-    /// dùng luôn bản đó); chưa có thì RobotoMono Nerd Font Propo, không có nữa thì một font đơn
-    /// cách thường gặp.
+    /// Font chung đã chọn trong KDE, không thì Google Sans (biểu tượng lấy từ RobotoMono Nerd Font
+    /// Propo; đồng hồ lớn dùng luôn độ đậm của chữ thường); chưa có thì RobotoMono Nerd Font Propo,
+    /// không có nữa thì một font đơn cách thường gặp.
     pub fn load() -> Option<Self> {
         let pair = fonts::load_pair((400.0, 400.0), fonts::NERD_LIGHT)?;
-        Some(Self { light: pair.second, regular: pair.first, mono: pair.source != Source::Ui })
+        Some(Self { light: pair.second, regular: pair.first, mono: pair.source.monospaced() })
     }
 }
 

@@ -5,7 +5,8 @@
 //! - [`palette`]: bảng màu Materia Manjaro, mỗi màu một tên;
 //! - [`Painter`]: vẽ chữ và hình theo pixel logic (tự nhân tỉ lệ màn hình);
 //! - [`text`]: đo, cắt bớt chữ, đặt đường chân chữ;
-//! - [`fonts`]: nạp font giao diện (Google Sans, RobotoMono Nerd Font, font dự phòng);
+//! - [`fonts`]: nạp font giao diện (font chung của KDE, Google Sans, RobotoMono Nerd Font, font dự phòng);
+//! - [`fontconfig`]: tìm file font theo họ và độ đậm như app Qt, GTK;
 //! - [`icon`]: ảnh biểu tượng RGBA và cách vẽ thu nhỏ;
 //! - [`shape`]: bo góc cả ảnh, trộn ảnh trong suốt;
 //! - [`region`]: vùng bấm và tìm vùng dưới con trỏ;
@@ -13,6 +14,7 @@
 //! - [`png`]: ghi ảnh xem trước;
 //! - `wl` (tính năng `wayland`, chỉ Linux): phần smithay-client-toolkit dùng chung cho các client.
 
+pub mod fontconfig;
 pub mod fonts;
 pub mod icon;
 pub mod painter;
