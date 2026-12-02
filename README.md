@@ -260,8 +260,11 @@ tượng trên thanh bar, bên trái nút clipboard và nút `+`, và trong mụ
 - app cần chú ý (tin nhắn mới…) có chấm xanh ở góc biểu tượng; app báo "không quan trọng" chỉ hiện
   (chữ mờ) trong trung tâm điều khiển.
 
-Khay theo chuẩn StatusNotifierItem qua D-Bus (như KDE, waybar): thanh bar tự làm
-`org.kde.StatusNotifierWatcher`, nếu máy đã có cái khác (KDE đang chạy) thì dùng chung cái đó. Biểu
+Khay theo chuẩn StatusNotifierItem qua D-Bus (như KDE, waybar). Dịch vụ ghi danh
+`org.kde.StatusNotifierWatcher` nằm ở compositor, sống suốt phiên (như KDE đặt trong kded chứ không
+trong plasmashell): thanh bar mở lại thì app vẫn giữ biểu tượng; app Electron (Slack, Discord…) thấy
+dịch vụ này biến mất là gỡ biểu tượng luôn, không ghi danh lại. Chạy thanh bar riêng mà máy chưa có
+dịch vụ đó thì bar tự làm; máy đã có cái khác (KDE đang chạy) thì dùng chung cái đó. Biểu
 tượng lấy từ ảnh app gửi, hoặc tìm theo tên trong theme biểu tượng (theme GTK đang chọn, rồi
 breeze-dark, Papirus, Adwaita, hicolor; đặt `TRE_ICON_THEME` để chọn theme khác); biểu
 tượng một màu ("-symbolic") được tô sáng cho hợp nền tối. Mỗi theme chỉ nhớ danh sách thư mục (theo

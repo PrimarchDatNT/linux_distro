@@ -121,6 +121,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    // Dịch vụ khay ứng dụng: giữ tên trước khi mở thanh bar, sống suốt phiên (bar mở lại thì app không
+    // mất biểu tượng). Sau mọi lần đặt biến môi trường ở trên: zbus chạy thêm luồng.
+    crate::services::tray_watcher::start();
     // Thanh bar sập thì tự mở lại; chương trình con nào thoát thì dọn (xem services/process.rs).
     let mut bar = bar.map(crate::services::process::Bar::start);
     if bar.is_none() {

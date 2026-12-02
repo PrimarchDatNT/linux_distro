@@ -2,7 +2,9 @@
 //! Khay ứng dụng chạy nền qua D-Bus (phiên người dùng), ở một luồng riêng.
 //!
 //! - App (Discord, Steam, Telegram, nm-applet, fcitx5…) đăng ký biểu tượng với
-//!   `org.kde.StatusNotifierWatcher`. Chưa ai giữ tên đó (không chạy KDE hay waybar) thì bar tự làm
+//!   `org.kde.StatusNotifierWatcher`. Trong phiên TRE, compositor giữ tên đó suốt phiên
+//!   (`services::tray_watcher` của compositor), để bar mở lại không làm app mất biểu tượng; bar chỉ
+//!   là host. Chạy bar riêng mà chưa ai giữ tên (không có KDE, waybar, compositor) thì bar tự làm
 //!   watcher: ghi danh sách app, bỏ app khi tên của nó rời bus.
 //! - Bar làm host: đọc thuộc tính từng app (StatusNotifierItem), nghe tín hiệu đổi biểu tượng/tên/
 //!   trạng thái, gọi Activate khi bấm, lấy menu và bấm mục menu (com.canonical.dbusmenu).
