@@ -15,6 +15,7 @@ use smithay_drm_extras::drm_scanner::DrmScanEvent;
 use super::frames::Screen;
 use super::udev_of;
 use crate::domain::config::{ModeChoice, ModeInfo, guess_scale, pick_mode};
+use crate::domain::displays::{self, Identity, Known};
 use crate::domain::{kde_outputs, tv};
 use crate::render::elements::OutputElement;
 use crate::state::Comp;
@@ -42,37 +43,16 @@ pub fn scan_connectors(state: &mut Comp) {
 fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc::Handle) {
     let name = format!("{}-{}", connector.interface().as_str(), connector.interface_id());
     let modes = connector.modes();
-    let infos: Vec<ModeInfo> = modes
-        .iter()
-        .map(|m| ModeInfo {
-            width: m.size().0,
-            height: m.size().1,
-            refresh: WlMode::from(*m).refresh,
-            preferred: m.mode_type().contains(ModeTypeFlags::PREFERRED),
-            interlaced: m.flags().contains(ModeFlags::INTERLACE),
-        })
-        .collect();
+    let infos: Vec<ModeInfo> = modes.iter().map(mode_info).collect();
     eprintln!("Màn hình {name} có các chế độ (* là chế độ màn hình đề nghị): {}", mode_list(&infos));
-    // Chế độ: tự đặt trong cấu hình, không có thì như KDE đã lưu cho màn hình này (theo EDID), không
-    // có nữa thì chế độ TV không cắt mép (domain::tv), không có nữa thì độ phân giải màn hình đề nghị
-    // ở tần số cao nhất.
+    // Màn hình là ai (EDID), và những gì đã biết về nó: TRE đã nhớ (`tre --output`), KDE đã lưu,
+    // TV có cắt mép không. Chế độ chọn theo `displays::initial_mode`.
     let edid = udev_of(&mut state.backend).and_then(|u| read_edid(u.manager.device(), connector.handle()));
-    let kde = edid.as_ref().and_then(|edid| kde_outputs::load_for(edid, &name));
-    let tv = edid.as_deref().and_then(tv::video_capability);
-    if let Some(cap) = tv {
+    let identity = edid.as_deref().map_or_else(Identity::default, |edid| identify(edid, &name));
+    if let Some(cap) = identity.known.tv {
         eprintln!("Màn hình {name} (TV): chế độ IT {:?}, chế độ CE {:?}", cap.it, cap.ce);
     }
-    let exact = |m: &ModeInfo| ModeChoice::Exact { width: m.width, height: m.height, refresh_hz: Some(m.refresh as f64 / 1000.0) };
-    let (choice, source) = match (state.config.configured_mode(&name), kde.as_ref().and_then(|k| k.mode)) {
-        (Some(c), _) => (c, "cấu hình"),
-        (None, Some((width, height, refresh))) => {
-            (ModeChoice::Exact { width, height, refresh_hz: Some(refresh as f64 / 1000.0) }, "như KDE")
-        }
-        (None, None) => match tv.and_then(|cap| tv::underscanned_mode(&infos, cap)) {
-            Some(i) => (exact(&infos[i]), "TV không cắt mép"),
-            None => (ModeChoice::Auto, "tự chọn"),
-        },
-    };
+    let (choice, source) = displays::initial_mode(&infos, state.config.configured_mode(&name), &identity.known);
     let picked = pick_mode(&infos, choice).or_else(|| {
         eprintln!("Màn hình {name} không có chế độ {choice:?} ({source}), dùng chế độ tự chọn.");
         pick_mode(&infos, ModeChoice::Auto)
@@ -93,13 +73,21 @@ fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc:
         PhysicalProperties {
             size: (phys_w as i32, phys_h as i32).into(),
             subpixel: connector.subpixel().into(),
-            make: "Unknown".into(),
-            model: "Unknown".into(),
+            make: edid.as_deref().and_then(displays::maker).unwrap_or_else(|| "Unknown".into()),
+            model: Some(identity.label.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| "Unknown".into()),
         },
     );
-    // Tỉ lệ: trong cấu hình, không có thì như KDE đã lưu, không có nữa thì đoán theo cỡ và độ phân
-    // giải màn hình.
-    let guess = kde.as_ref().and_then(|k| k.scale).unwrap_or_else(|| guess_scale((phys_w as i32, phys_h as i32), (wl_mode.size.w, wl_mode.size.h)));
+    // Tỉ lệ: trong cấu hình (`Comp::preferred_scale`), không có thì TRE đã nhớ, rồi KDE đã lưu, không
+    // có nữa thì đoán theo cỡ và độ phân giải màn hình.
+    let known = &identity.known;
+    let guess = known
+        .saved
+        .as_ref()
+        .and_then(|s| s.scale)
+        .or(known.kde_scale)
+        .unwrap_or_else(|| guess_scale((phys_w as i32, phys_h as i32), (wl_mode.size.w, wl_mode.size.h)));
+    let label = identity.label.clone();
+    output.user_data().insert_if_missing(|| identity);
     let (global, scale) = state.add_output(&output, wl_mode, WlMode::from(modes[preferred]), Transform::Normal, guess);
 
     let Some(udev) = udev_of(&mut state.backend) else { return };
@@ -151,11 +139,12 @@ fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc:
     rates.dedup();
     let rates: Vec<String> = rates.iter().map(|r| format!("{:.2}", *r as f64 / 1000.0)).collect();
     eprintln!(
-        "Màn hình {name}: {}, {phys_w}×{phys_h} mm, tỉ lệ {scale} (tự đoán {guess}); chế độ {choice:?} ({source}), có {} Hz",
+        "Màn hình {name}{}: {}, {phys_w}×{phys_h} mm, tỉ lệ {scale} (tự đoán {guess}); chế độ {choice:?} ({source}), có {} Hz",
+        if label.is_empty() { String::new() } else { format!(" ({label})") },
         hz(&wl_mode),
         rates.join(" / ")
     );
-    udev.screens.insert(crtc, Screen::new(output, global, drm));
+    udev.screens.insert(crtc, Screen::new(output, global, drm, modes.to_vec()));
     // Night Light đang bật: màn hình mới cũng ngả vàng (bảng gamma mặc định của card là màu gốc).
     udev.reapply_gamma(crtc);
     udev.schedule_render(crtc, Duration::ZERO);
@@ -169,6 +158,35 @@ fn connector_disconnected(state: &mut Comp, crtc: crtc::Handle) {
     state.orphan_layers_of(&screen.output);
     state.space.unmap_output(&screen.output);
     state.display_handle.remove_global::<Comp>(screen.global);
+}
+
+/// Màn hình có EDID `edid`, đang cắm vào cổng `connector`: mã nhận dạng, tên, và những gì TRE, KDE
+/// đã lưu cho nó.
+fn identify(edid: &[u8], connector: &str) -> Identity {
+    let identifier = displays::edid_identifier(edid);
+    let kde = kde_outputs::load_for(edid, connector);
+    let saved = identifier.as_ref().and_then(|id| displays::load_saved().into_iter().find(|s| &s.identifier == id));
+    Identity {
+        identifier,
+        label: displays::product_name(edid).unwrap_or_default(),
+        known: Known {
+            saved,
+            kde_mode: kde.as_ref().and_then(|k| k.mode),
+            kde_scale: kde.as_ref().and_then(|k| k.scale),
+            tv: tv::video_capability(edid),
+        },
+    }
+}
+
+/// Những gì cần để chọn một chế độ DRM (`domain::config::pick_mode`).
+pub(super) fn mode_info(m: &smithay::reexports::drm::control::Mode) -> ModeInfo {
+    ModeInfo {
+        width: m.size().0,
+        height: m.size().1,
+        refresh: WlMode::from(*m).refresh,
+        preferred: m.mode_type().contains(ModeTypeFlags::PREFERRED),
+        interlaced: m.flags().contains(ModeFlags::INTERLACE),
+    }
 }
 
 /// EDID của màn hình đang cắm vào cổng `conn` (thuộc tính `EDID` của DRM).

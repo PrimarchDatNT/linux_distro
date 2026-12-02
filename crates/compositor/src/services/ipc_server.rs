@@ -84,6 +84,19 @@ impl Comp {
                             match ipc::decode::<Command>(&line) {
                                 // Hỏi số liệu: trả riêng cho người hỏi, không vẽ lại (khỏi làm lệch số liệu).
                                 Some(Command::Stats { seconds, frames }) => data.state.reply_stats(id, seconds, frames),
+                                // Màn hình: trả lời riêng người hỏi (`tre --output`, state::displays).
+                                Some(Command::Outputs) => {
+                                    let outputs = data.state.outputs_info();
+                                    data.state.reply(id, ipc::encode(&ipc::OutputsReply { outputs }));
+                                }
+                                Some(Command::ConfigureOutput { name, mode, scale }) => {
+                                    let configure = data.state.configure_output(name.as_deref(), mode.as_deref(), scale.as_deref());
+                                    data.state.reply(id, ipc::encode(&ipc::ConfigureReply { configure }));
+                                }
+                                Some(Command::ConfirmOutput) => {
+                                    let configure = data.state.confirm_output();
+                                    data.state.reply(id, ipc::encode(&ipc::ConfigureReply { configure }));
+                                }
                                 Some(cmd) => {
                                     data.state.run_command(cmd);
                                     redraw = true;
@@ -108,8 +121,7 @@ impl Comp {
         }
     }
 
-    /// Trả số liệu hiệu năng cho client `id` (lệnh `stats`, xem `domain::stats`). Socket đang ở chế độ
-    /// không chặn: đổi sang chặn (tối đa 1 giây) để ghi trọn tin, rồi đổi lại.
+    /// Trả số liệu hiệu năng cho client `id` (lệnh `stats`, xem `domain::stats`).
     fn reply_stats(&mut self, id: u64, seconds: u32, frames: u32) {
         let app = |win: u64| {
             let toplevel = self.desks.window(win)?.toplevel()?.clone();
@@ -117,7 +129,12 @@ impl Comp {
             Some((toplevel_app_id(&toplevel), pid))
         };
         let stats = self.stats.report(std::time::Instant::now(), seconds, frames.min(2048), app);
-        let line = ipc::encode(&ipc::StatsReply { stats });
+        self.reply(id, ipc::encode(&ipc::StatsReply { stats }));
+    }
+
+    /// Gửi tin trả lời (một dòng đã mã hoá) cho riêng client `id`. Socket đang ở chế độ không chặn: đổi sang chặn (tối đa
+    /// 1 giây) để ghi trọn tin, rồi đổi lại.
+    fn reply(&mut self, id: u64, line: String) {
         let Some((_, stream)) = self.ipc.clients.iter_mut().find(|(c, _)| *c == id) else { return };
         let _ = stream.set_nonblocking(false);
         let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(1)));
@@ -204,8 +221,8 @@ impl Comp {
                 self.night_set_temperature(kelvin);
                 return;
             }
-            // Trả lời ngay ở chỗ đọc lệnh (cần biết ai hỏi), xem `reply_stats`.
-            Command::Stats { .. } => {}
+            // Trả lời ngay ở chỗ đọc lệnh (cần biết ai hỏi), xem `reply_stats`, `reply`.
+            Command::Stats { .. } | Command::Outputs | Command::ConfigureOutput { .. } | Command::ConfirmOutput => {}
             Command::Launch { command, terminal, app_ids } => {
                 if terminal {
                     crate::input::actions::spawn_terminal_with(&mut *self.launcher, self.config.terminal.as_deref(), &["-e", "sh", "-c", &command]);

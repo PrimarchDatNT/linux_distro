@@ -4,6 +4,7 @@
 pub mod arrange;
 pub mod decor;
 pub mod desks;
+pub mod displays;
 pub mod frame;
 pub mod geometry;
 pub mod launch;
@@ -164,6 +165,8 @@ pub struct Comp {
     pub clients_gone: Arc<AtomicBool>,
     /// Tiến trình xwayland-satellite (cửa sổ của app X11 tới qua kết nối của nó).
     pub xwayland_pid: Option<u32>,
+    /// Chế độ hiển thị vừa đổi bằng `tre --output`, đang chờ xác nhận (`state::displays`).
+    pub output_change: Option<crate::state::displays::PendingChange>,
 }
 
 impl Comp {
@@ -262,6 +265,7 @@ impl Comp {
             stats: crate::domain::stats::FrameStats::default(),
             launcher,
             night,
+            output_change: None,
             clients_gone: Arc::new(AtomicBool::new(false)),
             xwayland_pid: None,
         }

@@ -178,6 +178,73 @@ pub enum Command {
         #[serde(default)]
         frames: u32,
     },
+    /// Hỏi danh sách màn hình và các chế độ của chúng (`tre --output`): compositor trả
+    /// [`OutputsReply`] cho riêng người hỏi.
+    Outputs,
+    /// Đổi chế độ hiển thị và/hoặc tỉ lệ của màn hình `name` (`None`: màn hình duy nhất đang cắm).
+    /// `mode`: `auto`, `preferred`, `3840x2160` hay `3840x2160@30`; `scale`: `auto`, `2`, `150%`.
+    /// Đổi chế độ thì phải xác nhận ([`Command::ConfirmOutput`]) trong [`ConfigureResult::confirm_secs`]
+    /// giây, không thì compositor tự quay về chế độ cũ. Trả [`ConfigureReply`] cho người hỏi.
+    ConfigureOutput {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scale: Option<String>,
+    },
+    /// Giữ chế độ vừa đổi (và nhớ cho màn hình đó). Trả [`ConfigureReply`].
+    ConfirmOutput,
+}
+
+/// Trả lời [`Command::Outputs`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OutputsReply {
+    pub outputs: Vec<OutputInfo>,
+}
+
+/// Một màn hình đang cắm.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OutputInfo {
+    /// Tên cổng, ví dụ `HDMI-A-1`.
+    pub name: String,
+    /// Tên màn hình trong EDID (`SMART TV`, `Panasonic-TV`), rỗng nếu không có.
+    pub label: String,
+    pub width: i32,
+    pub height: i32,
+    pub refresh_mhz: i32,
+    pub scale: f64,
+    /// Cỡ thật, mm.
+    pub physical_mm: (i32, i32),
+    /// Các chế độ màn hình nhận (rỗng nếu backend không đổi được chế độ, như khi chạy lồng).
+    pub modes: Vec<OutputMode>,
+    /// TRE đang nhớ thiết lập riêng cho màn hình này.
+    pub remembered: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutputMode {
+    pub width: i32,
+    pub height: i32,
+    pub refresh_mhz: i32,
+    pub preferred: bool,
+    pub current: bool,
+}
+
+/// Trả lời [`Command::ConfigureOutput`] và [`Command::ConfirmOutput`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ConfigureReply {
+    pub configure: ConfigureResult,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ConfigureResult {
+    pub ok: bool,
+    /// Đã làm gì, hoặc vì sao không làm được.
+    pub message: String,
+    /// Đổi chế độ: phải xác nhận trong chừng này giây, không thì tự quay lại.
+    #[serde(default)]
+    pub confirm_secs: Option<u32>,
 }
 
 fn default_stats_seconds() -> u32 {
@@ -468,6 +535,23 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(decode::<State>(&encode(&s)), Some(s));
+    }
+
+    #[test]
+    fn output_messages() {
+        let cmd = Command::ConfigureOutput { name: None, mode: Some("3840x2160@30".into()), scale: Some("2".into()) };
+        let line = encode(&cmd);
+        assert_eq!(line, "{\"cmd\":\"configure_output\",\"mode\":\"3840x2160@30\",\"scale\":\"2\"}\n");
+        assert_eq!(decode::<Command>(&line), Some(cmd));
+        assert_eq!(decode::<Command>("{\"cmd\":\"outputs\"}"), Some(Command::Outputs));
+        assert_eq!(decode::<Command>("{\"cmd\":\"confirm_output\"}"), Some(Command::ConfirmOutput));
+        // Trả lời không lẫn với trạng thái hay số liệu (công cụ dòng lệnh đọc thử từng loại).
+        let reply = encode(&ConfigureReply { configure: ConfigureResult { ok: true, message: "x".into(), confirm_secs: Some(15) } });
+        assert_eq!(decode::<OutputsReply>(&reply), None);
+        assert_eq!(decode::<State>(&reply), None);
+        let outputs = encode(&OutputsReply { outputs: vec![OutputInfo { name: "HDMI-A-1".into(), ..Default::default() }] });
+        assert_eq!(decode::<ConfigureReply>(&outputs), None);
+        assert_eq!(decode::<OutputsReply>(&outputs).unwrap().outputs[0].name, "HDMI-A-1");
     }
 
     #[test]

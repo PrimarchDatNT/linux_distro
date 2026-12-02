@@ -29,7 +29,8 @@ use smithay::backend::session::libseat::{LibSeatSession, LibSeatSessionNotifier}
 use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu};
 use smithay::desktop::utils::OutputPresentationFeedback;
-use smithay::output::Output;
+use smithay::backend::drm::output::DrmOutputRenderElements;
+use smithay::output::{Mode as WlMode, Output};
 use smithay::reexports::calloop::{Dispatcher, EventLoop, LoopHandle};
 use smithay::reexports::drm::control::Device as _;
 use smithay::reexports::drm::control::crtc;
@@ -44,7 +45,8 @@ use self::frames::Screen;
 use crate::state::LoopData;
 use crate::render::backend::Backend;
 use crate::render::cursor::{Cursor, PointerLook};
-use crate::render::elements::Scene;
+use crate::render::elements::{OutputElement, Scene};
+use crate::domain::config::ModeInfo;
 use crate::domain::input::CursorShape;
 use crate::state::Comp;
 
@@ -110,6 +112,30 @@ impl Backend for Udev {
         for crtc in crtcs {
             self.apply_gamma(crtc, rgb);
         }
+    }
+
+    fn output_modes(&self, output: &Output) -> Vec<ModeInfo> {
+        self.screens.values().find(|s| &s.output == output).map_or_else(Vec::new, |s| s.modes.iter().map(connectors::mode_info).collect())
+    }
+
+    /// Đặt chế độ mới cho card (DRM modeset ở khung hình kế tiếp; Smithay thử trước, chế độ card
+    /// hay cổng không chạy được thì báo lỗi ngay), đổi bộ đệm vẽ theo cỡ mới, rồi vẽ lại.
+    fn set_mode(&mut self, output: &Output, index: usize) -> Result<WlMode, String> {
+        let Udev { screens, renderer, .. } = self;
+        let Some((&crtc, screen)) = screens.iter_mut().find(|(_, s)| &s.output == output) else {
+            return Err(format!("không còn màn hình {}", output.name()));
+        };
+        let mode = *screen.modes.get(index).ok_or("màn hình không có chế độ đó")?;
+        let wl = WlMode::from(mode);
+        screen
+            .drm
+            .use_mode(mode, renderer, &DrmOutputRenderElements::<GlesRenderer, OutputElement>::default())
+            .map_err(|e| format!("card không dựng được {}×{} @ {:.2} Hz: {e}", wl.size.w, wl.size.h, wl.refresh as f64 / 1000.0))?;
+        output.change_current_state(Some(wl), None, None, None);
+        // Đặt lại chế độ có thể trả bảng gamma về mặc định: đặt lại màu Night Light.
+        self.reapply_gamma(crtc);
+        self.mark_all_dirty();
+        Ok(wl)
     }
 }
 

@@ -340,6 +340,23 @@ night-light = 19:00-06:00      # lịch Night Light: "always" (luôn bật), "su
                                # vị trí trong Night Light của KDE) hoặc giờ; mặc định theo KDE
 ```
 
+**Đổi chế độ hiển thị, tỉ lệ lúc đang chạy** (như System Settings → Display của KDE, không cần
+đăng xuất):
+
+```sh
+tre --output                                         # các màn hình: chế độ đang dùng, mọi chế độ nhận
+                                                     # (* là chế độ màn hình đề nghị, [ ] là đang dùng)
+tre --output HDMI-A-1 --mode 3840x2160@30 --scale 2  # đổi; chỉ cắm một màn hình thì bỏ tên được
+tre --output --scale 150%                            # chỉ đổi tỉ lệ
+tre --output --mode auto --scale auto                # về tự chọn, bỏ thiết lập riêng
+```
+
+Đổi chế độ thì bấm Enter trong 15 giây để giữ (`--yes`: giữ luôn); không bấm thì màn hình tự quay
+lại chế độ cũ, phòng khi TV báo "no signal". Giữ rồi thì TRE nhớ cho **màn hình đó** (theo EDID, ở
+`~/.config/tre/outputs.json`), không theo cổng: TV 4K và màn 2K cắm cùng cổng HDMI vẫn giữ chế độ,
+tỉ lệ riêng. Chỉ đổi tỉ lệ thì nhớ luôn. Lúc cắm màn hình vào, chế độ lấy theo thứ tự: `mode` trong
+file cấu hình, TRE đã nhớ, KDE đã lưu, chế độ để TV không cắt mép, tự chọn; tỉ lệ cũng vậy (trừ TV).
+
 **Tần số quét.** Nhiều màn hình 75/100/144 Hz vẫn đề nghị chế độ 60 Hz, nên compositor tự chọn tần
 số cao nhất ở độ phân giải đề nghị (ví dụ 2560×1440: 100 Hz thay vì 59,95 Hz). Chế độ đang dùng và
 các tần số có sẵn ghi trong session.log. Card không bật được chế độ đó thì tự lùi về chế độ màn hình
@@ -355,14 +372,15 @@ chuẩn (720p, 1080p): mất một phần thanh bar, mép cửa sổ. TV nào gh
 độ kiểu máy tính (như 1366×768) mà có thể cắt chế độ video, thì compositor dùng chế độ máy tính cùng
 khuôn hình đó, thường cũng là độ phân giải thật của tấm nền (TV "HD ready" 32" đề nghị 720p nhưng
 tấm nền 1366×768): hình vừa khít, chữ nét hơn. session.log ghi "TV không cắt mép". Chỉ áp dụng khi
-chưa đặt `mode` trong cấu hình và KDE chưa lưu chế độ cho TV đó. Vẫn bị cắt thì tắt trong menu hình
+chưa đặt `mode` trong cấu hình, chưa chọn bằng `tre --output` và KDE chưa lưu chế độ cho TV đó. Vẫn bị cắt thì tắt trong menu hình
 ảnh của TV (Panasonic: "16:9 Overscan" → Off; hãng khác: "Just Scan", "Screen Fit", "Full Pixel").
 
 **Màn hình tỉ lệ cao (HiDPI).** Lúc cắm màn hình, compositor tính mật độ điểm ảnh từ cỡ (mm) và độ
 phân giải rồi chọn tỉ lệ theo bậc 0,25 (ví dụ laptop 14" 2880×1800 → 1,75; 13,3" Full HD → 1,25;
-màn 27" 2K → 1). Tỉ lệ đã chọn ghi trong session.log; chưa vừa mắt thì chỉnh bằng phím
-`Super+Ctrl+=`/`-` rồi ghi vào file cấu hình. App mới (GTK4, Qt6, Firefox, Chromium, foot) vẽ sắc nét
-ở cả tỉ lệ lẻ; app cũ vẽ ở tỉ lệ nguyên lớn hơn rồi được thu nhỏ. Thanh bar và màn khoá luôn nét.
+màn 27" 2K → 1). Tỉ lệ đã chọn ghi trong session.log; chưa vừa mắt thì thử bằng phím
+`Super+Ctrl+=`/`-` (tạm thời, tới lúc cắm lại), rồi nhớ bằng `tre --output --scale …`. App mới (GTK4,
+Qt6, Firefox, Chromium, foot) vẽ sắc nét ở cả tỉ lệ lẻ; app cũ vẽ ở tỉ lệ nguyên lớn hơn rồi được
+thu nhỏ. Thanh bar và màn khoá luôn nét.
 
 **Khoá màn hình.** `Super+L`, nút ổ khoá cạnh đồng hồ, hoặc tự khoá sau 10 phút không dùng (trừ khi
 app đang hiện xin giữ màn hình, như trình xem video). Gõ mật khẩu đăng nhập rồi Enter; `Esc` xoá

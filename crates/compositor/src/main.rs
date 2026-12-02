@@ -15,6 +15,8 @@
 //! tre --backend winit      # ép chạy lồng
 //! tre --mod alt|super      # phím chính cho phím tắt
 //! tre --no-bar -c foot     # không mở thanh bar, mở sẵn foot
+//! tre --stats              # số liệu khung hình của phiên đang chạy
+//! tre --output             # màn hình, chế độ hiển thị; đổi: tre --output HDMI-A-1 --mode 3840x2160@30 --scale 2
 //! ```
 
 // Tầng (ai được dùng ai: xem README, mục Cấu trúc):
@@ -27,7 +29,7 @@
 // - wayland: các giao thức Wayland (`*Handler` của Smithay);
 // - backend: chạy trên phần cứng (udev) hoặc lồng trong cửa sổ (winit);
 // - services: chương trình con, IPC cho thanh bar, D-Bus chụp màn hình;
-// - app: dựng tất cả lại và chạy (tham số, phiên, `--stats`).
+// - app: dựng tất cả lại và chạy (tham số, phiên, `--stats`, `--output`).
 mod app;
 mod domain;
 mod ports;

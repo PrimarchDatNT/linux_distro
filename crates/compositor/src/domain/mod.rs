@@ -3,6 +3,7 @@
 
 pub mod apps;
 pub mod config;
+pub mod displays;
 pub mod font_settings;
 pub mod input;
 pub mod kde_outputs;

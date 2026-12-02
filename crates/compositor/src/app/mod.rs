@@ -2,6 +2,7 @@
 //! các chương trình của phiên, rồi chạy vòng sự kiện.
 
 pub mod cli;
+pub mod output_cli;
 #[cfg(not(target_os = "linux"))]
 pub mod preview;
 #[cfg(target_os = "linux")]
@@ -24,6 +25,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("--stats") {
         let rest: Vec<String> = std::env::args().skip(2).collect();
         return stats_cli::cli(&rest);
+    }
+    // `tre --output …`: xem / đổi chế độ hiển thị, tỉ lệ của phiên đang chạy (output_cli.rs).
+    if std::env::args().nth(1).as_deref() == Some("--output") {
+        let rest: Vec<String> = std::env::args().skip(2).collect();
+        if let Err(e) = output_cli::cli(&rest) {
+            eprintln!("tre --output: {e}");
+            std::process::exit(1);
+        }
+        return Ok(());
     }
 
     use smithay::reexports::{calloop::EventLoop, wayland_server::Display};

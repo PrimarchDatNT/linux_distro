@@ -17,7 +17,7 @@ use smithay::desktop::{Space, Window, layer_map_for_output};
 use smithay::output::Output;
 use smithay::reexports::calloop::RegistrationToken;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::drm::control::crtc;
+use smithay::reexports::drm::control::{Mode as DrmMode, crtc};
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -35,6 +35,8 @@ pub(super) struct Screen {
     pub(super) output: Output,
     pub(super) global: GlobalId,
     pub(super) drm: DrmOutput<Allocator, Exporter, Feedback, DrmDeviceFd>,
+    /// Các chế độ màn hình nhận, theo thứ tự màn hình báo (để đổi chế độ lúc đang chạy).
+    pub(super) modes: Vec<DrmMode>,
     /// Đã đưa một khung hình lên, đang chờ màn hình làm mới (vblank).
     pub(super) frame_pending: bool,
     /// Khung hình đang chờ vblank là khung đã che kín (lúc đang khoá): hiện xong thì báo cho khoá.
@@ -49,11 +51,12 @@ pub(super) struct Screen {
 }
 
 impl Screen {
-    pub(super) fn new(output: Output, global: GlobalId, drm: DrmOutput<Allocator, Exporter, Feedback, DrmDeviceFd>) -> Self {
+    pub(super) fn new(output: Output, global: GlobalId, drm: DrmOutput<Allocator, Exporter, Feedback, DrmDeviceFd>, modes: Vec<DrmMode>) -> Self {
         Self {
             output,
             global,
             drm,
+            modes,
             frame_pending: false,
             lock_frame_pending: false,
             dirty: true,
