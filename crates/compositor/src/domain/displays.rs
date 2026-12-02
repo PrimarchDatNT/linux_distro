@@ -126,10 +126,18 @@ pub fn initial_mode(modes: &[ModeInfo], configured: Option<ModeChoice>, known: &
     if let Some(m) = known.saved.as_ref().and_then(|s| s.mode) {
         return (exact(m), "đã nhớ");
     }
+    let automatic = automatic_mode(modes, known.tv);
     if let Some(m) = known.kde_mode {
+        // KWin lưu chế độ cho mọi màn hình nó từng thấy, kể cả khi người dùng không chỉnh gì: đúng độ
+        // phân giải màn hình đề nghị thì coi là KDE tự chọn. TV cần chế độ khác để không cắt mép thì
+        // dùng chế độ đó; người dùng chọn độ phân giải khác trong KDE thì vẫn theo KDE.
+        let preferred = modes.iter().find(|x| x.preferred).map(|x| (x.width, x.height));
+        if automatic.0 != ModeChoice::Auto && preferred == Some((m.0, m.1)) {
+            return automatic;
+        }
         return (exact(m), "như KDE");
     }
-    automatic_mode(modes, known.tv)
+    automatic
 }
 
 /// Chế độ tự chọn: để TV không cắt mép nếu cần (`domain::tv`), không thì độ phân giải đề nghị ở tần
@@ -231,6 +239,15 @@ mod tests {
         let (choice, why) = initial_mode(&tv_modes, None, &tv);
         assert_eq!(why, "TV không cắt mép");
         assert_eq!(pick_mode(&tv_modes, choice), Some(1));
+        // KDE tự lưu 720p (độ phân giải TV đề nghị) cho TV đó: vẫn chọn chế độ không cắt mép.
+        let kde_auto = Known { kde_mode: Some((1280, 720, 60_000)), ..tv.clone() };
+        assert_eq!(initial_mode(&tv_modes, None, &kde_auto).1, "TV không cắt mép");
+        // Người dùng chọn độ phân giải khác trong KDE: theo KDE.
+        let tv_full = [m(1280, 720, 60_000, true), m(1366, 768, 59_790, false), m(1920, 1080, 60_000, false)];
+        let kde_choice = Known { kde_mode: Some((1920, 1080, 60_000)), ..tv.clone() };
+        assert_eq!(initial_mode(&tv_full, None, &kde_choice).1, "như KDE");
+        // Màn hình không phải TV kiểu đó: chế độ KDE lưu luôn được dùng.
+        assert_eq!(initial_mode(&modes, None, &Known { kde_mode: Some((1920, 1080, 60_000)), ..Default::default() }).1, "như KDE");
     }
 
     #[test]

@@ -368,7 +368,7 @@ các tần số có sẵn ghi trong session.log. Card không bật được ch�
 
 **Màn hình đã chỉnh bên KDE.** Màn hình (hay TV) đã chỉnh độ phân giải, tỉ lệ trong System Settings →
 Display của Plasma thì cắm vào phiên này cũng ra như vậy: compositor nhận ra màn hình theo EDID như
-KWin và đọc `~/.config/kwinoutputconfig.json`. `mode` hay `scale` đặt trong file cấu hình ở trên vẫn
+KWin và đọc `~/.config/kwinoutputconfig.json` (cả chế độ KDE ghi dạng thông số quét `cvt`). `mode` hay `scale` đặt trong file cấu hình ở trên vẫn
 được ưu tiên. Rút màn hình thì thanh bar chuyển sang màn hình còn lại, hoặc chờ màn hình cắm vào sau.
 
 **TV cắt mép hình (overscan).** Nhiều TV phóng to hình vào từ HDMI vài phần trăm khi nhận chế độ video
@@ -376,7 +376,8 @@ chuẩn (720p, 1080p): mất một phần thanh bar, mép cửa sổ. TV nào gh
 độ kiểu máy tính (như 1366×768) mà có thể cắt chế độ video, thì compositor dùng chế độ máy tính cùng
 khuôn hình đó, thường cũng là độ phân giải thật của tấm nền (TV "HD ready" 32" đề nghị 720p nhưng
 tấm nền 1366×768): hình vừa khít, chữ nét hơn. session.log ghi "TV không cắt mép". Chỉ áp dụng khi
-chưa đặt `mode` trong cấu hình, chưa chọn bằng `tre --output` và KDE chưa lưu chế độ cho TV đó. Vẫn bị cắt thì tắt trong menu hình
+chưa đặt `mode` trong cấu hình, chưa chọn trên trang Display (hay `tre --output`) và chưa chọn độ
+phân giải khác trong KDE (KDE tự lưu chế độ TV đề nghị cho mọi màn hình nó từng thấy: cái đó không tính). Vẫn bị cắt thì tắt trong menu hình
 ảnh của TV (Panasonic: "16:9 Overscan" → Off; hãng khác: "Just Scan", "Screen Fit", "Full Pixel").
 
 **Màn hình tỉ lệ cao (HiDPI).** Lúc cắm màn hình, compositor tính mật độ điểm ảnh từ cỡ (mm) và độ

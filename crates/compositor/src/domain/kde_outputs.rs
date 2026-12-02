@@ -41,15 +41,36 @@ pub fn parse(json: &str) -> Vec<KdeOutput> {
         .flatten()
         .filter_map(|o| {
             let identifier = o["edidIdentifier"].as_str()?.to_string();
-            let m = &o["mode"];
-            let mode = match (m["width"].as_u64(), m["height"].as_u64(), m["refreshRate"].as_i64()) {
-                (Some(w), Some(h), Some(r)) => Some((u16::try_from(w).ok()?, u16::try_from(h).ok()?, i32::try_from(r).ok()?)),
-                _ => None,
-            };
+            let mode = saved_mode(&o["mode"]);
             let connector = o["connectorName"].as_str().unwrap_or_default().to_string();
             Some(KdeOutput { identifier, connector, mode, scale: o["scale"].as_f64().filter(|s| *s > 0.0) })
         })
         .collect()
+}
+
+/// Chế độ KDE lưu: rộng, cao, tần số (mHz). KWin ghi một trong hai dạng: `width`, `height`,
+/// `refreshRate`; hoặc thông số quét (`cvt`: `hdisplay`, `vdisplay`, `clock` kHz, `htotal`, `vtotal`,
+/// `flags` của DRM), tần số tính từ đó như kernel.
+fn saved_mode(m: &serde_json::Value) -> Option<(u16, u16, i32)> {
+    if let (Some(w), Some(h), Some(r)) = (m["width"].as_u64(), m["height"].as_u64(), m["refreshRate"].as_i64()) {
+        return Some((u16::try_from(w).ok()?, u16::try_from(h).ok()?, i32::try_from(r).ok()?));
+    }
+    let c = &m["cvt"];
+    let (w, h) = (u16::try_from(c["hdisplay"].as_u64()?).ok()?, u16::try_from(c["vdisplay"].as_u64()?).ok()?);
+    let (clock_khz, htotal, vtotal) = (c["clock"].as_u64()?, c["htotal"].as_u64()?, c["vtotal"].as_u64()?);
+    if htotal == 0 || vtotal == 0 {
+        return None;
+    }
+    let mut mhz = clock_khz as f64 * 1_000_000.0 / (htotal * vtotal) as f64;
+    // DRM_MODE_FLAG_INTERLACE (0x10): hai nửa khung mỗi khung; DBLSCAN (0x20): mỗi dòng quét hai lần.
+    let flags = c["flags"].as_u64().unwrap_or(0);
+    if flags & 0x10 != 0 {
+        mhz *= 2.0;
+    }
+    if flags & 0x20 != 0 {
+        mhz /= 2.0;
+    }
+    Some((w, h, mhz.round() as i32))
 }
 
 /// Màn hình đã lưu có mã `identifier`; có nhiều (hai màn cùng loại) thì cái từng cắm vào `connector`.
@@ -97,10 +118,15 @@ mod tests {
             {"connectorName":"HDMI-A-1","edidIdentifier":"VSC 64576 146 22 2025 0","scale":1},
             {"connectorName":"HDMI-A-1","edidIdentifier":"@@@ 1379 69649 12 2017 0","mode":{"flags":1,"height":1080,"refreshRate":60000,"width":1920},"scale":1.25},
             {"connectorName":"DP-2","edidIdentifier":"@@@ 1379 69649 12 2017 0","mode":{"height":2160,"refreshRate":30000,"width":3840}},
-            {"connectorName":"DP-3"}
+            {"connectorName":"DP-3"},
+            {"connectorName":"HDMI-A-1","edidIdentifier":"MEI 41622 16843009 0 2016 0","mode":{"cvt":{"clock":74250,"flags":5,"hdisplay":1280,"hskew":0,"hsyncEnd":1430,"hsyncStart":1390,"htotal":1650,"vdisplay":720,"vscan":0,"vsyncEnd":730,"vsyncStart":725,"vtotal":750},"flags":0},"scale":1},
+            {"connectorName":"HDMI-A-1","edidIdentifier":"VSC 2","mode":{"cvt":{"clock":397980,"flags":5,"hdisplay":2560,"htotal":2680,"vdisplay":1440,"vtotal":1485}}}
         ]},{"name":"setups","data":[]}]"#;
         let saved = parse(json);
-        assert_eq!(saved.len(), 3, "mục không có EDID bị bỏ");
+        assert_eq!(saved.len(), 5, "mục không có EDID bị bỏ");
+        // Dạng thông số quét (cvt): TV Panasonic 720p @ 60 Hz, màn 2K @ 100 Hz.
+        assert_eq!(find(&saved, "MEI 41622 16843009 0 2016 0", "HDMI-A-1").unwrap().mode, Some((1280, 720, 60_000)));
+        assert_eq!(find(&saved, "VSC 2", "HDMI-A-1").unwrap().mode, Some((2560, 1440, 100_000)));
         assert_eq!(saved[0].mode, None, "KDE tự chọn");
         let tv = find(&saved, "@@@ 1379 69649 12 2017 0", "HDMI-A-1").unwrap();
         assert_eq!((tv.mode, tv.scale), (Some((1920, 1080, 60000)), Some(1.25)));
