@@ -7,6 +7,7 @@
 //! - Trang Night Light: công tắc, thanh trượt nhiệt độ màu, lịch.
 //! - Trang Clipboard: lịch sử clipboard (`clipboard.rs`).
 //! - Trang Display: tỉ lệ, tần số quét, độ phân giải của từng màn hình (`display.rs`).
+//! - Trang Windows: mọi cửa sổ của desktop đang xem, mở từ nút "+N" của thanh bar (`windows.rs`).
 //!
 //! File này chỉ vẽ (CPU, textrender) và cho biết vùng bấm; dùng chung cho bản chạy thật và bản xem
 //! trước PNG. Toạ độ tính bằng pixel logic, nhân `scale` khi vẽ.
@@ -17,6 +18,7 @@ pub mod clipboard;
 mod display;
 mod main_page;
 mod pages;
+mod windows;
 
 use std::ops::{Deref, DerefMut};
 
@@ -59,6 +61,7 @@ pub enum Page {
     NightLight,
     Clipboard,
     Display,
+    Windows,
 }
 
 /// Trang Clipboard đang xem gì.
@@ -165,6 +168,9 @@ pub enum PanelHit {
     /// Trang sửa: lưu / huỷ.
     ClipEditSave,
     ClipEditCancel,
+    /// Trang Windows: chuyển tới / đóng một cửa sổ.
+    Window(u64),
+    WindowClose(u64),
     /// Ô Display: mở trang của nó.
     DisplayOpen,
     /// Nút − (`false`) / + (`true`) tỉ lệ của màn hình thứ `.0` trong danh sách.
@@ -234,6 +240,10 @@ pub struct Extra<'a> {
     pub night: &'a ipc::NightLight,
     /// Các màn hình compositor báo (trang Display).
     pub outputs: &'a [ipc::OutputInfo],
+    /// Cửa sổ, tên app, biểu tượng app (trang Windows).
+    pub state: &'a ipc::State,
+    pub names: &'a std::collections::HashMap<String, String>,
+    pub icons: &'a std::collections::HashMap<String, Option<ui_kit::Icon>>,
 }
 
 /// Các mục của menu con đang xem, theo `path` (id các mục từ gốc).
@@ -323,6 +333,7 @@ pub fn draw(
         Page::NightLight => pages::night_page(&mut p, regular, bold, extra.night),
         Page::Clipboard => clipboard::clipboard_page(&mut p, regular, bold, extra.clip, extra.clip_available, ui),
         Page::Display => display::display_page(&mut p, regular, bold, extra.outputs, ui),
+        Page::Windows => windows::windows_page(&mut p, regular, bold, extra.state, extra.names, extra.icons),
     };
     let height = y.ceil();
     let regions = std::mem::take(&mut p.regions);

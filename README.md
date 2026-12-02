@@ -511,9 +511,12 @@ Biểu tượng trên tab là hình chính app cài (theo `Icon=` trong file .de
 và /usr/share/pixmaps trước), không có thì của Papirus, cuối cùng là biểu tượng chung
 `application-default-icon`; `tre-bar --icon-for <app_id>` in ra file tab dùng.
 
-Thanh bar: bấm biểu tượng desktop (tab, chia ô, tự do: Desktop 1, 2, 3) để chuyển desktop, bấm tab để chọn cửa sổ (tab có biểu tượng của app, tên app và PID, không
-ghi tiêu đề cửa sổ cho gọn), bấm biểu tượng đóng trên tab,
-bấm `+` để mở terminal.
+Thanh bar: bấm biểu tượng desktop (tab, chia ô, tự do: Desktop 1, 2, 3) để chuyển desktop, bấm tab
+để chọn cửa sổ (tab có biểu tượng của app, tên app và PID, không ghi tiêu đề cửa sổ cho gọn), bấm
+biểu tượng đóng trên tab, bấm `+` để mở menu ứng dụng. Nhiều cửa sổ quá, không đủ chỗ: tab bỏ PID và
+rút tên app ngắn lại, rồi chỉ còn biểu tượng (như thanh tác vụ của KDE); vẫn không đủ thì có nút
+`+N`, bấm để xem mọi cửa sổ của desktop đang xem (tên app, tiêu đề, PID; bấm để chuyển tới, × để
+đóng). Tab của cửa sổ đang chọn luôn hiện.
 
 Phím tắt (giữ phím chính): `1`/`2`/`3` chuyển desktop, `Shift+1/2/3` chuyển cửa sổ sang desktop
 đó, `Enter` mở terminal, `W`/`Q` đóng cửa sổ, `M` chuyển cửa sổ sang desktop kế tiếp, kéo chuột

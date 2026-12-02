@@ -323,6 +323,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 channel::Event::Msg(FromCompositor::State(state)) => {
                     bar.state = state;
                     bar.draw();
+                    // Trang Windows đang mở: danh sách cửa sổ đổi theo (đóng, mở cửa sổ).
+                    if bar.ui.page == crate::ui::panel::Page::Windows {
+                        bar.draw_panel();
+                    }
                 }
                 channel::Event::Msg(FromCompositor::Key(press)) => bar.media_key(press),
                 channel::Event::Msg(FromCompositor::Toggle(t)) => match t.toggle {

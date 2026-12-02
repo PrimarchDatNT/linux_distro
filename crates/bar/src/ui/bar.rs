@@ -27,6 +27,13 @@ const ICON_CLOSE: &str = lucide::X;
 const PILL_H: f32 = 24.0;
 const PILL_Y: f32 = (HEIGHT as f32 - 1.0 - PILL_H) / 2.0;
 const TITLE_MAX: f32 = 150.0;
+/// Tên app trên tab rút gọn tới chừng này thì thôi, chuyển sang tab chỉ có biểu tượng.
+const TITLE_MIN: f32 = 44.0;
+/// Khoảng cách giữa hai tab.
+const TAB_GAP: f32 = 2.0;
+/// Tab chỉ có biểu tượng, và nút "+N" (các cửa sổ không còn chỗ).
+const ICON_TAB_W: f32 = 9.0 + TAB_ICON + 9.0;
+const MORE_W: f32 = 38.0;
 
 /// Chỗ bấm trên thanh bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +50,70 @@ pub enum Hit {
     Controls,
     /// Biểu tượng của một app trong khay (chỉ số trong danh sách khay).
     Tray(usize),
+    /// Nút "+N": các cửa sổ không còn chỗ trên bar (mở danh sách trong trung tâm điều khiển).
+    MoreWindows,
+}
+
+/// Bề rộng các phần của một tab đủ (pixel logic): tên app (đã cắt ở [`TITLE_MAX`]), PID, nút đóng.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabSize {
+    pub title: f32,
+    pub pid: f32,
+    pub close: f32,
+}
+
+/// Tab vẽ thế nào khi không đủ chỗ (như thanh tác vụ của KDE): đủ; bỏ PID và rút tên app đều nhau;
+/// chỉ biểu tượng; chỉ biểu tượng với nút "+N" cho cửa sổ còn lại.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TabLayout {
+    Full,
+    /// Tên app tối đa chừng này (pixel logic), không có PID.
+    Shrunk(f32),
+    IconsOnly,
+    /// Các tab hiện (chỉ biểu tượng, theo thứ tự), và số cửa sổ dồn vào nút "+N".
+    Overflow { shown: Vec<usize>, hidden: usize },
+}
+
+fn full_w(t: &TabSize) -> f32 {
+    9.0 + TAB_ICON + 7.0 + t.title + t.pid + 9.0 + t.close + 7.0
+}
+
+fn shrunk_w(t: &TabSize, max_title: f32) -> f32 {
+    9.0 + TAB_ICON + 7.0 + t.title.min(max_title) + 9.0 + t.close + 7.0
+}
+
+fn total(widths: impl Iterator<Item = f32>) -> f32 {
+    let (sum, n) = widths.fold((0.0, 0), |(s, n), w| (s + w, n + 1));
+    sum + TAB_GAP * (n as f32 - 1.0).max(0.0)
+}
+
+/// Chọn cách vẽ các tab `tabs` trong `avail` pixel logic; `focused`: vị trí tab đang chọn (luôn hiện).
+pub fn tab_layout(avail: f32, tabs: &[TabSize], focused: Option<usize>) -> TabLayout {
+    if total(tabs.iter().map(full_w)) <= avail {
+        return TabLayout::Full;
+    }
+    if total(tabs.iter().map(|t| shrunk_w(t, TITLE_MIN))) <= avail {
+        // Tên dài nhất vừa chỗ: tìm nhị phân giữa TITLE_MIN và TITLE_MAX.
+        let (mut lo, mut hi) = (TITLE_MIN, TITLE_MAX);
+        for _ in 0..24 {
+            let mid = (lo + hi) / 2.0;
+            if total(tabs.iter().map(|t| shrunk_w(t, mid))) <= avail { lo = mid } else { hi = mid }
+        }
+        return TabLayout::Shrunk(lo.floor());
+    }
+    if total(tabs.iter().map(|_| ICON_TAB_W)) <= avail {
+        return TabLayout::IconsOnly;
+    }
+    // Mỗi tab biểu tượng kèm một khoảng cách, rồi nút "+N".
+    let fit = ((avail - MORE_W) / (ICON_TAB_W + TAB_GAP)).floor().max(0.0) as usize;
+    let fit = fit.min(tabs.len());
+    let mut shown: Vec<usize> = (0..fit).collect();
+    if let Some(f) = focused.filter(|f| *f >= fit) {
+        if let Some(last) = shown.last_mut() {
+            *last = f;
+        }
+    }
+    TabLayout::Overflow { hidden: tabs.len() - shown.len(), shown }
 }
 
 /// Một vùng bấm được, theo chiều ngang (bar cao một hàng nên không cần chiều dọc).
@@ -253,20 +324,64 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
     }
     let tabs_end = tx_end - 10.0;
 
-    // Tab các cửa sổ của desktop đang xem.
-    for win in f.state.current() {
+    // Tab các cửa sổ của desktop đang xem; không đủ chỗ thì rút gọn (`tab_layout`).
+    let wins: Vec<&WindowInfo> = f.state.current().collect();
+    let names: Vec<String> = wins.iter().map(|w| crate::model::apps::app_display_name(&w.app_id, f.names)).collect();
+    let close_w = p.measure(regular, ICON_CLOSE, 11.0);
+    let sizes: Vec<TabSize> = wins
+        .iter()
+        .zip(&names)
+        .map(|(w, name)| {
+            let title = p.fit(regular, name, 12.0, TITLE_MAX);
+            TabSize {
+                title: p.measure(regular, &title, 12.0),
+                pid: w.pid.map_or(0.0, |pid| 5.0 + p.measure(regular, &pid.to_string(), 10.0)),
+                close: close_w,
+            }
+        })
+        .collect();
+    let focused = wins.iter().position(|w| f.state.focused == Some(w.id));
+    let layout = tab_layout(tabs_end - x, &sizes, focused);
+    let order: Vec<usize> = match &layout {
+        TabLayout::Overflow { shown, .. } => shown.clone(),
+        _ => (0..wins.len()).collect(),
+    };
+    for i in order {
+        let (win, name) = (wins[i], &names[i]);
         let on = f.state.focused == Some(win.id);
         let hovered = matches!(f.hover, Some(Hit::Tab(id)) | Some(Hit::Close(id)) if id == win.id);
-        // Tab chỉ ghi tên app và PID (tiêu đề cửa sổ hay dài và đổi liên tục: tên thư mục, trang web…).
-        let name = crate::model::apps::app_display_name(&win.app_id, f.names);
-        let title = p.fit(regular, &name, 12.0, TITLE_MAX);
-        let pid = win.pid.map(|p| p.to_string()).unwrap_or_default();
+        let icon_only = matches!(layout, TabLayout::IconsOnly | TabLayout::Overflow { .. });
+        if icon_only {
+            let w = ICON_TAB_W;
+            match (on, hovered) {
+                (true, _) => p.round_rect(x, PILL_Y, w, PILL_H, 5.0, RAISE),
+                (false, true) => p.round_rect(x, PILL_Y, w, PILL_H, 5.0, HOVER),
+                _ => {}
+            }
+            if on {
+                p.round_rect(x + 6.0, PILL_Y + PILL_H - 2.0, w - 12.0, 2.0, 1.0, ACCENT);
+            }
+            tab_icon(&mut p, regular, f, win, name, x + 9.0);
+            regions.push(Region::span(x, x + w, Hit::Tab(win.id)));
+            x += w + TAB_GAP;
+            continue;
+        }
+        // Tab ghi tên app và PID (tiêu đề cửa sổ hay dài và đổi liên tục: tên thư mục, trang web…);
+        // rút gọn thì bỏ PID, tên app cắt ngắn hơn.
+        let max_title = match layout {
+            TabLayout::Shrunk(t) => t,
+            _ => TITLE_MAX,
+        };
+        let title = p.fit(regular, name, 12.0, max_title);
+        let pid = match layout {
+            TabLayout::Full => win.pid.map(|p| p.to_string()).unwrap_or_default(),
+            _ => String::new(),
+        };
         let title_w = p.measure(regular, &title, 12.0);
         let pid_w = if pid.is_empty() { 0.0 } else { 5.0 + p.measure(regular, &pid, 10.0) };
-        let close_w = p.measure(regular, ICON_CLOSE, 11.0);
         let w = 9.0 + TAB_ICON + 7.0 + title_w + pid_w + 9.0 + close_w + 7.0;
-        if x + w > tabs_end {
-            break; // hết chỗ trên thanh bar
+        if x + w > tabs_end + 0.5 {
+            break; // phòng sai số khi đo lại
         }
         match (on, hovered) {
             (true, _) => p.round_rect(x, PILL_Y, w, PILL_H, 5.0, RAISE),
@@ -277,19 +392,7 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
             p.round_rect(x + 6.0, PILL_Y + PILL_H - 2.0, w - 12.0, 2.0, 1.0, ACCENT);
         }
         let mut tx = x + 9.0;
-        // Biểu tượng của app (cửa sổ thu nhỏ thì mờ đi); không có thì chữ cái đầu của tên app.
-        match f.tab_icons.get(&win.app_id).and_then(Option::as_ref) {
-            Some(icon) => {
-                let opacity = if win.minimized { 0.45 } else { 1.0 };
-                p.icon_faded(icon, tx, (HEIGHT as f32 - 1.0) / 2.0 - TAB_ICON / 2.0, TAB_ICON, opacity);
-            }
-            None => {
-                let letter: String = name.chars().next().unwrap_or('?').to_uppercase().collect();
-                let lw = p.measure(regular, &letter, 11.0);
-                p.round_rect(tx, PILL_Y + 4.0, TAB_ICON, TAB_ICON, 4.0, RAISE);
-                text(&mut p, regular, &letter, 11.0, tx + (TAB_ICON - lw) / 2.0, if win.minimized { DIM } else { FG });
-            }
-        }
+        tab_icon(&mut p, regular, f, win, name, tx);
         tx += TAB_ICON + 7.0;
         let title_color = match (on || hovered, win.minimized) {
             (true, _) => FG,
@@ -306,10 +409,37 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         // Vùng nút đóng đứng trước để được bắt trước vùng tab.
         regions.push(Region::span(tx - 4.0, tx + close_w + 4.0, Hit::Close(win.id)));
         regions.push(Region::span(x, x + w, Hit::Tab(win.id)));
-        x += w + 2.0;
+        x += w + TAB_GAP;
+    }
+    // Nút "+N": các cửa sổ không còn chỗ.
+    if let TabLayout::Overflow { hidden, .. } = layout {
+        if hidden > 0 {
+            let hovered = f.hover == Some(Hit::MoreWindows);
+            p.round_rect(x, PILL_Y, MORE_W, PILL_H, 5.0, if hovered { HOVER } else { RAISE });
+            let label = format!("+{hidden}");
+            let lw = p.measure(regular, &label, 12.0);
+            text(&mut p, regular, &label, 12.0, x + (MORE_W - lw) / 2.0, if hovered { FG } else { MUTED });
+            regions.push(Region::span(x, x + MORE_W, Hit::MoreWindows));
+        }
     }
 
     (canvas, regions)
+}
+
+/// Biểu tượng app trên tab (cửa sổ thu nhỏ thì mờ đi); không có thì chữ cái đầu của tên app.
+fn tab_icon(p: &mut Painter, regular: &mut Renderer, f: &Frame, win: &WindowInfo, name: &str, x: f32) {
+    match f.tab_icons.get(&win.app_id).and_then(Option::as_ref) {
+        Some(icon) => {
+            let opacity = if win.minimized { 0.45 } else { 1.0 };
+            p.icon_faded(icon, x, (HEIGHT as f32 - 1.0) / 2.0 - TAB_ICON / 2.0, TAB_ICON, opacity);
+        }
+        None => {
+            let letter: String = name.chars().next().unwrap_or('?').to_uppercase().collect();
+            let lw = p.measure(regular, &letter, 11.0);
+            p.round_rect(x, PILL_Y + 4.0, TAB_ICON, TAB_ICON, 4.0, RAISE);
+            text(p, regular, &letter, 11.0, x + (TAB_ICON - lw) / 2.0, if win.minimized { DIM } else { FG });
+        }
+    }
 }
 
 /// Trạng thái mẫu cho bản xem trước.
@@ -336,5 +466,37 @@ pub fn sample_state() -> State {
         ],
         focused: Some(4),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tabs(n: usize) -> Vec<TabSize> {
+        (0..n).map(|i| TabSize { title: 60.0 + i as f32 * 10.0, pid: 30.0, close: 10.0 }).collect()
+    }
+
+    #[test]
+    fn tabs_shrink_then_become_icons_then_overflow() {
+        let t = tabs(4);
+        let full = total(t.iter().map(full_w));
+        assert_eq!(tab_layout(full, &t, None), TabLayout::Full);
+        // Thiếu chút ít: bỏ PID, tên vẫn đủ dài.
+        let TabLayout::Shrunk(max) = tab_layout(full - 40.0, &t, None) else { panic!("phải rút gọn") };
+        assert!(max >= TITLE_MIN && max <= TITLE_MAX);
+        assert!(total(t.iter().map(|x| shrunk_w(x, max))) <= full - 40.0);
+        // Không đủ cả khi tên ngắn nhất: chỉ biểu tượng.
+        let icons = total(t.iter().map(|_| ICON_TAB_W));
+        assert_eq!(tab_layout(icons, &t, None), TabLayout::IconsOnly);
+        // Không đủ cả biểu tượng: nút "+N", tab đang chọn vẫn hiện.
+        let many = tabs(20);
+        let TabLayout::Overflow { shown, hidden } = tab_layout(300.0, &many, Some(17)) else { panic!("phải có +N") };
+        assert_eq!(shown.len() + hidden, 20);
+        assert!(shown.contains(&17), "tab đang chọn luôn hiện");
+        assert!(shown.len() as f32 * (ICON_TAB_W + TAB_GAP) + MORE_W <= 300.0);
+        assert!(shown.windows(2).all(|w| w[0] < w[1]), "giữ thứ tự");
+        assert_eq!(tab_layout(10.0, &many, None), TabLayout::Overflow { shown: vec![], hidden: 20 });
+        assert_eq!(tab_layout(0.0, &[], None), TabLayout::Full);
     }
 }

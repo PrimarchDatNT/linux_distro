@@ -7,7 +7,7 @@
 //! ```sh
 //! bar                              # chạy thật (compositor thường tự mở bar)
 //! bar --preview bar.png [--width 1280] [--scale 2] [--desk 3]   # xuất ảnh xem trước, chạy cả trên macOS
-//! bar --preview-panel bang.png [--page main|wifi|bt|tray|night|clipboard|clipboard-qr|clipboard-edit|display|display-keep] [--scale 2]   # xem trước trung tâm điều khiển
+//! bar --preview-panel bang.png [--page main|wifi|bt|tray|night|clipboard|clipboard-qr|clipboard-edit|display|display-keep|windows] [--scale 2]   # xem trước trung tâm điều khiển
 //! bar --preview-osd muc.png [--scale 2]   # xem trước bảng mức âm lượng / độ sáng
 //! bar --preview-launcher menu.png [--scale 2]   # xem trước menu ứng dụng
 //! ```
@@ -74,6 +74,10 @@ fn preview_panel(path: &str, scale: f32, page: &str) {
         sun: true,
     };
     match page {
+        "windows" => {
+            ui.page = ui::panel::Page::Windows;
+            ui.hover = Some(ui::panel::PanelHit::Window(5));
+        }
         "display" => {
             ui.page = ui::panel::Page::Display;
             ui.hover = Some(ui::panel::PanelHit::DisplayResolution(0, 3840, 2160));
@@ -140,7 +144,10 @@ fn preview_panel(path: &str, scale: f32, page: &str) {
     let menu = model::tray::sample_menu();
     let player = model::player::sample_player();
     let outputs = model::display::sample();
-    let extra = ui::panel::Extra { clip: &clip, clip_available: true, night: &night, outputs: &outputs };
+    let state = ui::bar::sample_state();
+    let names = model::apps::name_map(&model::apps::sample_apps());
+    let icons = std::collections::HashMap::new();
+    let extra = ui::panel::Extra { clip: &clip, clip_available: true, night: &night, outputs: &outputs, state: &state, names: &names, icons: &icons };
     let drawn = ui::panel::draw(&mut fonts, &sys, &tray, Some(&menu), Some(&player), &extra, &ui, today, scale);
     let argb = ui::popup_argb(&drawn.canvas, scale, ui::panel::RADIUS);
     let m = (16.0 * scale) as u32;

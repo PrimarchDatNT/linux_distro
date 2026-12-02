@@ -33,6 +33,10 @@ impl Bar {
                 self.toggle_clipboard();
                 return;
             }
+            Hit::MoreWindows => {
+                self.toggle_windows(qh);
+                return;
+            }
             Hit::Lock => ipc::Command::Lock,
             Hit::Tray(_) => return,
             Hit::Controls => {
@@ -45,6 +49,20 @@ impl Bar {
             }
         };
         self.link.send(cmd);
+    }
+
+    /// Nút "+N": mở bảng thẳng vào trang Windows (các cửa sổ không còn chỗ trên bar), hay đóng nếu
+    /// đang mở trang đó.
+    fn toggle_windows(&mut self, qh: &QueueHandle<Self>) {
+        if self.panel.is_some() && self.ui.page == Page::Windows {
+            self.close_panel();
+            return;
+        }
+        let was_open = self.panel.is_some();
+        self.open_panel(qh);
+        self.ui.page = Page::Windows;
+        self.ui.direct = !was_open;
+        self.draw_panel();
     }
 
     /// Đặt giá trị thanh trượt theo vị trí con trỏ; cập nhật ngay trên màn hình, gửi việc cho backend.
@@ -124,6 +142,13 @@ impl Bar {
             PanelHit::ClipQrCopy => self.clip_copy_qr(),
             PanelHit::ClipEditSave => self.clip_save_edit(),
             PanelHit::ClipEditCancel => self.clip_back_to_list(),
+            PanelHit::Window(id) => {
+                // Chuyển tới cửa sổ đó, đóng bảng (như bấm tab).
+                self.link.send(ipc::Command::Activate { id });
+                self.close_panel();
+                return;
+            }
+            PanelHit::WindowClose(id) => self.link.send(ipc::Command::Close { id }),
             PanelHit::ClipClear => {
                 if self.ui.clip_confirm_clear {
                     self.ui.clip_confirm_clear = false;
@@ -203,12 +228,12 @@ impl Bar {
                     self.backend.send(Action::SetBluetooth(!on));
                 }
                 Page::NightLight => self.toggle_night(),
-                Page::Main | Page::Tray | Page::Clipboard | Page::Display => {}
+                Page::Main | Page::Tray | Page::Clipboard | Page::Display | Page::Windows => {}
             },
             PanelHit::Scan => match self.ui.page {
                 Page::Wifi => self.backend.send(Action::ScanWifi),
                 Page::Bluetooth => self.backend.send(Action::ScanBluetooth),
-                Page::Main | Page::Tray | Page::NightLight | Page::Clipboard | Page::Display => {}
+                Page::Main | Page::Tray | Page::NightLight | Page::Clipboard | Page::Display | Page::Windows => {}
             },
             PanelHit::Network(i) => {
                 let Some(net) = sys.wifi.as_ref().and_then(|w| w.networks.get(i)).cloned() else { return };
