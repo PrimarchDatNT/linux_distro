@@ -142,7 +142,7 @@ khung tốn ~90 ns, không ghi file) và đếm số lần mỗi app vẽ; chỉ
 
 ```sh
 tre --stats              # 10 giây gần nhất: khung/giây, lỡ nhịp, thời gian dựng cảnh, độ trễ,
-                                  # direct scanout, con trỏ phần cứng, app vẽ nhiều nhất, các lần giật
+                         # direct scanout, con trỏ phần cứng, app vẽ nhiều nhất, các lần giật
 tre --stats --watch      # cập nhật mỗi giây (số liệu của giây vừa qua)
 tre --stats --frames 50  # kèm 50 khung gần nhất
 tre --stats --json       # dữ liệu thô
