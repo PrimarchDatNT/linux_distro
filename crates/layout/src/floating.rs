@@ -242,6 +242,16 @@ impl Floating {
         self.stack.push(id);
     }
 
+    /// Cửa sổ mới mở phóng to sẵn (app X11 mở đúng cỡ màn hình, xem compositor `wayland::xdg_shell`):
+    /// phủ cả vùng ngay từ lần vẽ đầu; bỏ phóng to thì về một cỡ vừa phải ở chỗ trống.
+    pub fn add_new_maximized(&mut self, id: WinId, area: Geo) {
+        if self.contains(id) {
+            return;
+        }
+        self.add_moved(id, area);
+        self.set_maximized(id, true, area);
+    }
+
     /// Cửa sổ chuyển từ desktop khác sang: về chỗ cũ nếu từng ở đây, không thì một cỡ vừa phải
     /// đặt vào chỗ trống (cửa sổ đang toàn màn hình hay đang là một ô thì cỡ cũ không còn hợp).
     pub fn add_moved(&mut self, id: WinId, area: Geo) {
@@ -435,14 +445,34 @@ impl Floating {
 
     /// App vừa vẽ xong với cỡ thật `w×h`. Lần đầu thì đặt cửa sổ vào chỗ trống; các lần sau giữ
     /// cố định mép đang neo. Trả về `true` nếu vị trí hoặc cỡ đổi.
+    ///
+    /// Lần đầu mà cửa sổ to hơn vùng (app lấy cỡ màn hình làm cỡ mặc định, như GridCraft, nên phần
+    /// dưới lọt khỏi màn hình vì thanh bar): to bằng cả vùng thì phóng to, to hơn một chiều thì xin
+    /// app thu lại cho vừa vùng, như KWin.
     pub fn committed(&mut self, id: WinId, w: i32, h: i32, area: Geo) -> bool {
         if w <= 0 || h <= 0 {
             return false;
         }
         let Some(pos) = self.entries.iter().position(|e| e.id == id) else { return false };
         let Some(old) = self.entries[pos].geo else {
-            let geo = self.place(w, h, area, id);
-            self.entries[pos].geo = Some(geo);
+            if w >= area.w && h >= area.h {
+                let r = Snap::Maximized.rect(area);
+                let restore = self.place(((area.w as f32 * 0.6) as i32).max(1), ((area.h as f32 * 0.7) as i32).max(1), area, id);
+                let e = &mut self.entries[pos];
+                e.geo = Some(Geo::new(r.x, r.y, w, h));
+                e.snap = Some(Snap::Maximized);
+                e.restore = Some(restore);
+                e.request = Some((r.w, r.h));
+                return true;
+            }
+            let fit = (w.min(area.w), h.min(area.h));
+            let geo = self.place(fit.0, fit.1, area, id);
+            let e = &mut self.entries[pos];
+            e.geo = Some(Geo::new(geo.x, geo.y, w, h));
+            if fit != (w, h) {
+                e.request = Some(fit);
+                e.settle = SETTLE_COMMITS;
+            }
             return true;
         };
         let e = &mut self.entries[pos];
@@ -591,6 +621,45 @@ mod tests {
         assert_eq!(f.focused(), Some(1));
         assert!(f.committed(1, 800, 600, AREA));
         assert_eq!(placed(&mut f), vec![(1, Geo::new(400, 167, 800, 600))]);
+    }
+
+    #[test]
+    fn new_window_bigger_than_the_area_is_fitted() {
+        // Cỡ màn hình (có cả chỗ của thanh bar): phóng to.
+        let mut f = Floating::new();
+        f.add_new(1);
+        f.committed(1, AREA.w, AREA.h + 34, AREA);
+        assert!(f.is_maximized(1));
+        assert_eq!(placed(&mut f), vec![(1, AREA)]);
+        f.set_maximized(1, false, AREA);
+        let g = placed(&mut f)[0].1;
+        assert!(g.w < AREA.w && g.h < AREA.h, "bỏ phóng to: cỡ vừa phải {g:?}");
+        // Cao hơn vùng nhưng hẹp: xin app thu lại cho vừa chiều cao, không phóng to.
+        let mut f = Floating::new();
+        f.add_new(1);
+        f.committed(1, 900, AREA.h + 100, AREA);
+        assert!(!f.is_maximized(1));
+        let g = placed(&mut f)[0].1;
+        assert_eq!((g.w, g.h), (900, AREA.h));
+        assert!(g.y >= AREA.y && g.bottom() <= AREA.bottom(), "{g:?}");
+        // Vừa vùng: giữ nguyên cỡ app chọn.
+        let mut f = Floating::new();
+        f.add_new(1);
+        f.committed(1, 800, 600, AREA);
+        assert_eq!(placed(&mut f)[0].1, Geo::new(400, 167, 800, 600));
+    }
+
+    #[test]
+    fn new_window_can_open_maximized() {
+        let mut f = Floating::new();
+        f.add_new_maximized(1, AREA);
+        assert!(f.is_maximized(1));
+        assert_eq!(placed(&mut f), vec![(1, AREA)], "phủ cả vùng, xin app đúng cỡ vùng");
+        f.committed(1, AREA.w, AREA.h, AREA);
+        assert_eq!(f.geo(1), Some(AREA), "app vẽ đúng cỡ đã xin");
+        f.set_maximized(1, false, AREA);
+        let g = placed(&mut f)[0].1;
+        assert!(g.w < AREA.w && g.h < AREA.h, "bỏ phóng to: cỡ vừa phải {g:?}");
     }
 
     #[test]

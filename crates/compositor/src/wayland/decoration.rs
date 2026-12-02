@@ -59,6 +59,11 @@ fn requested_mode(toplevel: &ToplevelSurface) -> Option<DecorationMode> {
     })
 }
 
+/// App xin rõ compositor vẽ thanh tiêu đề và viền ("server-side").
+pub(super) fn wants_server_frame(toplevel: &ToplevelSurface) -> bool {
+    requested_mode(toplevel) == Some(DecorationMode::ServerSide)
+}
+
 /// Chế độ trả lời app: "client-side" nếu app xin tự vẽ, còn lại compositor lo viền (ở Desktop 1, 2
 /// không có viền nào vì cửa sổ xếp sát nhau và đóng cửa sổ đã có trên bar; ở Desktop 3 compositor
 /// vẽ thanh tiêu đề, `state::decor`).

@@ -162,6 +162,8 @@ pub struct Comp {
     pub night: crate::state::night::Night,
     /// Có app vừa ngắt kết nối (đặt ở `ClientState::disconnected`, xử lý cuối mỗi vòng sự kiện).
     pub clients_gone: Arc<AtomicBool>,
+    /// Tiến trình xwayland-satellite (cửa sổ của app X11 tới qua kết nối của nó).
+    pub xwayland_pid: Option<u32>,
 }
 
 impl Comp {
@@ -261,6 +263,7 @@ impl Comp {
             launcher,
             night,
             clients_gone: Arc::new(AtomicBool::new(false)),
+            xwayland_pid: None,
         }
     }
 

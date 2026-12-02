@@ -423,6 +423,12 @@ code của niri.
   cửa sổ khác của desktop đó tạm ẩn mà không bị đổi cỡ, bàn phím vào cửa sổ đó.
 - Cửa sổ mới chỉ được xếp vào chỗ ở lần commit đầu, khi đã biết nó là hộp thoại, cửa sổ cỡ cố
   định hay xin toàn màn hình: các ô khác ở Desktop 2 không co lại rồi giãn ra.
+- App mở cửa sổ đúng cỡ màn hình (bộ ArtCraft: GridCraft, WordCraft… lấy cỡ màn hình làm cỡ mặc
+  định): ở Desktop 3 cửa sổ được phóng to cho vừa phần dưới thanh bar; cửa sổ chỉ to hơn một chiều
+  thì được xin thu lại cho vừa, như KWin. Riêng app X11, xwayland-satellite xin toàn màn hình cho
+  mọi cửa sổ mở ra đúng cỡ màn hình (kiểu toàn màn hình của game X11 cũ). Như KWin, compositor chỉ
+  coi cửa sổ không viền là toàn màn hình; cửa sổ X11 xin có viền thì được phóng to, vẫn có thanh
+  tiêu đề và thanh bar (`wayland/xdg_shell.rs`, `keeps_initial_fullscreen`).
 - xdg-activation: app xin đưa cửa sổ ra trước thì sang desktop chứa nó và chọn nó, nhưng chỉ khi
   người dùng muốn (vừa bấm vào thanh bar, app mở từ menu ứng dụng, hoặc app đang giữ bàn phím),
   để app không tự giành bàn phím (`state/launch.rs`).

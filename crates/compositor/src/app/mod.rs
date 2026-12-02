@@ -90,7 +90,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("Compositor chạy trên WAYLAND_DISPLAY={}", data.state.socket_name.to_string_lossy());
     data.state.night_start();
 
-    session::start_xwayland_satellite(&mut *data.state.launcher);
+    data.state.xwayland_pid = session::start_xwayland_satellite(&mut *data.state.launcher);
     if hardware {
         // Cho các dịch vụ dbus/systemd (portal, thông báo…) biết phiên Wayland mới.
         if let Some(bin) = platform::path::find_in_path("dbus-update-activation-environment") {

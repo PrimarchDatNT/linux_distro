@@ -11,13 +11,14 @@ pub fn spawn(launcher: &mut dyn ProcessLauncher, cmd: &std::path::Path, args: &[
     }
 }
 
-/// App X11 chạy qua xwayland-satellite (nếu máy có cài), trên một số DISPLAY còn trống.
-pub fn start_xwayland_satellite(launcher: &mut dyn ProcessLauncher) {
+/// App X11 chạy qua xwayland-satellite (nếu máy có cài), trên một số DISPLAY còn trống. Trả về
+/// tiến trình của nó: mọi cửa sổ X11 tới compositor qua kết nối Wayland của tiến trình này.
+pub fn start_xwayland_satellite(launcher: &mut dyn ProcessLauncher) -> Option<u32> {
     let Some(bin) = platform::path::find_in_path("xwayland-satellite") else {
         // Không để app X11 lọt sang X server của desktop bên ngoài (khi chạy lồng).
         unsafe { std::env::remove_var("DISPLAY") };
         eprintln!("Không có xwayland-satellite: app X11 sẽ không chạy được.");
-        return;
+        return None;
     };
     let free = |n: &u32| {
         !std::path::Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
@@ -26,9 +27,15 @@ pub fn start_xwayland_satellite(launcher: &mut dyn ProcessLauncher) {
     let n = (1..64).find(free).unwrap_or(1);
     let display = format!(":{n}");
     match launcher.spawn(std::process::Command::new(&bin).arg(&display)) {
-        // An toàn: chương trình vẫn chỉ có một luồng.
-        Ok(_) => unsafe { std::env::set_var("DISPLAY", &display) },
-        Err(e) => eprintln!("Không chạy được xwayland-satellite: {e}"),
+        Ok(pid) => {
+            // An toàn: chương trình vẫn chỉ có một luồng.
+            unsafe { std::env::set_var("DISPLAY", &display) };
+            Some(pid)
+        }
+        Err(e) => {
+            eprintln!("Không chạy được xwayland-satellite: {e}");
+            None
+        }
     }
 }
 

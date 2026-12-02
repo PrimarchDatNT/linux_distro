@@ -124,6 +124,16 @@ impl<W> Desks<W> {
         self.popup_focus = false;
     }
 
+    /// Như [`Desks::place`], ở Desktop 3 thì mở phóng to sẵn (Desktop 1, 2 cửa sổ đã phủ chỗ của nó).
+    pub fn place_maximized(&mut self, id: WinId, usable: Rectangle32) {
+        if self.desk != Desk::Three || self.is_placed(id) || !self.windows.contains_key(&id) {
+            self.place(id, usable);
+            return;
+        }
+        self.floating.add_new_maximized(id, float_area(usable));
+        self.popup_focus = false;
+    }
+
     /// Cửa sổ đã được xếp (vào một desktop hoặc lớp nổi).
     pub fn is_placed(&self, id: WinId) -> bool {
         self.desk_of(id).is_some() || self.popups.contains(id)

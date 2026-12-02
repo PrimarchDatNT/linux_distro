@@ -284,10 +284,26 @@ impl Comp {
             // Lần commit đầu: đã biết cửa sổ cha, cỡ tối thiểu/tối đa, có xin toàn màn hình không.
             // Hộp thoại, cửa sổ cỡ cố định lên lớp nổi; cửa sổ khác vào desktop đang xem.
             if !self.desks.is_placed(id) {
+                let maximize = self.desks.is_fullscreen(id) && self.screen_sized_x11_window(&toplevel);
+                if maximize {
+                    eprintln!(
+                        "Cửa sổ X11 {} mở đúng cỡ màn hình nhưng có viền: phóng to thay vì toàn màn hình.",
+                        crate::state::surface::toplevel_app_id(&toplevel)
+                    );
+                    self.desks.set_fullscreen(id, false);
+                    toplevel.with_pending_state(|s| {
+                        s.states.unset(xdg_toplevel::State::Fullscreen);
+                        s.fullscreen_output = None;
+                    });
+                }
                 match popup_reason(&toplevel) {
                     Some(why) => {
                         self.desks.make_popup(id);
                         eprintln!("Cửa sổ {} nổi trên mọi desktop ({why}).", crate::state::surface::toplevel_app_id(&toplevel));
+                    }
+                    None if maximize => {
+                        let usable = self.usable_rect();
+                        self.desks.place_maximized(id, usable);
                     }
                     None => {
                         let usable = self.usable_rect();
@@ -315,6 +331,14 @@ impl Comp {
         }
     }
 
+    /// Cửa sổ X11 mà xwayland-satellite xin toàn màn hình chỉ vì nó mở đúng cỡ màn hình, dù app xin
+    /// có viền (xem [`keeps_initial_fullscreen`]). Chỉ xét trước configure đầu tiên.
+    fn screen_sized_x11_window(&self, toplevel: &ToplevelSurface) -> bool {
+        let pid = crate::state::surface::client_pid(toplevel.wl_surface(), &self.display_handle);
+        let from_x11 = pid.is_some() && pid == self.xwayland_pid;
+        !keeps_initial_fullscreen(from_x11, super::decoration::wants_server_frame(toplevel))
+    }
+
     fn unconstrain_popup(&self, popup: &PopupSurface) {
         let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else { return };
         let Some(id) = self.desks.id_of(&root) else { return };
@@ -327,6 +351,15 @@ impl Comp {
             state.geometry = state.positioner.get_unconstrained_geometry(target);
         });
     }
+}
+
+/// Giữ yêu cầu toàn màn hình mà cửa sổ gửi trước configure đầu tiên không. xwayland-satellite xin
+/// toàn màn hình cho mọi cửa sổ X11 mở ra đúng cỡ màn hình (kiểu toàn màn hình của game X11 cũ: cửa
+/// sổ không viền phủ kín màn hình). Nhưng app thường cũng có thể mở đúng cỡ màn hình (GridCraft mở
+/// bằng cỡ màn hình làm cỡ mặc định), nên như KWin: cửa sổ X11 xin có viền (`server_frame`) thì không
+/// phải toàn màn hình, compositor phóng to nó. App Wayland xin toàn màn hình từ đầu thì luôn giữ.
+fn keeps_initial_fullscreen(from_x11: bool, server_frame: bool) -> bool {
+    !(from_x11 && server_frame)
 }
 
 /// Cửa sổ nên nổi trên mọi desktop thay vì thành tab / ô: hộp thoại (có cửa sổ cha) hoặc cửa sổ
@@ -342,4 +375,17 @@ fn popup_reason(toplevel: &ToplevelSurface) -> Option<&'static str> {
         (data.min_size, data.max_size)
     });
     (min.w > 0 && min.h > 0 && min == max).then_some("cỡ cố định")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::keeps_initial_fullscreen;
+
+    #[test]
+    fn screen_sized_x11_window_with_a_frame_is_not_fullscreen() {
+        assert!(!keeps_initial_fullscreen(true, true), "GridCraft: cửa sổ X11 có viền, cỡ màn hình");
+        assert!(keeps_initial_fullscreen(true, false), "game X11 cũ: cửa sổ không viền phủ kín màn hình");
+        assert!(keeps_initial_fullscreen(false, true), "app Wayland xin toàn màn hình từ đầu");
+        assert!(keeps_initial_fullscreen(false, false));
+    }
 }
