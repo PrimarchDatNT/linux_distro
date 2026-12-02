@@ -97,6 +97,10 @@ impl Comp {
                                     let configure = data.state.confirm_output();
                                     data.state.reply(id, ipc::encode(&ipc::ConfigureReply { configure }));
                                 }
+                                Some(Command::RevertOutput) => {
+                                    let configure = data.state.revert_output_now();
+                                    data.state.reply(id, ipc::encode(&ipc::ConfigureReply { configure }));
+                                }
                                 Some(cmd) => {
                                     data.state.run_command(cmd);
                                     redraw = true;
@@ -222,7 +226,7 @@ impl Comp {
                 return;
             }
             // Trả lời ngay ở chỗ đọc lệnh (cần biết ai hỏi), xem `reply_stats`, `reply`.
-            Command::Stats { .. } | Command::Outputs | Command::ConfigureOutput { .. } | Command::ConfirmOutput => {}
+            Command::Stats { .. } | Command::Outputs | Command::ConfigureOutput { .. } | Command::ConfirmOutput | Command::RevertOutput => {}
             Command::Launch { command, terminal, app_ids } => {
                 if terminal {
                     crate::input::actions::spawn_terminal_with(&mut *self.launcher, self.config.terminal.as_deref(), &["-e", "sh", "-c", &command]);

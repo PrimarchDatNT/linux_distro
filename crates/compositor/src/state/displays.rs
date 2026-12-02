@@ -5,7 +5,7 @@
 //! Đổi chế độ thì có thể màn hình (TV) không hiện được: phải xác nhận trong [`CONFIRM_SECS`] giây
 //! ([`Comp::confirm_output`]), không thì tự quay về chế độ, tỉ lệ cũ. Chỉ đổi tỉ lệ thì nhớ ngay.
 //!
-//! Method của `Comp` ở đây: `outputs_info`, `configure_output`, `confirm_output`.
+//! Method của `Comp` ở đây: `outputs_info`, `configure_output`, `confirm_output`, `revert_output_now`.
 
 use std::time::Duration;
 
@@ -222,6 +222,14 @@ impl Comp {
         }
         eprintln!("Giữ chế độ mới của màn hình {}: {mode}", p.output);
         ConfigureResult { ok: true, message: format!("Đã giữ {mode} cho {}{}", p.output, self.remember_output(&output, p.update)), confirm_secs: None }
+    }
+
+    /// Nút Revert: quay lại ngay chế độ, tỉ lệ trước khi đổi.
+    pub fn revert_output_now(&mut self) -> ConfigureResult {
+        let Some(name) = self.output_change.as_ref().map(|p| p.output.clone()) else { return fail("không có thay đổi nào đang chờ giữ") };
+        self.revert_output(true);
+        let now = self.space.outputs().find(|o| o.name() == name).and_then(|o| o.current_mode());
+        ConfigureResult { ok: true, message: format!("{name} quay lại {}", now.as_ref().map_or_else(|| "?".into(), hz)), confirm_secs: None }
     }
 
     /// Hết giờ mà chưa xác nhận (hoặc sắp đổi màn hình khác): quay về chế độ, tỉ lệ cũ. `cancel_timer`:

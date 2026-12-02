@@ -114,7 +114,7 @@ impl Bar {
             .as_ref()
             .filter(|(key, _)| self.ui.tray_key.as_ref() == Some(key))
             .map(|(_, items)| items.as_slice());
-        let extra = panel::Extra { clip: &self.clip.history, clip_available: self.clip.available(), night: &self.state.night_light };
+        let extra = panel::Extra { clip: &self.clip.history, clip_available: self.clip.available(), night: &self.state.night_light, outputs: &self.outputs };
         let drawn = panel::draw(&mut self.fonts, &self.system, &self.tray_items, menu, self.player.as_ref(), &extra, &self.ui, today, scale);
         view.regions = drawn.regions;
         let height = drawn.height as u32;
@@ -138,6 +138,8 @@ impl Bar {
             return;
         }
         self.close_launcher();
+        // Ô Display ở trang chính ghi chế độ màn hình đang dùng.
+        self.request_outputs();
         let catcher_surface = self.compositor.create_surface(qh);
         let catcher_viewport = self.viewporter.as_ref().map(|vp| vp.get_viewport(&catcher_surface, qh, NoEvents));
         let catcher = self.layer_shell.create_layer_surface(qh, catcher_surface, Layer::Top, Some("bar-catcher"), None);
@@ -157,6 +159,11 @@ impl Bar {
         layer.commit();
 
         self.ui = panel::Ui::default();
+        // Vừa đổi chế độ màn hình, còn đang chờ giữ: mở thẳng trang Display để còn bấm Keep.
+        if let Some(deadline) = self.display_deadline {
+            self.ui.page = panel::Page::Display;
+            self.ui.display_confirm = Some(deadline.saturating_duration_since(Instant::now()).as_secs_f64().round() as u32);
+        }
         self.panel = Some(PanelView {
             layer,
             viewport,

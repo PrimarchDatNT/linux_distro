@@ -1,4 +1,4 @@
-//! Trang chính của trung tâm điều khiển: ô Wi-Fi / Bluetooth / Night Light / Clipboard, thanh trượt
+//! Trang chính của trung tâm điều khiển: ô Wi-Fi / Bluetooth / Night Light / Clipboard / Display, thanh trượt
 //! âm lượng / độ sáng, pin, ô "đang phát", app chạy nền, lịch tháng, nút nguồn.
 
 
@@ -64,6 +64,10 @@ pub(super) fn main_page(
         extra.clip.items.first().map_or("Empty".to_string(), |e| e.lines().0)
     };
     tile(p, r, b, PAD + tw + 10.0, y, tw, I_CLIP, "Clipboard", &clip_sub, false, extra.clip_available, PanelHit::ClipOpen, PanelHit::ClipOpen);
+    y += 58.0 + 10.0;
+    // Display: chế độ, tỉ lệ của màn hình.
+    let display_sub = crate::model::display::summary(extra.outputs);
+    tile(p, r, b, PAD, y, WIDTH - 2.0 * PAD, lucide::MONITOR, "Display", &display_sub, false, true, PanelHit::DisplayOpen, PanelHit::DisplayOpen);
     y += 58.0 + 12.0;
 
     // Thanh trượt.

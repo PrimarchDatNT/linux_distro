@@ -235,6 +235,9 @@ terminal. Tìm mờ dùng thư viện nucleo-matcher (cách chấm điểm của
   Trang Bluetooth: kính lúp để tìm, bấm thiết bị để kết nối/ngắt, thiết bị mới thì ghép đôi;
 - ô Night Light (vòng tròn để bật/tắt, phần còn lại mở trang của nó) và ô Clipboard (mở lịch sử
   clipboard), xem hai mục bên dưới;
+- ô Display (ghi độ phân giải · tần số · tỉ lệ đang dùng): trang của nó chỉnh tỉ lệ (− / +), tần số
+  quét và độ phân giải của từng màn hình ngay lúc đang chạy, như System Settings → Display của KDE
+  (xem "Đổi chế độ hiển thị" bên dưới);
 - thanh trượt âm lượng (bấm biểu tượng loa để tắt tiếng) và độ sáng màn hình; tình trạng pin;
 - ô "đang phát" khi có trình phát nhạc mở: ảnh bìa, tên bài, ca sĩ · app, nút bài trước / phát-dừng /
   bài sau (trình phát nào thì xem mục Phím phát nhạc bên dưới);
@@ -341,7 +344,7 @@ night-light = 19:00-06:00      # lịch Night Light: "always" (luôn bật), "su
 ```
 
 **Đổi chế độ hiển thị, tỉ lệ lúc đang chạy** (như System Settings → Display của KDE, không cần
-đăng xuất):
+đăng xuất): trang Display trong trung tâm điều khiển, hoặc từ terminal:
 
 ```sh
 tre --output                                         # các màn hình: chế độ đang dùng, mọi chế độ nhận
@@ -351,8 +354,8 @@ tre --output --scale 150%                            # chỉ đổi tỉ lệ
 tre --output --mode auto --scale auto                # về tự chọn, bỏ thiết lập riêng
 ```
 
-Đổi chế độ thì bấm Enter trong 15 giây để giữ (`--yes`: giữ luôn); không bấm thì màn hình tự quay
-lại chế độ cũ, phòng khi TV báo "no signal". Giữ rồi thì TRE nhớ cho **màn hình đó** (theo EDID, ở
+Đổi chế độ thì bấm Keep (trên trang Display) hay Enter (trong terminal) trong 15 giây để giữ
+(`--yes`: giữ luôn); không bấm thì màn hình tự quay lại chế độ cũ, phòng khi TV báo "no signal". Giữ rồi thì TRE nhớ cho **màn hình đó** (theo EDID, ở
 `~/.config/tre/outputs.json`), không theo cổng: TV 4K và màn 2K cắm cùng cổng HDMI vẫn giữ chế độ,
 tỉ lệ riêng. Chỉ đổi tỉ lệ thì nhớ luôn. Lúc cắm màn hình vào, chế độ lấy theo thứ tự: `mode` trong
 file cấu hình, TRE đã nhớ, KDE đã lưu, chế độ để TV không cắt mép, tự chọn; tỉ lệ cũng vậy (trừ TV).

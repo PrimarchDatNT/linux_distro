@@ -61,6 +61,10 @@ pub enum FromCompositor {
     State(ipc::State),
     Key(ipc::KeyPress),
     Toggle(ipc::Toggle),
+    /// Trả lời `Command::Outputs` (trang Display).
+    Outputs(Vec<ipc::OutputInfo>),
+    /// Trả lời lệnh đổi / giữ / quay lại chế độ màn hình.
+    Configure(ipc::ConfigureResult),
 }
 
 /// Giải mã một dòng compositor gửi.
@@ -69,6 +73,10 @@ pub fn decode(line: &str) -> Option<FromCompositor> {
         Some(FromCompositor::Key(press))
     } else if let Some(t) = ipc::decode::<ipc::Toggle>(line) {
         Some(FromCompositor::Toggle(t))
+    } else if let Some(r) = ipc::decode::<ipc::OutputsReply>(line) {
+        Some(FromCompositor::Outputs(r.outputs))
+    } else if let Some(r) = ipc::decode::<ipc::ConfigureReply>(line) {
+        Some(FromCompositor::Configure(r.configure))
     } else {
         ipc::decode::<ipc::State>(line).map(FromCompositor::State)
     }
@@ -163,6 +171,9 @@ mod tests {
     #[test]
     fn lines_from_the_compositor_are_decoded() {
         assert!(matches!(decode(&ipc::encode(&ipc::State::default())), Some(FromCompositor::State(_))));
+        assert!(matches!(decode(&ipc::encode(&ipc::OutputsReply::default())), Some(FromCompositor::Outputs(_))));
+        let reply = ipc::ConfigureReply { configure: ipc::ConfigureResult { ok: true, message: String::new(), confirm_secs: Some(15) } };
+        assert!(matches!(decode(&ipc::encode(&reply)), Some(FromCompositor::Configure(r)) if r.confirm_secs == Some(15)));
         assert!(decode("không phải JSON").is_none());
     }
 }

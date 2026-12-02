@@ -21,6 +21,7 @@ pub const MIC_OFF: &str = "\u{e119}";
 pub const MUSIC: &str = "\u{e122}";
 pub const SUN: &str = "\u{e178}";
 pub const MOON_STAR: &str = "\u{e410}";
+pub const MONITOR: &str = "\u{e11d}";
 
 // Pin.
 pub const BATTERY_FULL: &str = "\u{e055}";
@@ -51,6 +52,7 @@ pub const APP_WINDOW: &str = "\u{e426}";
 pub const COLUMNS_2: &str = "\u{e098}";
 pub const COPY: &str = "\u{e09e}";
 pub const MINUS: &str = "\u{e11c}";
+pub const PLUS: &str = "\u{e13d}";
 pub const X: &str = "\u{e1b2}";
 
 // Thiết bị Bluetooth.
@@ -72,9 +74,9 @@ pub const CIRCLE: &str = "\u{e076}";
 pub const CIRCLE_DOT: &str = "\u{e345}";
 
 /// Mọi biểu tượng ở trên (để kiểm tra font có đủ).
-pub const ALL: [&str; 52] = [
+pub const ALL: [&str; 54] = [
     WIFI, WIFI_HIGH, WIFI_LOW, WIFI_ZERO, WIFI_OFF, BLUETOOTH, VOLUME_2, VOLUME_1, VOLUME, VOLUME_X, MIC,
-    MIC_OFF, MUSIC, SUN, MOON_STAR, BATTERY_FULL, BATTERY_MEDIUM, BATTERY_LOW, BATTERY, ZAP, PLAY, PAUSE,
+    MIC_OFF, MUSIC, SUN, MOON_STAR, MONITOR, PLUS, BATTERY_FULL, BATTERY_MEDIUM, BATTERY_LOW, BATTERY, ZAP, PLAY, PAUSE,
     SQUARE, SKIP_BACK, SKIP_FORWARD, REWIND, FAST_FORWARD, LOCK, LOG_OUT, MOON, ROTATE_CW, POWER, USER,
     APP_WINDOW, COLUMNS_2, COPY, MINUS, X, HEADPHONES, KEYBOARD, MOUSE, GAMEPAD_2, SMARTPHONE, LAPTOP,
     SEARCH, CLIPBOARD, CHECK, CHEVRON_LEFT, CHEVRON_RIGHT, REFRESH_CW, CIRCLE, CIRCLE_DOT,

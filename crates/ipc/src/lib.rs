@@ -195,6 +195,8 @@ pub enum Command {
     },
     /// Giữ chế độ vừa đổi (và nhớ cho màn hình đó). Trả [`ConfigureReply`].
     ConfirmOutput,
+    /// Quay lại ngay chế độ trước khi đổi (nút Revert), không chờ hết giờ. Trả [`ConfigureReply`].
+    RevertOutput,
 }
 
 /// Trả lời [`Command::Outputs`].
@@ -545,6 +547,7 @@ mod tests {
         assert_eq!(decode::<Command>(&line), Some(cmd));
         assert_eq!(decode::<Command>("{\"cmd\":\"outputs\"}"), Some(Command::Outputs));
         assert_eq!(decode::<Command>("{\"cmd\":\"confirm_output\"}"), Some(Command::ConfirmOutput));
+        assert_eq!(decode::<Command>("{\"cmd\":\"revert_output\"}"), Some(Command::RevertOutput));
         // Trả lời không lẫn với trạng thái hay số liệu (công cụ dòng lệnh đọc thử từng loại).
         let reply = encode(&ConfigureReply { configure: ConfigureResult { ok: true, message: "x".into(), confirm_secs: Some(15) } });
         assert_eq!(decode::<OutputsReply>(&reply), None);

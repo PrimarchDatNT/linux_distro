@@ -6,6 +6,7 @@
 //! - Trang Bluetooth: thiết bị đã ghép đôi (bấm để kết nối/ngắt), thiết bị mới (bấm để ghép đôi).
 //! - Trang Night Light: công tắc, thanh trượt nhiệt độ màu, lịch.
 //! - Trang Clipboard: lịch sử clipboard (`clipboard.rs`).
+//! - Trang Display: tỉ lệ, tần số quét, độ phân giải của từng màn hình (`display.rs`).
 //!
 //! File này chỉ vẽ (CPU, textrender) và cho biết vùng bấm; dùng chung cho bản chạy thật và bản xem
 //! trước PNG. Toạ độ tính bằng pixel logic, nhân `scale` khi vẽ.
@@ -13,6 +14,7 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 pub mod clipboard;
+mod display;
 mod main_page;
 mod pages;
 
@@ -56,6 +58,7 @@ pub enum Page {
     Tray,
     NightLight,
     Clipboard,
+    Display,
 }
 
 /// Nút nguồn.
@@ -140,6 +143,17 @@ pub enum PanelHit {
     ClipDelete(usize),
     /// Xoá hết lịch sử (bấm hai lần).
     ClipClear,
+    /// Ô Display: mở trang của nó.
+    DisplayOpen,
+    /// Nút − (`false`) / + (`true`) tỉ lệ của màn hình thứ `.0` trong danh sách.
+    DisplayScale(usize, bool),
+    /// Chọn tần số quét (mHz) ở độ phân giải đang dùng của màn hình thứ `.0`.
+    DisplayRate(usize, i32),
+    /// Chọn độ phân giải (rộng, cao) cho màn hình thứ `.0`.
+    DisplayResolution(usize, i32, i32),
+    /// Giữ / quay lại chế độ vừa đổi.
+    DisplayKeep,
+    DisplayRevert,
 }
 
 /// Một vùng bấm được (pixel logic, gốc là góc trên trái của bảng).
@@ -176,6 +190,10 @@ pub struct Ui {
     pub clip_selected: usize,
     pub clip_scroll: usize,
     pub clip_confirm_clear: bool,
+    /// Trang Display: vừa đổi chế độ, còn chừng này giây để giữ (compositor tự quay lại khi hết).
+    pub display_confirm: Option<u32>,
+    /// Trang Display: lần đổi vừa rồi không được (lời compositor báo).
+    pub display_error: Option<String>,
 }
 
 /// Dữ liệu khác của bảng ngoài trạng thái máy, khay, trình phát nhạc.
@@ -184,6 +202,8 @@ pub struct Extra<'a> {
     /// Compositor có ext-data-control (bar đọc được clipboard).
     pub clip_available: bool,
     pub night: &'a ipc::NightLight,
+    /// Các màn hình compositor báo (trang Display).
+    pub outputs: &'a [ipc::OutputInfo],
 }
 
 /// Các mục của menu con đang xem, theo `path` (id các mục từ gốc).
@@ -272,6 +292,7 @@ pub fn draw(
         Page::Tray => pages::tray_page(&mut p, regular, bold, tray, menu, ui),
         Page::NightLight => pages::night_page(&mut p, regular, bold, extra.night),
         Page::Clipboard => clipboard::clipboard_page(&mut p, regular, bold, extra.clip, extra.clip_available, ui),
+        Page::Display => display::display_page(&mut p, regular, bold, extra.outputs, ui),
     };
     let height = y.ceil();
     let regions = std::mem::take(&mut p.regions);

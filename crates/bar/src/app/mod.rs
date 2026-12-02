@@ -23,6 +23,7 @@
 mod apps_menu;
 mod clipboard;
 mod controls;
+mod display;
 mod media;
 mod surfaces;
 mod wayland;
@@ -199,6 +200,10 @@ struct Bar {
     clip: clipboard::Clip,
     /// Phần lẻ của lần cuộn bàn di chuột trên danh sách clipboard.
     clip_scroll_acc: f64,
+    /// Màn hình compositor báo (trang Display), lúc hết giờ giữ chế độ vừa đổi, đang đếm ngược.
+    outputs: Vec<ipc::OutputInfo>,
+    display_deadline: Option<Instant>,
+    display_ticking: bool,
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -296,6 +301,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         tab_icon_finder: None,
         clip,
         clip_scroll_acc: 0.0,
+        outputs: Vec::new(),
+        display_deadline: None,
+        display_ticking: false,
     };
     // Theo dõi clipboard của seat compositor đã báo (seat báo sau thì ở `new_seat`).
     if let Some(seat) = bar.seat_state.seats().next() {
@@ -315,6 +323,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     ipc::BarSurface::Launcher => bar.toggle_launcher(),
                     ipc::BarSurface::Clipboard => bar.toggle_clipboard(),
                 },
+                channel::Event::Msg(FromCompositor::Outputs(outputs)) => bar.outputs_received(outputs),
+                channel::Event::Msg(FromCompositor::Configure(result)) => bar.configure_received(result),
                 channel::Event::Closed => {}
             })
             .map_err(|e| e.error)?;
