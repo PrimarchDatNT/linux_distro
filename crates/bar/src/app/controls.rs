@@ -29,6 +29,10 @@ impl Bar {
                 self.toggle_launcher();
                 return;
             }
+            Hit::Clipboard => {
+                self.toggle_clipboard();
+                return;
+            }
             Hit::Lock => ipc::Command::Lock,
             Hit::Tray(_) => return,
             Hit::Controls => {

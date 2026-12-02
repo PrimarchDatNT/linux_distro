@@ -47,6 +47,7 @@ fn preview(path: &str, width: u32, scale: f32, desk: u8) {
         system: &sys,
         panel_open: false,
         tray: &tray,
+        clipboard: Some(false),
         names: &model::apps::name_map(&model::apps::sample_apps()),
         tab_icons: &tab_icons,
     };

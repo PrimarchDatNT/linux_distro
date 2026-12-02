@@ -79,6 +79,8 @@ impl Bar {
             return;
         }
         self.load_tab_icons();
+        // Nút clipboard tô nền khi trang Clipboard đang mở (`draw_panel` vẽ lại bar khi đổi).
+        self.clip_button_open = self.panel.is_some() && self.ui.page == panel::Page::Clipboard;
         let frame = Frame {
             state: &self.state,
             clock: &self.clock,
@@ -86,6 +88,7 @@ impl Bar {
             system: &self.system,
             panel_open: self.panel.is_some(),
             tray: &self.tray_items,
+            clipboard: self.clip.available().then_some(self.clip_button_open),
             names: &self.app_names,
             tab_icons: &self.tab_icons,
         };
@@ -130,6 +133,10 @@ impl Bar {
         surface.damage_buffer(0, 0, w, h);
         if buffer.attach_to(surface).is_ok() {
             view.layer.commit();
+        }
+        // Vừa vào / ra trang Clipboard: nút clipboard trên bar đổi nền.
+        if (self.ui.page == panel::Page::Clipboard) != self.clip_button_open {
+            self.draw();
         }
     }
 

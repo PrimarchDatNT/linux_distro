@@ -204,6 +204,8 @@ struct Bar {
     outputs: Vec<ipc::OutputInfo>,
     display_deadline: Option<Instant>,
     display_ticking: bool,
+    /// Nút clipboard trên bar đang vẽ ở trạng thái "đang mở".
+    clip_button_open: bool,
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -304,6 +306,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         outputs: Vec::new(),
         display_deadline: None,
         display_ticking: false,
+        clip_button_open: false,
     };
     // Theo dõi clipboard của seat compositor đã báo (seat báo sau thì ở `new_seat`).
     if let Some(seat) = bar.seat_state.seats().next() {

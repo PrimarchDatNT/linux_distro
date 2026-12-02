@@ -9,7 +9,7 @@ use ui_kit::{Icon, Painter};
 
 use crate::model::system::System;
 use crate::model::tray::{Status, TrayItem};
-use crate::ui::glyphs::{I_BT, I_LOCK, I_WIFI, I_WIFI_OFF, battery_icon, volume_icon, wifi_icon, wifi_partial};
+use crate::ui::glyphs::{I_BT, I_CLIP, I_LOCK, I_WIFI, I_WIFI_OFF, battery_icon, volume_icon, wifi_icon, wifi_partial};
 use ui_kit::lucide;
 
 /// Chiều cao thanh bar, kể cả đường kẻ 1 px bên dưới. Cũng là vùng bar giữ riêng trên màn hình.
@@ -36,6 +36,8 @@ pub enum Hit {
     Close(u64),
     /// Nút `+`: mở menu ứng dụng.
     Apps,
+    /// Nút clipboard cạnh `+` (như biểu tượng Klipper của KDE): mở / đóng lịch sử clipboard.
+    Clipboard,
     Lock,
     /// Nhóm biểu tượng trạng thái hoặc đồng hồ: mở / đóng trung tâm điều khiển.
     Controls,
@@ -77,6 +79,9 @@ pub struct Frame<'a> {
     pub panel_open: bool,
     /// App trong khay ứng dụng chạy nền.
     pub tray: &'a [TrayItem],
+    /// Nút clipboard: `None` khi bar không đọc được clipboard (compositor không có ext-data-control),
+    /// `Some(true)` khi lịch sử clipboard đang mở.
+    pub clipboard: Option<bool>,
     /// Tên app theo mã (từ file .desktop), cho chữ trên tab cửa sổ.
     pub names: &'a std::collections::HashMap<String, String>,
     /// Biểu tượng app theo app_id của cửa sổ (`IconFinder::load_app_icon`), đã đọc ở cỡ
@@ -204,8 +209,24 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
     text(&mut p, regular, "+", 16.0, plus_x + (plus_w - plus_text_w) / 2.0, FG);
     regions.push(Region::span(plus_x, plus_x + plus_w, Hit::Apps));
 
-    // Khay ứng dụng chạy nền: app đang hoạt động (app chỉ chạy nền im lặng thì xem trong bảng).
+    // Nút clipboard (lịch sử clipboard, như Klipper của KDE), bên trái nút `+`.
     let mut tx_end = plus_x - 6.0;
+    if let Some(open) = f.clipboard {
+        let clip_w = 26.0;
+        let clip_x = plus_x - 2.0 - clip_w;
+        let hover = f.hover == Some(Hit::Clipboard);
+        if open {
+            p.round_rect(clip_x, PILL_Y, clip_w, PILL_H, 5.0, RAISE);
+        } else if hover {
+            p.round_rect(clip_x, PILL_Y, clip_w, PILL_H, 5.0, HOVER);
+        }
+        let clip_text_w = p.measure(regular, I_CLIP, 13.0);
+        text(&mut p, regular, I_CLIP, 13.0, clip_x + (clip_w - clip_text_w) / 2.0, if open || hover { FG } else { MUTED });
+        regions.push(Region::span(clip_x, clip_x + clip_w, Hit::Clipboard));
+        tx_end = clip_x - 6.0;
+    }
+
+    // Khay ứng dụng chạy nền: app đang hoạt động (app chỉ chạy nền im lặng thì xem trong bảng).
     let slot = 26.0;
     for (i, item) in f.tray.iter().enumerate().rev() {
         if item.status == Status::Passive {

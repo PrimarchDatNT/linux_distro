@@ -250,7 +250,7 @@ Bảng dùng công cụ có sẵn trên CachyOS: `nmcli` (NetworkManager), `blue
 `wpctl` (wireplumber), logind. Máy thiếu thứ gì thì ô đó ghi "Unavailable".
 
 **Khay ứng dụng chạy nền.** App chạy nền (Discord, Steam, Telegram, fcitx5, nm-applet…) hiện biểu
-tượng trên thanh bar, bên trái nút `+`, và trong mục "Background apps" của trung tâm điều khiển:
+tượng trên thanh bar, bên trái nút clipboard và nút `+`, và trong mục "Background apps" của trung tâm điều khiển:
 
 - bấm trái: mở cửa sổ của app, cửa sổ đang ở desktop khác thì nhảy sang đó (app chỉ có menu thì mở
   menu);
@@ -299,8 +299,10 @@ khác đang phát; không ai phát thì giữ trình vừa dùng. Giữ phím tu
 tiếp không nhảy liền nhiều bài. Ảnh bìa: ảnh trong máy (`file://`, Firefox, Chromium, mpv) đọc thẳng,
 ảnh trên mạng (`https://`, Spotify) tải bằng `curl`; đọc được PNG và JPEG.
 
-**Lịch sử clipboard** (như Klipper của KDE). `Super+V` hoặc ô Clipboard trong trung tâm điều khiển:
-20 thứ chép gần nhất (chữ, ảnh PNG), mới nhất trên cùng, có dấu ✓ là thứ đang trong clipboard.
+**Lịch sử clipboard** (như Klipper của KDE). `Super+V`, nút clipboard trên thanh bar (bên trái nút
+`+`, như biểu tượng Klipper trong khay của KDE; bấm lần nữa để đóng) hoặc ô Clipboard trong trung tâm
+điều khiển: 20 thứ chép gần nhất (chữ, ảnh PNG), mới nhất trên cùng, có dấu ✓ là thứ đang trong
+clipboard.
 
 - gõ để tìm (không cần dấu: "tieng" ra "tiếng"), mũi tên lên xuống để chọn, `Enter` hoặc bấm vào
   một mục để đặt lại nó vào clipboard (rồi `Ctrl+V` trong app), `Delete` hoặc nút × để xoá một mục,
