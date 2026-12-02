@@ -3,12 +3,12 @@
 # Sau khi cài: đăng xuất, chọn phiên "linux-distro" ở màn hình đăng nhập.
 
 pkgname=linux-distro-desktop
-pkgver=0.19.0
+pkgver=0.20.0
 pkgrel=1
 pkgdesc="Desktop thử nghiệm: compositor Wayland tự viết, ba desktop, thanh bar, màn khoá"
 arch=('x86_64' 'aarch64')
 url="https://github.com/PrimarchDatNT/linux_distro"
-license=('LicenseRef-unspecified' 'OFL-1.1')
+license=('LicenseRef-unspecified' 'OFL-1.1' 'ISC')
 depends=(
   'libinput'
   'libxkbcommon'
@@ -43,10 +43,15 @@ options=('!lto')
 # Font chữ giao diện: Google Sans biến thiên từ Google Fonts (giấy phép SIL OFL 1.1, được phép đóng
 # gói kèm), ghim theo một commit để bản dựng nào cũng cùng một file.
 _gfonts=https://raw.githubusercontent.com/google/fonts/d4eb04601981780781306966afb88e876652bab4/ofl/googlesans
+# Biểu tượng giao diện: font Lucide (giấy phép ISC) trong gói npm lucide-static, ghim phiên bản. Mã
+# ký tự trong `crates/ui-kit/src/lucide.rs` lấy từ `font/codepoints.json` của đúng phiên bản này.
+_lucide=1.73.0
 source=("GoogleSans.ttf::$_gfonts/GoogleSans%5BGRAD%2Copsz%2Cwght%5D.ttf"
-        "GoogleSans-OFL.txt::$_gfonts/OFL.txt")
+        "GoogleSans-OFL.txt::$_gfonts/OFL.txt"
+        "lucide-static-$_lucide.tgz::https://registry.npmjs.org/lucide-static/-/lucide-static-$_lucide.tgz")
 sha256sums=('d0a87d835a944b8b40d0e82a5651bb59ab97b936a2aeed5946eb57e7b2a3a90a'
-            '2b75ef20f13d83a7514aee452c4782c20cdc9ff2dee17600f44d37a06d4fb958')
+            '2b75ef20f13d83a7514aee452c4782c20cdc9ff2dee17600f44d37a06d4fb958'
+            'be3b73fa4fc10727c1c2c21dc11bd8d91a36012ce3aa9436eda4c2020021f4d1')
 backup=('etc/pam.d/linux-distro-lock')
 
 _root() { cd "$startdir/../.."; }
@@ -60,6 +65,8 @@ build() {
 check() {
   _root
   export CARGO_TARGET_DIR="$srcdir/target"
+  # Test kiểm font Lucide có đủ biểu tượng giao diện dùng (font chưa cài lúc dựng gói).
+  export LINUX_DISTRO_FONT_DIR="$srcdir/package/font"
   cargo test --release --locked --workspace
 }
 
@@ -83,4 +90,6 @@ package() {
   install -Dm644 README.md "$pkgdir/usr/share/doc/linux-distro/README.md"
   install -Dm644 "$srcdir/GoogleSans.ttf" "$pkgdir/usr/share/fonts/TTF/GoogleSans[GRAD,opsz,wght].ttf"
   install -Dm644 "$srcdir/GoogleSans-OFL.txt" "$pkgdir/usr/share/licenses/$pkgname/GoogleSans-OFL.txt"
+  install -Dm644 "$srcdir/package/font/lucide.ttf" "$pkgdir/usr/share/fonts/TTF/lucide.ttf"
+  install -Dm644 "$srcdir/package/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/Lucide-LICENSE"
 }

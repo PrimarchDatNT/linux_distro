@@ -14,7 +14,8 @@
 //!   diện tự tô màu và trộn trên GPU.
 //!
 //! Một `Renderer` có thể có font dự phòng ([`Renderer::with_fallback`]): ký tự font chính không
-//! có (ví dụ biểu tượng Nerd Font khi chữ dùng Google Sans) lấy từ font dự phòng. Font biến thiên
+//! có (ví dụ biểu tượng Nerd Font khi chữ dùng Google Sans) lấy từ font dự phòng. Font biểu tượng
+//! Lucide thêm bằng [`Renderer::with_icon_font`] để biểu tượng nằm giữa dòng chữ. Font biến thiên
 //! chọn độ đậm bằng [`Font::with_variations`].
 
 use std::collections::HashMap;
@@ -166,30 +167,56 @@ pub const UI_WEIGHT_BOOST: f32 = 30.0;
 
 /// File font chữ giao diện: Google Sans biến thiên (giấy phép OFL, gói của distro cài kèm).
 pub const UI_FONT_FILE: &str = "GoogleSans[GRAD,opsz,wght].ttf";
-/// File font biểu tượng (Nerd Font), làm font dự phòng cho chữ giao diện.
+/// File font biểu tượng của giao diện: Lucide (giấy phép ISC, gói của distro cài kèm). Biểu tượng
+/// nằm ở vùng ký tự riêng U+E038…U+E856, tên và mã xem `font/codepoints.json` của gói `lucide-static`.
+pub const LUCIDE_FONT_FILE: &str = "lucide.ttf";
+/// File font Nerd Font: font dự phòng cho biểu tượng chưa có trong Lucide.
 pub const ICON_FONT_FILE: &str = "RobotoMonoNerdFontPropo-Regular.ttf";
 
-/// Font giao diện đã tìm thấy: Google Sans cho chữ, RobotoMono Nerd Font Propo cho biểu tượng.
+/// Các font biểu tượng tìm thấy trên máy.
+#[derive(Clone, Default)]
+pub struct IconFonts {
+    lucide: Option<Font>,
+    nerd: Option<Font>,
+}
+
+impl IconFonts {
+    pub fn find() -> Self {
+        Self { lucide: Font::find(LUCIDE_FONT_FILE), nerd: Font::find(ICON_FONT_FILE) }
+    }
+
+    /// Thêm Lucide và Nerd Font (nếu `r` chưa có sẵn biểu tượng Nerd Font) làm font dự phòng của `r`.
+    pub fn attach(&self, mut r: Renderer) -> Renderer {
+        if let Some(lucide) = &self.lucide {
+            r = r.with_icon_font(lucide.clone());
+        }
+        if let Some(nerd) = &self.nerd
+            && !r.font().has_char('\u{f028}')
+        {
+            r = r.with_fallback(nerd.clone());
+        }
+        r
+    }
+}
+
+/// Font giao diện đã tìm thấy: Google Sans cho chữ, Lucide (và RobotoMono Nerd Font Propo) cho biểu
+/// tượng.
 pub struct UiFonts {
     sans: Font,
-    icons: Option<Font>,
+    icons: IconFonts,
 }
 
 impl UiFonts {
     /// Tìm Google Sans (và font biểu tượng); máy chưa có Google Sans thì `None`.
     pub fn find() -> Option<Self> {
-        Some(Self { sans: Font::find(UI_FONT_FILE)?, icons: Font::find(ICON_FONT_FILE) })
+        Some(Self { sans: Font::find(UI_FONT_FILE)?, icons: IconFonts::find() })
     }
 
     /// Bộ render chữ giao diện ở độ đậm `weight` (400 thường … 700 đậm), bản Text của Google Sans
     /// (opsz 17), biểu tượng lấy từ font biểu tượng.
     pub fn renderer(&self, weight: f32, settings: Settings) -> Renderer {
         let weight = weight + UI_WEIGHT_BOOST;
-        let r = Renderer::new(self.sans.with_variations(&[("wght", weight), ("opsz", 17.0)]), settings);
-        match &self.icons {
-            Some(icons) => r.with_fallback(icons.clone()),
-            None => r,
-        }
+        self.icons.attach(Renderer::new(self.sans.with_variations(&[("wght", weight), ("opsz", 17.0)]), settings))
     }
 }
 
@@ -227,14 +254,21 @@ pub struct Renderer {
 struct Slot {
     font: Font,
     upem: f32,
+    /// Hạ glyph xuống chừng này (tính theo cỡ chữ, 1.0 là một cỡ chữ) so với đường chân chữ.
+    drop: f32,
     scalers: HashMap<u32, ScalerFont>,
 }
 
 impl Slot {
     fn new(font: Font) -> Self {
         let upem = font.model.units_per_em() as f32;
-        Self { font, upem, scalers: HashMap::new() }
+        Self { font, upem, drop: 0.0, scalers: HashMap::new() }
     }
+}
+
+/// Ký tự vùng dùng riêng (Private Use Area): mỗi font gán một nghĩa khác nhau.
+fn private_use(ch: char) -> bool {
+    matches!(ch as u32, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD)
 }
 
 /// Ảnh độ phủ của một hoặc nhiều dòng chữ, chưa tô màu.
@@ -273,6 +307,17 @@ impl Renderer {
         self
     }
 
+    /// Thêm font biểu tượng kiểu Lucide làm font dự phòng: mỗi glyph là một ô vuông một cỡ chữ đặt
+    /// trên đường chân chữ, nên được hạ xuống để tâm ô trùng tâm dòng chữ của font chính (cùng tâm
+    /// mà [`Font::line_metrics`] dùng để căn chữ giữa theo chiều dọc).
+    pub fn with_icon_font(mut self, font: Font) -> Self {
+        let lm = self.font().line_metrics(1.0);
+        let mut slot = Slot::new(font);
+        slot.drop = 0.5 - (lm.ascent - lm.descent) / 2.0;
+        self.slots.push(slot);
+        self
+    }
+
     /// Font chính (dùng cho số đo dòng: chân chữ, chiều cao).
     pub fn font(&self) -> &Font {
         &self.slots[0].font
@@ -301,7 +346,8 @@ impl Renderer {
 
     /// Chia dòng thành các đoạn liền nhau cùng một font: mỗi ký tự lấy font đầu tiên có nó (font
     /// chính được ưu tiên, nên chữ số sau một biểu tượng vẫn về font chính); không font nào có thì
-    /// font chính. Khoảng trắng đi theo đoạn đang có.
+    /// font chính. Riêng ký tự vùng dùng riêng (biểu tượng) thì font dự phòng trước: font chữ có ký
+    /// tự ở vùng đó (như các Nerd Font) gán cho nó một hình khác. Khoảng trắng đi theo đoạn đang có.
     fn runs<'t>(&self, text: &'t str) -> Vec<(usize, &'t str)> {
         if self.slots.len() == 1 {
             return vec![(0, text)];
@@ -314,7 +360,9 @@ impl Renderer {
             if cur.is_some() && (ch.is_whitespace() || ch.is_control()) {
                 continue;
             }
-            let slot = (0..self.slots.len()).find(|&k| has(k, ch)).unwrap_or(0);
+            let n = self.slots.len();
+            let slot = if private_use(ch) { (1..n).chain([0]).find(|&k| has(k, ch)) } else { (0..n).find(|&k| has(k, ch)) };
+            let slot = slot.unwrap_or(0);
             match cur {
                 Some((cs, _)) if cs == slot => {}
                 Some((cs, start)) => {
@@ -343,9 +391,10 @@ impl Renderer {
     fn place_run(&mut self, slot: usize, text: &str, size: f32, mut pen: f32, baseline: f32, out: &mut Vec<Placed>) -> f32 {
         let s = self.settings;
         let scale = size / self.slots[slot].upem;
+        let drop = self.slots[slot].drop * size;
         for g in shape(&self.slots[slot].font, text) {
             let gx = pen + g.x_offset * scale;
-            let gy = baseline - g.y_offset * scale;
+            let gy = baseline + drop - g.y_offset * scale;
             let (ix, frac) = if s.subpixel_positioning {
                 let fx = gx.floor();
                 (fx, ((gx - fx) * 4.0).round() / 4.0)
@@ -892,6 +941,33 @@ mod tests {
         let mut c = Canvas::new(80, 30, [0, 0, 0]);
         let w = c.draw_text_with(&mut r, &speaker.to_string(), 16.0, 4.0, 22.0, [255, 255, 255]);
         assert!(w > 4.0 && c.pixels.iter().any(|&p| p > 128), "biểu tượng được vẽ từ font dự phòng");
+    }
+
+    #[test]
+    fn lucide_icons_sit_in_the_middle_of_the_line() {
+        let text_font = Font::find(UI_FONT_FILE).or_else(|| Font::find("DejaVuSans.ttf"));
+        let (Some(text_font), Some(lucide)) = (text_font, Font::find(LUCIDE_FONT_FILE)) else {
+            return; // máy không có font
+        };
+        let size = 20.0;
+        let lm = text_font.line_metrics(size);
+        let mut r = Renderer::new(text_font, Settings::RECOMMENDED).with_icon_font(lucide.clone());
+        assert_eq!(r.runs("A\u{e167} 5").iter().map(|(slot, t)| (*slot, *t)).collect::<Vec<_>>(), [(0, "A"), (1, "\u{e167} "), (0, "5")]);
+        // Ô vuông (lucide "square") vẽ với đường chân chữ để dòng chữ nằm giữa quanh y = 30: tâm hình
+        // cũng ở y = 30.
+        let mut c = Canvas::new(60, 60, [0, 0, 0]);
+        let baseline = (30.0 + (lm.ascent - lm.descent) / 2.0).round();
+        c.draw_text_with(&mut r, "\u{e167}", size, 10.0, baseline, [255, 255, 255]);
+        let rows: Vec<u32> = (0..c.height).filter(|&y| (0..c.width).any(|x| c.pixels[((y * c.width + x) * 3) as usize] > 128)).collect();
+        let (top, bottom) = (*rows.first().unwrap() as f32, *rows.last().unwrap() as f32);
+        assert!(((top + bottom + 1.0) / 2.0 - 30.0).abs() <= 1.5, "biểu tượng từ y = {top} tới {bottom}");
+        // Ký tự vùng dùng riêng lấy từ font biểu tượng trước, kể cả khi font chính có ký tự đó
+        // (Nerd Font gán U+E0BD cho một hình Powerline, Lucide cho "fast-forward").
+        if let Some(nerd) = Font::find(ICON_FONT_FILE).filter(|f| f.has_char('\u{e0bd}')) {
+            let r = Renderer::new(nerd, Settings::RECOMMENDED).with_icon_font(lucide);
+            assert_eq!(r.runs("\u{e0bd}")[0].0, 1);
+            assert_eq!(r.runs("a")[0].0, 0);
+        }
     }
 
     #[test]

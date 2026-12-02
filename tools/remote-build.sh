@@ -19,7 +19,7 @@ ssh_opts=(-o BatchMode=yes -o ConnectTimeout=10)
 rsync -az --delete \
     --exclude target/ --exclude dist/ --exclude .git/ \
     --exclude 'packaging/arch/src/' --exclude 'packaging/arch/pkg/' --exclude '*.pkg.tar.zst' --exclude .DS_Store \
-    --exclude 'packaging/arch/GoogleSans*' \
+    --exclude 'packaging/arch/GoogleSans*' --exclude 'packaging/arch/lucide-static*' \
     -e "ssh ${ssh_opts[*]}" "$repo/" "$build:$dir/"
 
 start=$(date +%s)

@@ -16,11 +16,11 @@ pub const TITLE_H: i32 = 24;
 /// Bề rộng mỗi nút.
 pub const BUTTON_W: i32 = 32;
 
-/// Biểu tượng Material Design trong Nerd Font: nét mảnh, hợp thanh tiêu đề.
-const ICON_MINIMIZE: &str = "\u{f05b0}";
-const ICON_MAXIMIZE: &str = "\u{f05af}";
-const ICON_RESTORE: &str = "\u{f05b2}";
-const ICON_CLOSE: &str = "\u{f05ad}";
+/// Biểu tượng Lucide (font `lucide.ttf`): nét mảnh, hợp thanh tiêu đề.
+const ICON_MINIMIZE: &str = ui_kit::lucide::MINUS;
+const ICON_MAXIMIZE: &str = ui_kit::lucide::SQUARE;
+const ICON_RESTORE: &str = ui_kit::lucide::COPY;
+const ICON_CLOSE: &str = ui_kit::lucide::X;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Button {
@@ -59,8 +59,7 @@ pub struct Fonts {
 
 impl Fonts {
     /// Font chung đã chọn trong KDE cho tên cửa sổ, chưa chọn thì Google Sans (biểu tượng nút lấy từ
-    /// RobotoMono Nerd Font Propo); không có thì RobotoMono Nerd Font Propo hoặc một font đơn cách
-    /// thường gặp.
+    /// font Lucide); không có thì RobotoMono Nerd Font Propo hoặc một font đơn cách thường gặp.
     pub fn load() -> Option<Self> {
         let files = [NERD_REGULAR, "DejaVuSansMono.ttf", "dejavu/DejaVuSansMono.ttf", "NotoSansMono-Regular.ttf"];
         Some(Self { regular: load_single(400.0, &files)? })

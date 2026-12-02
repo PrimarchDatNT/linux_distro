@@ -1,16 +1,18 @@
 //! Nạp font giao diện, theo cùng một thứ tự cho thanh bar, màn khoá và thanh tiêu đề:
 //!
 //! 1. font chung đã chọn trong KDE (System Settings → Text & Fonts, dòng `font=` của `kdeglobals`),
-//!    đúng họ và độ đậm như app KDE đang dùng (ví dụ Noto Sans Medium); biểu tượng lấy từ
-//!    RobotoMono Nerd Font Propo;
+//!    đúng họ và độ đậm như app KDE đang dùng (ví dụ Noto Sans Medium);
 //! 2. chưa chọn font trong KDE (hoặc máy không có font đó) thì Google Sans (gói của distro cài kèm);
-//! 3. không có thì RobotoMono Nerd Font Propo (có sẵn biểu tượng);
-//! 4. không có nữa thì một font đơn cách thường gặp (biểu tượng sẽ không hiện).
+//! 3. không có thì RobotoMono Nerd Font Propo;
+//! 4. không có nữa thì một font đơn cách thường gặp.
+//!
+//! Biểu tượng lấy từ font Lucide (gói của distro cài kèm), biểu tượng Lucide chưa có thì từ
+//! RobotoMono Nerd Font Propo (xem [`textrender::IconFonts`]).
 //!
 //! Cỡ chữ vẫn theo thiết kế của từng giao diện, chỉ họ font và độ đậm theo KDE.
 
 use platform::qt_font;
-use textrender::{Font, Renderer, Settings};
+use textrender::{Font, IconFonts, Renderer, Settings};
 
 use crate::fontconfig;
 
@@ -58,13 +60,14 @@ pub fn load_pair(weights: (f32, f32), nerd_second: &str) -> Option<Pair> {
     if let Some(ui) = textrender::UiFonts::find() {
         return Some(Pair { first: ui.renderer(weights.0, s), second: ui.renderer(weights.1, s), source: Source::Ui });
     }
+    let icons = IconFonts::find();
     if let Some(regular) = Font::find(NERD_REGULAR) {
         let second = Font::find(nerd_second).unwrap_or_else(|| regular.clone());
-        return Some(Pair { first: Renderer::new(regular, s), second: Renderer::new(second, s), source: Source::Nerd });
+        return Some(Pair { first: icons.attach(Renderer::new(regular, s)), second: icons.attach(Renderer::new(second, s)), source: Source::Nerd });
     }
     let fallback = MONO_FALLBACKS.iter().find_map(|f| Font::find(f))?;
-    eprintln!("Không có RobotoMono Nerd Font Propo: dùng font dự phòng, biểu tượng sẽ không hiện.");
-    Some(Pair { first: Renderer::new(fallback.clone(), s), second: Renderer::new(fallback, s), source: Source::Fallback })
+    eprintln!("Không có RobotoMono Nerd Font Propo: dùng font dự phòng.");
+    Some(Pair { first: icons.attach(Renderer::new(fallback.clone(), s)), second: icons.attach(Renderer::new(fallback, s)), source: Source::Fallback })
 }
 
 /// Một kiểu chữ: font chung của KDE (hoặc Google Sans) ở độ đậm `weight`, không có thì file đầu
@@ -77,7 +80,7 @@ pub fn load_single(weight: f32, files: &[&str]) -> Option<Renderer> {
     if let Some(ui) = textrender::UiFonts::find() {
         return Some(ui.renderer(weight, s));
     }
-    files.iter().find_map(|f| Font::find(f)).map(|font| Renderer::new(font, s))
+    files.iter().find_map(|f| Font::find(f)).map(|font| IconFonts::find().attach(Renderer::new(font, s)))
 }
 
 /// Font chung của KDE, đã tìm thấy file trên máy.
@@ -88,7 +91,7 @@ struct KdeFont {
     weight: f32,
     /// File font ở độ đậm `weight`.
     regular: Font,
-    icons: Option<Font>,
+    icons: IconFonts,
 }
 
 impl KdeFont {
@@ -97,18 +100,14 @@ impl KdeFont {
         let qt = qt_font::kde_general()?;
         let weight = f32::from(qt.weight);
         let regular = load(&qt.family, weight, qt.italic)?;
-        Some(Self { family: qt.family, italic: qt.italic, weight, regular, icons: Font::find(textrender::ICON_FONT_FILE) })
+        Some(Self { family: qt.family, italic: qt.italic, weight, regular, icons: IconFonts::find() })
     }
 
     /// Bộ render ở độ đậm ghi trong code (`400` thường, `700` đậm), đổi theo KDE bằng [`kde_weight`].
     fn renderer(&self, weight: f32, settings: Settings) -> Renderer {
         let weight = kde_weight(weight, self.weight);
         let font = if weight == self.weight { None } else { load(&self.family, weight, self.italic) };
-        let r = Renderer::new(font.unwrap_or_else(|| self.regular.clone()), settings);
-        match &self.icons {
-            Some(icons) => r.with_fallback(icons.clone()),
-            None => r,
-        }
+        self.icons.attach(Renderer::new(font.unwrap_or_else(|| self.regular.clone()), settings))
     }
 }
 

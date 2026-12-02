@@ -4,23 +4,25 @@
 use ipc::{State, WindowInfo};
 
 use textrender::{Canvas, Renderer, Rgb};
-use ui_kit::palette::{ACCENT, DIM, FG, HOVER, LINE, MUTED, ON_ACCENT, PAGE, RAISE, RED};
+use ui_kit::palette::{ACCENT, CONTROL, DIM, FG, HOVER, LINE, MUTED, ON_ACCENT, PAGE, RAISE, RED};
 use ui_kit::{Icon, Painter};
 
 use crate::model::system::System;
 use crate::model::tray::{Status, TrayItem};
-use crate::ui::glyphs::{I_BT, I_LOCK, I_WIFI_OFF, battery_icon, volume_icon, wifi_icon};
+use crate::ui::glyphs::{I_BT, I_LOCK, I_WIFI, I_WIFI_OFF, battery_icon, volume_icon, wifi_icon, wifi_partial};
+use ui_kit::lucide;
 
 /// Chiều cao thanh bar, kể cả đường kẻ 1 px bên dưới. Cũng là vùng bar giữ riêng trên màn hình.
 pub const HEIGHT: u32 = 34;
 
-const ICON_FULL: &str = "\u{f2d0}";
-const ICON_SPLIT: &str = "\u{f0db}";
-const ICON_FLOAT: &str = "\u{f24d}";
+/// Biểu tượng kiểu xếp cửa sổ của desktop 1 (một cửa sổ đầy màn hình), 2 (chia cột), 3 (cửa sổ nổi).
+const ICON_FULL: &str = lucide::APP_WINDOW;
+const ICON_SPLIT: &str = lucide::COLUMNS_2;
+const ICON_FLOAT: &str = lucide::COPY;
 /// Cỡ biểu tượng trên nút desktop, và lề hai bên biểu tượng.
 const DESK_ICON: f32 = 13.0;
 const DESK_PAD: f32 = 10.0;
-const ICON_CLOSE: &str = "\u{f00d}";
+const ICON_CLOSE: &str = lucide::X;
 
 const PILL_H: f32 = 24.0;
 const PILL_Y: f32 = (HEIGHT as f32 - 1.0 - PILL_H) / 2.0;
@@ -56,9 +58,9 @@ pub struct Fonts {
 
 impl Fonts {
     /// Chữ: font chung đã chọn trong KDE (thường đúng độ đậm đã chọn, ví dụ Medium; đậm 700), chưa
-    /// chọn thì Google Sans (thường 400, đậm 700); biểu tượng lấy từ RobotoMono Nerd Font Propo. Máy
-    /// không có cả hai thì dùng RobotoMono Nerd Font Propo (có biểu tượng), không có nữa thì một font
-    /// đơn cách thường gặp.
+    /// chọn thì Google Sans (thường 400, đậm 700); biểu tượng lấy từ font Lucide (thiếu biểu tượng
+    /// nào thì lấy từ RobotoMono Nerd Font Propo). Máy không có cả hai font chữ thì dùng RobotoMono
+    /// Nerd Font Propo, không có nữa thì một font đơn cách thường gặp.
     pub fn load() -> Option<Self> {
         let pair = ui_kit::fonts::load_pair((400.0, 700.0), ui_kit::fonts::NERD_BOLD)?;
         Some(Self { regular: pair.first, bold: pair.second })
@@ -172,6 +174,9 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
     }
     let mut ix = group_x + 10.0;
     for (icon, color, label) in &icons {
+        if wifi_partial(icon) {
+            text(&mut p, regular, I_WIFI, 13.0, ix, CONTROL);
+        }
         ix += text(&mut p, regular, icon, 13.0, ix, *color);
         if let Some(l) = label {
             ix += 4.0 + text(&mut p, regular, l, 11.0, ix + 4.0, MUTED);
@@ -237,7 +242,7 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         let pid = win.pid.map(|p| p.to_string()).unwrap_or_default();
         let title_w = p.measure(regular, &title, 12.0);
         let pid_w = if pid.is_empty() { 0.0 } else { 5.0 + p.measure(regular, &pid, 10.0) };
-        let close_w = p.measure(regular, ICON_CLOSE, 10.0);
+        let close_w = p.measure(regular, ICON_CLOSE, 11.0);
         let w = 9.0 + TAB_ICON + 7.0 + title_w + pid_w + 9.0 + close_w + 7.0;
         if x + w > tabs_end {
             break; // hết chỗ trên thanh bar
@@ -276,7 +281,7 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         }
         tx += 9.0;
         let close_hover = f.hover == Some(Hit::Close(win.id));
-        text(&mut p, regular, ICON_CLOSE, 10.0, tx, if close_hover { FG } else { MUTED });
+        text(&mut p, regular, ICON_CLOSE, 11.0, tx, if close_hover { FG } else { MUTED });
         // Vùng nút đóng đứng trước để được bắt trước vùng tab.
         regions.push(Region::span(tx - 4.0, tx + close_w + 4.0, Hit::Close(win.id)));
         regions.push(Region::span(x, x + w, Hit::Tab(win.id)));

@@ -8,8 +8,9 @@ Distro nhẹ dựa trên CachyOS, phần riêng là giao diện: một thanh bar
 
 Giao diện dùng bảng màu "Materia Manjaro" (giống Ghostty). Chữ dùng font chung đã chọn trong KDE
 (System Settings → Text & Fonts, ví dụ Noto Sans Medium), giống mọi app KDE; chưa chọn thì dùng Google
-Sans (giấy phép OFL, gói của distro cài kèm). Biểu tượng lấy từ RobotoMono Nerd Font. Chữ trên giao
-diện bằng tiếng Anh (README và chú thích trong code vẫn tiếng Việt).
+Sans (giấy phép OFL, gói của distro cài kèm). Biểu tượng lấy từ bộ [Lucide](https://lucide.dev)
+(font `lucide.ttf`, giấy phép ISC, gói của distro cài kèm). Chữ trên giao diện bằng tiếng Anh (README
+và chú thích trong code vẫn tiếng Việt).
 
 ## Cấu trúc
 
@@ -524,6 +525,15 @@ Chọn font theo thứ tự:
 2. Chưa chọn (hoặc máy không có font đó): Google Sans, đậm hơn một chút (`UI_WEIGHT_BOOST`).
 3. Không có Google Sans: RobotoMono Nerd Font Propo, không có nữa thì một font đơn cách thường gặp.
 
+Biểu tượng (Wi-Fi, loa, pin, nút nguồn, nút thanh tiêu đề…) là ký tự của font Lucide, vẽ như chữ bằng
+cùng bộ render, làm font dự phòng sau font chữ (`textrender::IconFonts`). Mỗi biểu tượng Lucide là một ô
+vuông một cỡ chữ đặt trên đường chân chữ, nên được hạ xuống cho tâm ô trùng tâm dòng chữ
+(`Renderer::with_icon_font`). Ký tự vùng dùng riêng (U+E000…U+F8FF) lấy từ font biểu tượng trước font
+chữ, vì có font chữ cũng gán hình cho vùng này. Biểu tượng dùng đặt tên trong `ui_kit::lucide`, mã ký tự
+theo `font/codepoints.json` của gói npm `lucide-static` cùng phiên bản với font trong `PKGBUILD`; thêm
+biểu tượng mới thì tra tên ở <https://lucide.dev/icons/> rồi lấy mã trong file đó. Biểu tượng Lucide
+không có thì vẫn lấy được từ RobotoMono Nerd Font Propo (font dự phòng sau Lucide).
+
 ## Luật chia ở Desktop 2 (kiểu thông minh)
 
 1. Chia đôi ô đang chọn theo cạnh dài hơn: ô ngang thì cửa sổ mới vào bên phải, ô đứng thì vào bên dưới.
@@ -541,6 +551,7 @@ Chọn font theo thứ tự:
 
 ## Ghi chú
 
-- Font: giao diện dùng font chung của KDE (hoặc Google Sans) và "RobotoMono Nerd Font Propo" trong
-  font hệ thống. Máy chưa cài thì chữ vẫn hiện bằng font khác, nhưng biểu tượng Nerd Font sẽ thành ô vuông.
+- Font: giao diện dùng font chung của KDE (hoặc Google Sans), `lucide.ttf` và "RobotoMono Nerd Font
+  Propo" trong font hệ thống. Máy chưa có `lucide.ttf` thì chữ vẫn hiện, nhưng biểu tượng sẽ không hiện.
+  Thử font chưa cài: đặt `LINUX_DISTRO_FONT_DIR` tới thư mục chứa font.
 - Giấy phép: chưa chọn. Nếu fork niri (GPL-3.0) thì phần đó phải theo GPL-3.0.

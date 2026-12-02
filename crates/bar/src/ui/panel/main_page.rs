@@ -10,7 +10,7 @@ use crate::model::player::{Playback, Player};
 use crate::model::system::System;
 use crate::model::tray::{Status, TrayItem};
 use crate::ui::glyphs::{
-    I_BT, I_CLIP, I_MUSIC, I_NEXT, I_NIGHT, I_PAUSE, I_PLAY, I_PREV, I_SUN, I_WIFI, battery_icon, volume_icon, wifi_icon,
+    I_BT, I_CLIP, I_MUSIC, I_NEXT, I_NIGHT, I_PAUSE, I_PLAY, I_PREV, I_SUN, I_WIFI, battery_icon, volume_icon,
 };
 
 
@@ -40,9 +40,9 @@ pub(super) fn main_page(
         Some(w) if !w.enabled => "Off".into(),
         Some(w) => w.active().map_or("Not connected".into(), |n| n.ssid.clone()),
     };
-    let wifi_icon = sys.wifi.as_ref().and_then(|w| w.active()).map_or(I_WIFI, |n| wifi_icon(n.signal));
+    // Ô Wi-Fi luôn hiện đủ vạch sóng: cường độ sóng đã có trên thanh bar và trong danh sách mạng.
     let wifi_on = sys.wifi.as_ref().is_some_and(|w| w.enabled);
-    tile(p, r, b, PAD, y, tw, wifi_icon, "Wi-Fi", &wifi_sub, wifi_on, sys.wifi.is_some(), PanelHit::WifiToggle, PanelHit::WifiOpen);
+    tile(p, r, b, PAD, y, tw, I_WIFI, "Wi-Fi", &wifi_sub, wifi_on, sys.wifi.is_some(), PanelHit::WifiToggle, PanelHit::WifiOpen);
     let bt_sub = match &sys.bluetooth {
         None => "Unavailable".to_string(),
         Some(bt) if !bt.powered => "Off".into(),
@@ -84,7 +84,7 @@ pub(super) fn main_page(
         let mut x = PAD + 2.0 + icon_w + 10.0;
         if bat.charging {
             let base = p.mid(r, 12.0, cy);
-            x += p.text(r, I_BOLT, 12.0, x, base, ACCENT) + 6.0;
+            x += p.text(r, I_BOLT, 13.0, x, base, ACCENT) + 6.0;
         }
         let text = if bat.full {
             "Fully charged".to_string()
@@ -171,7 +171,7 @@ pub(super) fn tile(
         (false, true) => FG,
         (false, false) => DIM,
     };
-    p.centered(r, icon, 15.0, cx, cy, icon_color);
+    p.centered(r, icon, 16.0, cx, cy, icon_color);
     let tx = x + 12.0 + d + 10.0;
     let max = w - (tx - x) - 20.0;
     let base = p.mid(b, 13.0, y + 22.0);
@@ -181,7 +181,7 @@ pub(super) fn tile(
     let s = p.fit(r, sub, 11.0, max);
     p.text(r, &s, 11.0, tx, base, MUTED);
     if available {
-        p.centered(r, I_RIGHT, 9.0, x + w - 14.0, cy, DIM);
+        p.centered(r, I_RIGHT, 12.0, x + w - 14.0, cy, DIM);
         p.region(x + 6.0, y + 6.0, d + 12.0, h - 12.0, toggle);
         p.region(x, y, w, h, open);
     }
@@ -219,7 +219,7 @@ pub(super) fn media_card(p: &mut PanelPainter, r: &mut Renderer, b: &mut Rendere
         if let Some(bg) = bg {
             p.round_rect(bx, cy - d / 2.0, d, d, d / 2.0, bg);
         }
-        p.centered(r, icon, if main { 13.0 } else { 14.0 }, bx + d / 2.0, cy, fg);
+        p.centered(r, icon, if main { 15.0 } else { 16.0 }, bx + d / 2.0, cy, fg);
         if enabled {
             p.region(bx, cy - d / 2.0, d, d, hit);
         }
@@ -257,7 +257,7 @@ pub(super) fn slider(p: &mut PanelPainter, r: &mut Renderer, y: f32, icon: &str,
 pub(super) fn slider_labeled(p: &mut PanelPainter, r: &mut Renderer, y: f32, icon: &str, value: f32, muted: bool, icon_hit: Option<PanelHit>, hit: PanelHit, label: &str) {
     let cy = y + 16.0;
     let icon_color = if icon_hit.is_some_and(|h| p.hovered(h)) { FG } else { MUTED };
-    p.centered(r, icon, 15.0, PAD + 10.0, cy, icon_color);
+    p.centered(r, icon, 16.0, PAD + 10.0, cy, icon_color);
     if let Some(h) = icon_hit {
         p.region(PAD - 4.0, y, 30.0, 32.0, h);
     }
@@ -289,7 +289,7 @@ pub(super) fn calendar(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer,
         if p.hovered(hit) {
             p.round_rect(x, y, 28.0, 28.0, 14.0, HOVER);
         }
-        p.centered(r, icon, 11.0, x + 14.0, y + 14.0, MUTED);
+        p.centered(r, icon, 14.0, x + 14.0, y + 14.0, MUTED);
         p.region(x, y, 28.0, 28.0, hit);
     }
     let y = y + 34.0;

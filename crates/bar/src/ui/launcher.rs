@@ -26,7 +26,7 @@ pub const RADIUS: f32 = 16.0;
 /// Cỡ biểu tượng app.
 pub const ICON: f32 = 32.0;
 
-const I_SEARCH: &str = "\u{f002}";
+use crate::ui::glyphs::I_SEARCH;
 
 /// Trạng thái của menu đang mở.
 #[derive(Default, Debug, PartialEq)]

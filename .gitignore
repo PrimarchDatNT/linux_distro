@@ -7,4 +7,5 @@ packaging/arch/*.pkg.tar.*
 # Font tải về lúc dựng gói (makepkg source=).
 packaging/arch/GoogleSans.ttf
 packaging/arch/GoogleSans-OFL.txt
+packaging/arch/lucide-static-*.tgz
 /dist/

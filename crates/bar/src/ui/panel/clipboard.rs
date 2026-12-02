@@ -15,7 +15,7 @@ use super::*;
 pub const ROWS: usize = 8;
 const ROW_H: f32 = 44.0;
 const THUMB: f32 = 32.0;
-const I_CLOSE: &str = "\u{f00d}";
+const I_CLOSE: &str = ui_kit::lucide::X;
 
 /// Đi lên / xuống `delta` mục trong danh sách `len` mục đã lọc; cuộn để mục đang chọn luôn thấy.
 pub fn move_selection(ui: &mut Ui, len: usize, delta: i32) {
@@ -65,7 +65,7 @@ pub(super) fn clipboard_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Ren
     let (fx, fw, fh) = (PAD, WIDTH - 2.0 * PAD, 34.0);
     p.round_rect(fx, y, fw, fh, 8.0, FIELD);
     let cy = y + fh / 2.0;
-    p.centered(r, I_SEARCH, 12.0, fx + 16.0, cy, DIM);
+    p.centered(r, I_SEARCH, 14.0, fx + 16.0, cy, DIM);
     let tx = fx + 32.0;
     if ui.clip_query.is_empty() {
         p.text_mid(r, "Type to search", 13.0, tx, cy, DIM);
@@ -127,10 +127,10 @@ fn row_view(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, y: f32, i:
         if on_del {
             p.round_rect(bx, cy - d / 2.0, d, d, d / 2.0, HOVER);
         }
-        p.centered(r, I_CLOSE, 11.0, bx + d / 2.0, cy, if on_del { FG } else { MUTED });
+        p.centered(r, I_CLOSE, 13.0, bx + d / 2.0, cy, if on_del { FG } else { MUTED });
         p.region(bx, cy - d / 2.0, d, d, del);
     } else if i == 0 {
-        p.right(r, I_CHECK, 11.0, right - 6.0, cy, ACCENT);
+        p.right(r, I_CHECK, 13.0, right - 6.0, cy, ACCENT);
     }
     let max = right - d - 8.0 - tx;
     let (first, second) = entry.lines();

@@ -9,8 +9,8 @@ use ui_kit::Painter;
 use ui_kit::fonts;
 use ui_kit::palette::{ACCENT, FG, LOCK_DIM as DIM, MUTED, PAGE, RAISE, RED, YELLOW};
 
-const ICON_LOCK: &str = "\u{f023}";
-const ICON_USER: &str = "\u{f007}";
+const ICON_LOCK: &str = ui_kit::lucide::LOCK;
+const ICON_USER: &str = ui_kit::lucide::USER;
 
 const FIELD_W: f32 = 300.0;
 const FIELD_H: f32 = 44.0;
@@ -48,9 +48,9 @@ pub struct Fonts {
 }
 
 impl Fonts {
-    /// Font chung đã chọn trong KDE, không thì Google Sans (biểu tượng lấy từ RobotoMono Nerd Font
-    /// Propo; đồng hồ lớn dùng luôn độ đậm của chữ thường); chưa có thì RobotoMono Nerd Font Propo,
-    /// không có nữa thì một font đơn cách thường gặp.
+    /// Font chung đã chọn trong KDE, không thì Google Sans (biểu tượng lấy từ font Lucide; đồng hồ
+    /// lớn dùng luôn độ đậm của chữ thường); chưa có thì RobotoMono Nerd Font Propo, không có nữa thì
+    /// một font đơn cách thường gặp.
     pub fn load() -> Option<Self> {
         let pair = fonts::load_pair((400.0, 400.0), fonts::NERD_LIGHT)?;
         Some(Self { light: pair.second, regular: pair.first, mono: pair.source.monospaced() })

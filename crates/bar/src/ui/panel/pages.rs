@@ -8,7 +8,7 @@ use ui_kit::palette::{ACCENT, CONTROL, DIM, FG, FIELD, HOVER, LINE, MUTED, ON_AC
 use crate::model::system::{BtDevice, Network, System};
 use crate::model::tray::{MenuItem, Toggle, TrayItem};
 use crate::ui::glyphs::{
-    I_BT, I_LOCK, I_NIGHT, I_SEARCH, wifi_icon,
+    I_BT, I_LOCK, I_NIGHT, I_SEARCH, I_WIFI, wifi_icon, wifi_partial,
 };
 
 
@@ -20,7 +20,7 @@ pub(super) fn back_title(p: &mut PanelPainter, r: &mut Renderer, b: &mut Rendere
     if p.hovered(PanelHit::Back) {
         p.round_rect(PAD - 4.0, y, 32.0, 32.0, 16.0, HOVER);
     }
-    p.centered(r, I_LEFT, 12.0, PAD + 12.0, y + 16.0, FG);
+    p.centered(r, I_LEFT, 15.0, PAD + 12.0, y + 16.0, FG);
     p.region(PAD - 4.0, y, 32.0, 32.0, PanelHit::Back);
     let base = p.mid(b, 14.0, y + 16.0);
     p.text(b, title, 14.0, PAD + 34.0, base, FG);
@@ -59,7 +59,7 @@ pub(super) fn tray_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer
     if p.hovered(PanelHit::Back) {
         p.round_rect(PAD - 4.0, y, 32.0, 32.0, 16.0, HOVER);
     }
-    p.centered(r, I_LEFT, 12.0, PAD + 12.0, y + 16.0, FG);
+    p.centered(r, I_LEFT, 15.0, PAD + 12.0, y + 16.0, FG);
     p.region(PAD - 4.0, y, 32.0, 32.0, PanelHit::Back);
     let mut tx = PAD + 34.0;
     if let Some(icon) = item.and_then(|t| t.icon.as_ref()) {
@@ -94,8 +94,8 @@ pub(super) fn tray_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer
         let cy = y + h / 2.0;
         let color = if m.enabled { FG } else { DIM };
         match m.toggle {
-            Toggle::Check(true) => p.centered(r, I_CHECK, 11.0, PAD + 8.0, cy, ACCENT),
-            Toggle::Radio(on) => p.centered(r, if on { "\u{f192}" } else { "\u{f10c}" }, 11.0, PAD + 8.0, cy, if on { ACCENT } else { DIM }),
+            Toggle::Check(true) => p.centered(r, I_CHECK, 13.0, PAD + 8.0, cy, ACCENT),
+            Toggle::Radio(on) => p.centered(r, if on { lucide::CIRCLE_DOT } else { lucide::CIRCLE }, 13.0, PAD + 8.0, cy, if on { ACCENT } else { DIM }),
             _ => {}
         }
         let has_children = !m.children.is_empty();
@@ -103,7 +103,7 @@ pub(super) fn tray_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer
         let base = p.mid(r, 13.0, cy);
         p.text(r, &label, 13.0, PAD + 24.0, base, color);
         if has_children {
-            p.centered(r, I_RIGHT, 9.0, WIDTH - PAD - 8.0, cy, DIM);
+            p.centered(r, I_RIGHT, 12.0, WIDTH - PAD - 8.0, cy, DIM);
         }
         if m.enabled {
             p.region(PAD - 6.0, y, WIDTH - 2.0 * PAD + 12.0, h, hit);
@@ -144,16 +144,20 @@ pub(super) fn network_row(p: &mut PanelPainter, r: &mut Renderer, b: &mut Render
         p.round_rect(PAD - 6.0, y, WIDTH - 2.0 * PAD + 12.0, if asking { h + 46.0 } else { h }, 10.0, TILE);
     }
     let cy = y + h / 2.0;
-    p.centered(r, wifi_icon(net.signal), 15.0, PAD + 10.0, cy, if net.active { ACCENT } else { FG });
+    let icon = wifi_icon(net.signal);
+    if wifi_partial(icon) {
+        p.centered(r, I_WIFI, 15.0, PAD + 10.0, cy, CONTROL);
+    }
+    p.centered(r, icon, 15.0, PAD + 10.0, cy, if net.active { ACCENT } else { FG });
     let mut right = WIDTH - PAD - 2.0;
     if net.active {
-        let w = p.measure(r, I_CHECK, 12.0);
-        p.right(r, I_CHECK, 12.0, right, cy, ACCENT);
+        let w = p.measure(r, I_CHECK, 14.0);
+        p.right(r, I_CHECK, 14.0, right, cy, ACCENT);
         right -= w + 10.0;
     }
     if net.secure {
-        let w = p.measure(r, I_LOCK, 11.0);
-        p.right(r, I_LOCK, 11.0, right, cy, DIM);
+        let w = p.measure(r, I_LOCK, 13.0);
+        p.right(r, I_LOCK, 13.0, right, cy, DIM);
         right -= w + 10.0;
     }
     let font: &mut Renderer = if net.active { &mut *b } else { &mut *r };
@@ -307,17 +311,17 @@ pub(super) fn device_row(p: &mut PanelPainter, r: &mut Renderer, b: &mut Rendere
 pub(super) fn device_icon(d: &BtDevice) -> &'static str {
     let i = d.icon.as_str();
     if i.starts_with("audio") {
-        "\u{f025}"
+        lucide::HEADPHONES
     } else if i == "input-keyboard" {
-        "\u{f11c}"
+        lucide::KEYBOARD
     } else if i.starts_with("input-mouse") || i == "input-tablet" {
-        "\u{f245}"
+        lucide::MOUSE
     } else if i == "input-gaming" {
-        "\u{f11b}"
+        lucide::GAMEPAD_2
     } else if i == "phone" {
-        "\u{f10b}"
+        lucide::SMARTPHONE
     } else if i == "computer" {
-        "\u{f109}"
+        lucide::LAPTOP
     } else {
         I_BT
     }

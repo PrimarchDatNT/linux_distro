@@ -28,6 +28,7 @@ use crate::model::system::System;
 use crate::model::tray::{MenuItem, TrayItem};
 use crate::ui::bar::Fonts;
 use crate::ui::glyphs::I_LOCK;
+use ui_kit::lucide;
 
 pub use ui_kit::hit_test;
 pub use pages::{NIGHT_MAX, NIGHT_MIN};
@@ -38,11 +39,11 @@ pub(super) const PAD: f32 = 14.0;
 /// Bo góc của bảng.
 pub const RADIUS: f32 = 12.0;
 
-pub(super) const I_RIGHT: &str = "\u{f054}";
-pub(super) const I_LEFT: &str = "\u{f053}";
-pub(super) const I_CHECK: &str = "\u{f00c}";
-pub(super) const I_REFRESH: &str = "\u{f021}";
-pub(super) const I_BOLT: &str = "\u{f0e7}";
+pub(super) const I_RIGHT: &str = lucide::CHEVRON_RIGHT;
+pub(super) const I_LEFT: &str = lucide::CHEVRON_LEFT;
+pub(super) const I_CHECK: &str = lucide::CHECK;
+pub(super) const I_REFRESH: &str = lucide::REFRESH_CW;
+pub(super) use crate::ui::glyphs::I_BOLT;
 
 /// Trang đang xem.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -73,10 +74,10 @@ impl Power {
     pub(super) fn icon(self) -> &'static str {
         match self {
             Power::Lock => I_LOCK,
-            Power::Logout => "\u{f08b}",
-            Power::Suspend => "\u{f186}",
-            Power::Reboot => I_REFRESH,
-            Power::PowerOff => "\u{f011}",
+            Power::Logout => lucide::LOG_OUT,
+            Power::Suspend => lucide::MOON,
+            Power::Reboot => lucide::ROTATE_CW,
+            Power::PowerOff => lucide::POWER,
         }
     }
 
