@@ -33,8 +33,11 @@ impl Bar {
                 self.toggle_clipboard();
                 return;
             }
-            Hit::MoreWindows => {
-                self.toggle_windows(qh);
+            Hit::TabsBack | Hit::TabsForward => {
+                // Một trang: số tab đang thấy trừ một (tab cuối / đầu cũ vẫn còn thấy làm mốc).
+                let page = self.tab_page.saturating_sub(1).max(1);
+                self.tab_scroll = if hit == Hit::TabsBack { self.tab_scroll.saturating_sub(page) } else { self.tab_scroll + page };
+                self.draw();
                 return;
             }
             Hit::Lock => ipc::Command::Lock,
@@ -51,9 +54,9 @@ impl Bar {
         self.link.send(cmd);
     }
 
-    /// Nút "+N": mở bảng thẳng vào trang Windows (các cửa sổ không còn chỗ trên bar), hay đóng nếu
-    /// đang mở trang đó.
-    fn toggle_windows(&mut self, qh: &QueueHandle<Self>) {
+    /// Bấm phải vào nút `‹ N` / `N ›`: mở bảng thẳng vào trang Windows (mọi cửa sổ của desktop đang
+    /// xem), hay đóng nếu đang mở trang đó.
+    pub(super) fn toggle_windows(&mut self, qh: &QueueHandle<Self>) {
         if self.panel.is_some() && self.ui.page == Page::Windows {
             self.close_panel();
             return;

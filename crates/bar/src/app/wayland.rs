@@ -18,7 +18,7 @@ use smithay_client_toolkit::shell::wlr_layer::{
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_registry, registry_handlers};
 
-use platform::input::BTN_LEFT;
+use platform::input::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT};
 
 use crate::ui::bar::{self as bar_ui, Hit};
 use crate::ui::panel::{self};
@@ -217,9 +217,29 @@ impl PointerHandler for Bar {
                     }
                     PointerEventKind::Press { button, .. } => match bar_ui::hit_test(&self.regions, x) {
                         Some(Hit::Tray(i)) => self.tray_click(i, button, x, qh),
+                        // Bấm phải vào nút ở hai đầu dải tab: danh sách mọi cửa sổ.
+                        Some(Hit::TabsBack | Hit::TabsForward) if button == BTN_RIGHT => self.toggle_windows(qh),
+                        // Bấm giữa vào tab: đóng cửa sổ (như tab của trình duyệt).
+                        Some(Hit::Tab(id)) if button == BTN_MIDDLE => self.link.send(ipc::Command::Close { id }),
                         Some(hit) if button == BTN_LEFT => self.click(hit, qh),
                         _ => {}
                     },
+                    // Lăn chuột trên dải tab đang phải cuộn: mỗi nấc một tab (bàn di chuột: cộng dồn).
+                    PointerEventKind::Axis { vertical, horizontal, .. }
+                        if self.tab_page > 0
+                            && matches!(bar_ui::hit_test(&self.regions, x), Some(Hit::Tab(_) | Hit::TabsBack | Hit::TabsForward)) =>
+                    {
+                        let amount = axis_amount(vertical.value120, vertical.discrete, vertical.absolute)
+                            + axis_amount(horizontal.value120, horizontal.discrete, horizontal.absolute);
+                        self.tab_scroll_acc += amount / 120.0;
+                        let steps = self.tab_scroll_acc.trunc();
+                        if steps != 0.0 {
+                            self.tab_scroll_acc -= steps;
+                            self.tab_scroll = (self.tab_scroll as i64 + steps as i64).max(0) as usize;
+                            self.draw();
+                            self.hover = bar_ui::hit_test(&self.regions, x);
+                        }
+                    }
                     PointerEventKind::Axis { vertical, horizontal, .. } => {
                         // Cuộn chuột trên biểu tượng app: chuyển cho app (ví dụ đổi âm lượng).
                         if let Some(Hit::Tray(i)) = bar_ui::hit_test(&self.regions, x) {

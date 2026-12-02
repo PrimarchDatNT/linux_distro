@@ -7,7 +7,8 @@
 //! - Trang Night Light: công tắc, thanh trượt nhiệt độ màu, lịch.
 //! - Trang Clipboard: lịch sử clipboard (`clipboard.rs`).
 //! - Trang Display: tỉ lệ, tần số quét, độ phân giải của từng màn hình (`display.rs`).
-//! - Trang Windows: mọi cửa sổ của desktop đang xem, mở từ nút "+N" của thanh bar (`windows.rs`).
+//! - Trang Windows: mọi cửa sổ của desktop đang xem, mở bằng bấm phải vào nút ở hai đầu dải tab
+//!   (`windows.rs`).
 //!
 //! File này chỉ vẽ (CPU, textrender) và cho biết vùng bấm; dùng chung cho bản chạy thật và bản xem
 //! trước PNG. Toạ độ tính bằng pixel logic, nhân `scale` khi vẽ.

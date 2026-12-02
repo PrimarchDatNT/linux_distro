@@ -1,4 +1,5 @@
-//! Trang Windows: mọi cửa sổ của desktop đang xem (mở từ nút "+N" khi thanh bar hết chỗ cho tab):
+//! Trang Windows: mọi cửa sổ của desktop đang xem (bấm phải vào nút `‹ N` / `N ›` của dải tab khi
+//! thanh bar hết chỗ):
 //! biểu tượng, tên app, tiêu đề cửa sổ, PID; bấm để chuyển tới, nút × để đóng.
 
 use std::collections::HashMap;

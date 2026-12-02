@@ -208,6 +208,12 @@ struct Bar {
     clip_button_open: bool,
     /// Phím bổ trợ đang giữ (Shift+Enter, Ctrl+C trên trang Clipboard).
     mods: smithay_client_toolkit::seat::keyboard::Modifiers,
+    /// Dải tab khi phải cuộn: tab đầu đang hiện, số tab thấy (0: không cuộn), phần lẻ của lần lăn
+    /// bàn di chuột; cửa sổ vừa được chọn thì đưa tab của nó vào tầm nhìn ở lần vẽ sau.
+    tab_scroll: usize,
+    tab_page: usize,
+    tab_scroll_acc: f64,
+    reveal_focused: bool,
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -310,6 +316,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         display_ticking: false,
         clip_button_open: false,
         mods: Default::default(),
+        tab_scroll: 0,
+        tab_page: 0,
+        tab_scroll_acc: 0.0,
+        reveal_focused: true,
     };
     // Theo dõi clipboard của seat compositor đã báo (seat báo sau thì ở `new_seat`).
     if let Some(seat) = bar.seat_state.seats().next() {
@@ -321,6 +331,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             .handle()
             .insert_source(channel, |event, _, bar| match event {
                 channel::Event::Msg(FromCompositor::State(state)) => {
+                    if state.focused != bar.state.focused || state.desk != bar.state.desk {
+                        bar.reveal_focused = true;
+                    }
                     bar.state = state;
                     bar.draw();
                     // Trang Windows đang mở: danh sách cửa sổ đổi theo (đóng, mở cửa sổ).

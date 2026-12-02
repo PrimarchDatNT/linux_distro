@@ -89,11 +89,19 @@ impl Bar {
             panel_open: self.panel.is_some(),
             tray: &self.tray_items,
             clipboard: self.clip.available().then_some(self.clip_button_open),
+            tab_scroll: self.tab_scroll,
+            reveal_focused: self.reveal_focused,
             names: &self.app_names,
             tab_icons: &self.tab_icons,
         };
-        let (canvas, regions) = bar_ui::draw(&mut self.fonts, &frame, self.width, self.scale);
+        let (canvas, regions, layout) = bar_ui::draw(&mut self.fonts, &frame, self.width, self.scale);
         self.regions = regions;
+        // Nhớ chỗ đang cuộn của dải tab (đã giới hạn, đã đưa cửa sổ vừa chọn vào tầm nhìn).
+        (self.tab_scroll, self.tab_page) = match layout {
+            bar_ui::TabLayout::Scroll { first, count } => (first, count),
+            _ => (0, 0),
+        };
+        self.reveal_focused = false;
         let (w, h) = (canvas.width as i32, canvas.height as i32);
         let Some(buffer) = wl::opaque_buffer(&mut self.pool, &canvas) else { return };
         let surface = self.layer.wl_surface();

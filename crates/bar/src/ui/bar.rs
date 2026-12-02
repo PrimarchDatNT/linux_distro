@@ -31,9 +31,9 @@ const TITLE_MAX: f32 = 150.0;
 const TITLE_MIN: f32 = 44.0;
 /// Khoảng cách giữa hai tab.
 const TAB_GAP: f32 = 2.0;
-/// Tab chỉ có biểu tượng, và nút "+N" (các cửa sổ không còn chỗ).
+/// Tab chỉ có biểu tượng, và nút `‹ N` / `N ›` ở hai đầu dải tab khi phải cuộn.
 const ICON_TAB_W: f32 = 9.0 + TAB_ICON + 9.0;
-const MORE_W: f32 = 38.0;
+const CHIP_W: f32 = 40.0;
 
 /// Chỗ bấm trên thanh bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,8 +50,10 @@ pub enum Hit {
     Controls,
     /// Biểu tượng của một app trong khay (chỉ số trong danh sách khay).
     Tray(usize),
-    /// Nút "+N": các cửa sổ không còn chỗ trên bar (mở danh sách trong trung tâm điều khiển).
-    MoreWindows,
+    /// Nút `‹ N` / `N ›` ở hai đầu dải tab khi không đủ chỗ: bấm trái để cuộn một trang, bấm phải
+    /// để mở danh sách mọi cửa sổ.
+    TabsBack,
+    TabsForward,
 }
 
 /// Bề rộng các phần của một tab đủ (pixel logic): tên app (đã cắt ở [`TITLE_MAX`]), PID, nút đóng.
@@ -62,16 +64,17 @@ pub struct TabSize {
     pub close: f32,
 }
 
-/// Tab vẽ thế nào khi không đủ chỗ (như thanh tác vụ của KDE): đủ; bỏ PID và rút tên app đều nhau;
-/// chỉ biểu tượng; chỉ biểu tượng với nút "+N" cho cửa sổ còn lại.
+/// Tab vẽ thế nào khi không đủ chỗ (như thanh tác vụ của KDE, thanh tab của Firefox): đủ; bỏ PID và
+/// rút tên app đều nhau; chỉ biểu tượng; chỉ biểu tượng và cuộn được, hai đầu có nút ghi số tab ẩn.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TabLayout {
     Full,
     /// Tên app tối đa chừng này (pixel logic), không có PID.
     Shrunk(f32),
     IconsOnly,
-    /// Các tab hiện (chỉ biểu tượng, theo thứ tự), và số cửa sổ dồn vào nút "+N".
-    Overflow { shown: Vec<usize>, hidden: usize },
+    /// Hiện `count` tab (chỉ biểu tượng) bắt đầu từ tab thứ `first`; `first` tab ẩn bên trái, còn lại
+    /// ẩn bên phải.
+    Scroll { first: usize, count: usize },
 }
 
 fn full_w(t: &TabSize) -> f32 {
@@ -87,8 +90,9 @@ fn total(widths: impl Iterator<Item = f32>) -> f32 {
     sum + TAB_GAP * (n as f32 - 1.0).max(0.0)
 }
 
-/// Chọn cách vẽ các tab `tabs` trong `avail` pixel logic; `focused`: vị trí tab đang chọn (luôn hiện).
-pub fn tab_layout(avail: f32, tabs: &[TabSize], focused: Option<usize>) -> TabLayout {
+/// Chọn cách vẽ các tab `tabs` trong `avail` pixel logic. Khi phải cuộn: `scroll` là tab đầu muốn
+/// hiện (lăn chuột, bấm nút đổi nó), `reveal`: vị trí tab cần thấy (cửa sổ vừa được chọn).
+pub fn tab_layout(avail: f32, tabs: &[TabSize], scroll: usize, reveal: Option<usize>) -> TabLayout {
     if total(tabs.iter().map(full_w)) <= avail {
         return TabLayout::Full;
     }
@@ -104,16 +108,18 @@ pub fn tab_layout(avail: f32, tabs: &[TabSize], focused: Option<usize>) -> TabLa
     if total(tabs.iter().map(|_| ICON_TAB_W)) <= avail {
         return TabLayout::IconsOnly;
     }
-    // Mỗi tab biểu tượng kèm một khoảng cách, rồi nút "+N".
-    let fit = ((avail - MORE_W) / (ICON_TAB_W + TAB_GAP)).floor().max(0.0) as usize;
-    let fit = fit.min(tabs.len());
-    let mut shown: Vec<usize> = (0..fit).collect();
-    if let Some(f) = focused.filter(|f| *f >= fit) {
-        if let Some(last) = shown.last_mut() {
-            *last = f;
+    // Hai nút ở hai đầu luôn chiếm chỗ (tab không xô lệch khi một bên hết tab ẩn).
+    let count = ((avail - 2.0 * (CHIP_W + TAB_GAP)) / (ICON_TAB_W + TAB_GAP)).floor().max(1.0) as usize;
+    let count = count.min(tabs.len());
+    let mut first = scroll.min(tabs.len() - count);
+    if let Some(r) = reveal.filter(|r| *r < tabs.len()) {
+        if r < first {
+            first = r;
+        } else if r >= first + count {
+            first = r + 1 - count;
         }
     }
-    TabLayout::Overflow { hidden: tabs.len() - shown.len(), shown }
+    TabLayout::Scroll { first, count }
 }
 
 /// Một vùng bấm được, theo chiều ngang (bar cao một hàng nên không cần chiều dọc).
@@ -158,6 +164,10 @@ pub struct Frame<'a> {
     /// Biểu tượng app theo app_id của cửa sổ (`IconFinder::load_app_icon`), đã đọc ở cỡ
     /// `TAB_ICON` × tỉ lệ. Thiếu thì tab vẽ chữ cái đầu của tên app.
     pub tab_icons: &'a std::collections::HashMap<String, Option<Icon>>,
+    /// Khi phải cuộn dải tab: tab đầu muốn hiện, và có cần đưa tab của cửa sổ đang chọn vào tầm nhìn
+    /// không (cửa sổ vừa đổi).
+    pub tab_scroll: usize,
+    pub reveal_focused: bool,
 }
 
 /// Cỡ biểu tượng app trên tab cửa sổ (pixel logic).
@@ -172,8 +182,9 @@ fn text(p: &mut Painter, r: &mut Renderer, s: &str, size: f32, x: f32, color: Rg
     p.text_in_row(r, s, size, x, center, color)
 }
 
-/// Vẽ thanh bar rộng `width` pixel logic ở tỉ lệ `scale`. Trả về ảnh và các vùng bấm được.
-pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Vec<Region>) {
+/// Vẽ thanh bar rộng `width` pixel logic ở tỉ lệ `scale`. Trả về ảnh, các vùng bấm được, và cách đã
+/// vẽ dải tab (để nhớ chỗ đang cuộn).
+pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Vec<Region>, TabLayout) {
     let w_px = (width as f32 * scale).round() as u32;
     let h_px = (HEIGHT as f32 * scale).round() as u32;
     let mut canvas = Canvas::new(w_px, h_px, PAGE);
@@ -341,16 +352,22 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         })
         .collect();
     let focused = wins.iter().position(|w| f.state.focused == Some(w.id));
-    let layout = tab_layout(tabs_end - x, &sizes, focused);
-    let order: Vec<usize> = match &layout {
-        TabLayout::Overflow { shown, .. } => shown.clone(),
+    let layout = tab_layout(tabs_end - x, &sizes, f.tab_scroll, focused.filter(|_| f.reveal_focused));
+    let order: Vec<usize> = match layout {
+        TabLayout::Scroll { first, count } => (first..first + count).collect(),
         _ => (0..wins.len()).collect(),
     };
+    // Dải tab cuộn được: nút `‹ N` bên trái (N tab ẩn bên trái).
+    if let TabLayout::Scroll { first, .. } = layout {
+        let w = chip(&mut p, regular, f, x, Hit::TabsBack, first);
+        regions.push(Region::span(x, x + w, Hit::TabsBack));
+        x += w + TAB_GAP;
+    }
     for i in order {
         let (win, name) = (wins[i], &names[i]);
         let on = f.state.focused == Some(win.id);
         let hovered = matches!(f.hover, Some(Hit::Tab(id)) | Some(Hit::Close(id)) if id == win.id);
-        let icon_only = matches!(layout, TabLayout::IconsOnly | TabLayout::Overflow { .. });
+        let icon_only = matches!(layout, TabLayout::IconsOnly | TabLayout::Scroll { .. });
         if icon_only {
             let w = ICON_TAB_W;
             match (on, hovered) {
@@ -411,19 +428,44 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         regions.push(Region::span(x, x + w, Hit::Tab(win.id)));
         x += w + TAB_GAP;
     }
-    // Nút "+N": các cửa sổ không còn chỗ.
-    if let TabLayout::Overflow { hidden, .. } = layout {
-        if hidden > 0 {
-            let hovered = f.hover == Some(Hit::MoreWindows);
-            p.round_rect(x, PILL_Y, MORE_W, PILL_H, 5.0, if hovered { HOVER } else { RAISE });
-            let label = format!("+{hidden}");
-            let lw = p.measure(regular, &label, 12.0);
-            text(&mut p, regular, &label, 12.0, x + (MORE_W - lw) / 2.0, if hovered { FG } else { MUTED });
-            regions.push(Region::span(x, x + MORE_W, Hit::MoreWindows));
-        }
+    // Nút `N ›` bên phải (N tab ẩn bên phải).
+    if let TabLayout::Scroll { first, count } = layout {
+        let w = chip(&mut p, regular, f, x, Hit::TabsForward, wins.len() - first - count);
+        regions.push(Region::span(x, x + w, Hit::TabsForward));
     }
 
-    (canvas, regions)
+    (canvas, regions, layout)
+}
+
+/// Nút ở một đầu dải tab cuộn được: mũi tên và số tab ẩn phía đó; không còn tab ẩn thì mờ. Trả về
+/// bề rộng.
+fn chip(p: &mut Painter, regular: &mut Renderer, f: &Frame, x: f32, hit: Hit, hidden: usize) -> f32 {
+    let hovered = hidden > 0 && f.hover == Some(hit);
+    if hidden > 0 {
+        p.round_rect(x, PILL_Y, CHIP_W, PILL_H, 5.0, if hovered { HOVER } else { RAISE });
+    }
+    let (arrow, back) = match hit {
+        Hit::TabsBack => (lucide::CHEVRON_LEFT, true),
+        _ => (lucide::CHEVRON_RIGHT, false),
+    };
+    let color = match (hidden > 0, hovered) {
+        (false, _) => DIM,
+        (true, true) => FG,
+        (true, false) => MUTED,
+    };
+    let count = if hidden > 0 { hidden.to_string() } else { String::new() };
+    let (aw, cw) = (p.measure(regular, arrow, 11.0), p.measure(regular, &count, 11.0));
+    let gap = if count.is_empty() { 0.0 } else { 3.0 };
+    let mut tx = x + (CHIP_W - aw - gap - cw) / 2.0;
+    if back {
+        tx += text(p, regular, arrow, 11.0, tx, color) + gap;
+        text(p, regular, &count, 11.0, tx, color);
+    } else {
+        tx += text(p, regular, &count, 11.0, tx, color) + gap;
+        text(p, regular, arrow, 11.0, tx, color);
+    }
+    // Vùng bấm do người gọi thêm: vẫn là vùng của dải tab (lăn chuột trên đó cũng cuộn).
+    CHIP_W
 }
 
 /// Biểu tượng app trên tab (cửa sổ thu nhỏ thì mờ đi); không có thì chữ cái đầu của tên app.
@@ -481,22 +523,25 @@ mod tests {
     fn tabs_shrink_then_become_icons_then_overflow() {
         let t = tabs(4);
         let full = total(t.iter().map(full_w));
-        assert_eq!(tab_layout(full, &t, None), TabLayout::Full);
+        assert_eq!(tab_layout(full, &t, 0, None), TabLayout::Full);
         // Thiếu chút ít: bỏ PID, tên vẫn đủ dài.
-        let TabLayout::Shrunk(max) = tab_layout(full - 40.0, &t, None) else { panic!("phải rút gọn") };
+        let TabLayout::Shrunk(max) = tab_layout(full - 40.0, &t, 0, None) else { panic!("phải rút gọn") };
         assert!(max >= TITLE_MIN && max <= TITLE_MAX);
         assert!(total(t.iter().map(|x| shrunk_w(x, max))) <= full - 40.0);
         // Không đủ cả khi tên ngắn nhất: chỉ biểu tượng.
         let icons = total(t.iter().map(|_| ICON_TAB_W));
-        assert_eq!(tab_layout(icons, &t, None), TabLayout::IconsOnly);
-        // Không đủ cả biểu tượng: nút "+N", tab đang chọn vẫn hiện.
+        assert_eq!(tab_layout(icons, &t, 0, None), TabLayout::IconsOnly);
+        // Không đủ cả biểu tượng: dải tab cuộn được, hai đầu có nút.
         let many = tabs(20);
-        let TabLayout::Overflow { shown, hidden } = tab_layout(300.0, &many, Some(17)) else { panic!("phải có +N") };
-        assert_eq!(shown.len() + hidden, 20);
-        assert!(shown.contains(&17), "tab đang chọn luôn hiện");
-        assert!(shown.len() as f32 * (ICON_TAB_W + TAB_GAP) + MORE_W <= 300.0);
-        assert!(shown.windows(2).all(|w| w[0] < w[1]), "giữ thứ tự");
-        assert_eq!(tab_layout(10.0, &many, None), TabLayout::Overflow { shown: vec![], hidden: 20 });
-        assert_eq!(tab_layout(0.0, &[], None), TabLayout::Full);
+        let TabLayout::Scroll { first, count } = tab_layout(300.0, &many, 0, None) else { panic!("phải cuộn") };
+        assert_eq!(first, 0);
+        assert!(count as f32 * (ICON_TAB_W + TAB_GAP) + 2.0 * (CHIP_W + TAB_GAP) <= 300.0);
+        // Lăn tới cuối: không quá tab cuối.
+        assert_eq!(tab_layout(300.0, &many, 99, None), TabLayout::Scroll { first: 20 - count, count });
+        // Cửa sổ vừa chọn ở chỗ đang ẩn: cuộn vừa đủ để thấy nó.
+        assert_eq!(tab_layout(300.0, &many, 0, Some(17)), TabLayout::Scroll { first: 18 - count, count });
+        assert_eq!(tab_layout(300.0, &many, 10, Some(2)), TabLayout::Scroll { first: 2, count });
+        assert_eq!(tab_layout(10.0, &many, 0, None), TabLayout::Scroll { first: 0, count: 1 }, "luôn hiện ít nhất một tab");
+        assert_eq!(tab_layout(0.0, &[], 0, None), TabLayout::Full);
     }
 }
