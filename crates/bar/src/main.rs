@@ -7,7 +7,7 @@
 //! ```sh
 //! bar                              # chạy thật (compositor thường tự mở bar)
 //! bar --preview bar.png [--width 1280] [--scale 2] [--desk 3] [--windows 20]   # xuất ảnh xem trước, chạy cả trên macOS
-//! bar --preview-panel bang.png [--page main|wifi|bt|tray|night|clipboard|clipboard-qr|clipboard-edit|display|display-keep|windows] [--scale 2]   # xem trước trung tâm điều khiển
+//! bar --preview-panel bang.png [--page main|wifi|bt|tray|night|clipboard|clipboard-qr|clipboard-edit|display|display-keep|windows|tab-menu] [--scale 2]   # xem trước trung tâm điều khiển
 //! bar --preview-osd muc.png [--scale 2]   # xem trước bảng mức âm lượng / độ sáng
 //! bar --preview-launcher menu.png [--scale 2]   # xem trước menu ứng dụng
 //! ```
@@ -82,6 +82,11 @@ fn preview_panel(path: &str, scale: f32, page: &str) {
         sun: true,
     };
     match page {
+        "tab-menu" => {
+            ui.page = ui::panel::Page::TabMenu;
+            ui.tab_menu = Some(6);
+            ui.hover = Some(ui::panel::PanelHit::TabMenu(ui::panel::TabAction::Close));
+        }
         "windows" => {
             ui.page = ui::panel::Page::Windows;
             ui.hover = Some(ui::panel::PanelHit::Window(5));

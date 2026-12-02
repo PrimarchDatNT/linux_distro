@@ -148,6 +148,10 @@ pub enum Command {
     Activate { id: u64 },
     /// Xin app đóng một cửa sổ.
     Close { id: u64 },
+    /// Chuyển cửa sổ `id` sang desktop 1, 2 hoặc 3 (menu bấm phải của tab).
+    MoveWindow { id: u64, desk: u8 },
+    /// Thu nhỏ cửa sổ `id` (cửa sổ tự do ở Desktop 3: ẩn đi, bấm tab để hiện lại).
+    Minimize { id: u64 },
     /// Mở terminal.
     Terminal,
     /// Khoá màn hình.
@@ -548,6 +552,8 @@ mod tests {
         assert_eq!(decode::<Command>("{\"cmd\":\"outputs\"}"), Some(Command::Outputs));
         assert_eq!(decode::<Command>("{\"cmd\":\"confirm_output\"}"), Some(Command::ConfirmOutput));
         assert_eq!(decode::<Command>("{\"cmd\":\"revert_output\"}"), Some(Command::RevertOutput));
+        assert_eq!(encode(&Command::MoveWindow { id: 7, desk: 3 }), "{\"cmd\":\"move_window\",\"id\":7,\"desk\":3}\n");
+        assert_eq!(decode::<Command>("{\"cmd\":\"minimize\",\"id\":7}"), Some(Command::Minimize { id: 7 }));
         // Trả lời không lẫn với trạng thái hay số liệu (công cụ dòng lệnh đọc thử từng loại).
         let reply = encode(&ConfigureReply { configure: ConfigureResult { ok: true, message: "x".into(), confirm_secs: Some(15) } });
         assert_eq!(decode::<OutputsReply>(&reply), None);

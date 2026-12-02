@@ -137,15 +137,16 @@ impl Bar {
         let drawn = panel::draw(&mut self.fonts, &self.system, &self.tray_items, menu, self.player.as_ref(), &extra, &self.ui, today, scale);
         view.regions = drawn.regions;
         let height = drawn.height as u32;
-        if height != view.height {
-            view.height = height;
-            view.layer.set_size(panel::WIDTH as u32, height);
+        let width = drawn.width as u32;
+        if height != view.height || width != view.width {
+            (view.width, view.height) = (width, height);
+            view.layer.set_size(width, height);
         }
         let argb = crate::ui::popup_argb(&drawn.canvas, scale, panel::RADIUS);
         let (w, h) = (drawn.canvas.width as i32, drawn.canvas.height as i32);
         let Some(buffer) = wl::argb_buffer(&mut self.pool, &argb, w, h) else { return };
         let surface = view.layer.wl_surface();
-        wl::set_scale(surface, view.viewport.as_ref(), (panel::WIDTH as i32, height as i32), scale);
+        wl::set_scale(surface, view.viewport.as_ref(), (width as i32, height as i32), scale);
         surface.damage_buffer(0, 0, w, h);
         if buffer.attach_to(surface).is_ok() {
             view.layer.commit();
@@ -157,6 +158,12 @@ impl Bar {
     }
 
     pub(super) fn open_panel(&mut self, qh: &QueueHandle<Self>) {
+        self.open_panel_at(qh, None);
+    }
+
+    /// Mở bảng: ở góc phải (trung tâm điều khiển), hay bung xuống từ điểm `left` (pixel logic, tính
+    /// từ mép trái màn hình) với bề rộng của menu tab.
+    pub(super) fn open_panel_at(&mut self, qh: &QueueHandle<Self>, left: Option<i32>) {
         if self.panel.is_some() {
             return;
         }
@@ -174,11 +181,21 @@ impl Bar {
         let surface = self.compositor.create_surface(qh);
         let viewport = self.viewporter.as_ref().map(|vp| vp.get_viewport(&surface, qh, NoEvents));
         let layer = self.layer_shell.create_layer_surface(qh, surface, Layer::Overlay, Some("bar-panel"), None);
-        layer.set_anchor(Anchor::TOP | Anchor::RIGHT);
-        layer.set_margin(PANEL_GAP, PANEL_RIGHT, 0, 0);
+        let width = match left {
+            Some(x) => {
+                layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+                layer.set_margin(PANEL_GAP, 0, 0, x);
+                panel::MENU_WIDTH
+            }
+            None => {
+                layer.set_anchor(Anchor::TOP | Anchor::RIGHT);
+                layer.set_margin(PANEL_GAP, PANEL_RIGHT, 0, 0);
+                panel::WIDTH
+            }
+        } as u32;
         layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
         // Chiều cao đúng biết sau lần vẽ đầu; xin tạm, vẽ xong sẽ xin lại.
-        layer.set_size(panel::WIDTH as u32, 400);
+        layer.set_size(width, 400);
         layer.commit();
 
         self.ui = panel::Ui::default();
@@ -191,6 +208,7 @@ impl Bar {
             layer,
             viewport,
             configured: false,
+            width,
             height: 400,
             regions: Vec::new(),
             catcher,

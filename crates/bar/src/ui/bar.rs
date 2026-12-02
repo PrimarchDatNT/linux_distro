@@ -66,6 +66,7 @@ pub struct TabSize {
 
 /// Tab vẽ thế nào khi không đủ chỗ (như thanh tác vụ của KDE, thanh tab của Firefox): đủ; bỏ PID và
 /// rút tên app đều nhau; chỉ biểu tượng; chỉ biểu tượng và cuộn được, hai đầu có nút ghi số tab ẩn.
+/// Tab của cửa sổ đang chọn luôn vẽ đủ (biểu tượng, tên app, PID, nút đóng), như tab của Chrome.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TabLayout {
     Full,
@@ -90,29 +91,36 @@ fn total(widths: impl Iterator<Item = f32>) -> f32 {
     sum + TAB_GAP * (n as f32 - 1.0).max(0.0)
 }
 
-/// Chọn cách vẽ các tab `tabs` trong `avail` pixel logic. Khi phải cuộn: `scroll` là tab đầu muốn
-/// hiện (lăn chuột, bấm nút đổi nó), `reveal`: vị trí tab cần thấy (cửa sổ vừa được chọn).
-pub fn tab_layout(avail: f32, tabs: &[TabSize], scroll: usize, reveal: Option<usize>) -> TabLayout {
+/// Chọn cách vẽ các tab `tabs` trong `avail` pixel logic; `focused`: vị trí tab của cửa sổ đang chọn
+/// (luôn vẽ đủ). Khi phải cuộn: `scroll` là tab đầu muốn hiện (lăn chuột, bấm nút đổi nó), `reveal`:
+/// đưa tab đang chọn vào tầm nhìn (cửa sổ vừa đổi).
+pub fn tab_layout(avail: f32, tabs: &[TabSize], focused: Option<usize>, scroll: usize, reveal: bool) -> TabLayout {
+    let focused = focused.filter(|f| *f < tabs.len());
+    // Bề rộng mọi tab khi tab đang chọn vẽ đủ, các tab khác vẽ theo `other`.
+    let width = |other: &dyn Fn(&TabSize) -> f32| total(tabs.iter().enumerate().map(|(i, t)| if Some(i) == focused { full_w(t) } else { other(t) }));
     if total(tabs.iter().map(full_w)) <= avail {
         return TabLayout::Full;
     }
-    if total(tabs.iter().map(|t| shrunk_w(t, TITLE_MIN))) <= avail {
+    if width(&|t| shrunk_w(t, TITLE_MIN)) <= avail {
         // Tên dài nhất vừa chỗ: tìm nhị phân giữa TITLE_MIN và TITLE_MAX.
         let (mut lo, mut hi) = (TITLE_MIN, TITLE_MAX);
         for _ in 0..24 {
             let mid = (lo + hi) / 2.0;
-            if total(tabs.iter().map(|t| shrunk_w(t, mid))) <= avail { lo = mid } else { hi = mid }
+            if width(&|t| shrunk_w(t, mid)) <= avail { lo = mid } else { hi = mid }
         }
         return TabLayout::Shrunk(lo.floor());
     }
-    if total(tabs.iter().map(|_| ICON_TAB_W)) <= avail {
+    if width(&|_| ICON_TAB_W) <= avail {
         return TabLayout::IconsOnly;
     }
-    // Hai nút ở hai đầu luôn chiếm chỗ (tab không xô lệch khi một bên hết tab ẩn).
-    let count = ((avail - 2.0 * (CHIP_W + TAB_GAP)) / (ICON_TAB_W + TAB_GAP)).floor().max(1.0) as usize;
+    // Hai nút ở hai đầu luôn chiếm chỗ (tab không xô lệch khi một bên hết tab ẩn); tab đang chọn
+    // chiếm chỗ của một tab đủ.
+    let room = avail - 2.0 * (CHIP_W + TAB_GAP);
+    let extra = focused.map_or(0.0, |f| full_w(&tabs[f]) - ICON_TAB_W);
+    let count = ((room - extra) / (ICON_TAB_W + TAB_GAP)).floor().max(1.0) as usize;
     let count = count.min(tabs.len());
     let mut first = scroll.min(tabs.len() - count);
-    if let Some(r) = reveal.filter(|r| *r < tabs.len()) {
+    if let Some(r) = focused.filter(|_| reveal) {
         if r < first {
             first = r;
         } else if r >= first + count {
@@ -352,7 +360,7 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         })
         .collect();
     let focused = wins.iter().position(|w| f.state.focused == Some(w.id));
-    let layout = tab_layout(tabs_end - x, &sizes, f.tab_scroll, focused.filter(|_| f.reveal_focused));
+    let layout = tab_layout(tabs_end - x, &sizes, focused, f.tab_scroll, f.reveal_focused);
     let order: Vec<usize> = match layout {
         TabLayout::Scroll { first, count } => (first..first + count).collect(),
         _ => (0..wins.len()).collect(),
@@ -367,7 +375,9 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         let (win, name) = (wins[i], &names[i]);
         let on = f.state.focused == Some(win.id);
         let hovered = matches!(f.hover, Some(Hit::Tab(id)) | Some(Hit::Close(id)) if id == win.id);
-        let icon_only = matches!(layout, TabLayout::IconsOnly | TabLayout::Scroll { .. });
+        // Tab đang chọn luôn vẽ đủ; các tab khác theo cách thu gọn đã chọn.
+        let standard = matches!(layout, TabLayout::Full) || Some(i) == focused;
+        let icon_only = !standard && matches!(layout, TabLayout::IconsOnly | TabLayout::Scroll { .. });
         if icon_only {
             let w = ICON_TAB_W;
             match (on, hovered) {
@@ -386,14 +396,11 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         // Tab ghi tên app và PID (tiêu đề cửa sổ hay dài và đổi liên tục: tên thư mục, trang web…);
         // rút gọn thì bỏ PID, tên app cắt ngắn hơn.
         let max_title = match layout {
-            TabLayout::Shrunk(t) => t,
+            TabLayout::Shrunk(t) if !standard => t,
             _ => TITLE_MAX,
         };
         let title = p.fit(regular, name, 12.0, max_title);
-        let pid = match layout {
-            TabLayout::Full => win.pid.map(|p| p.to_string()).unwrap_or_default(),
-            _ => String::new(),
-        };
+        let pid = if standard { win.pid.map(|p| p.to_string()).unwrap_or_default() } else { String::new() };
         let title_w = p.measure(regular, &title, 12.0);
         let pid_w = if pid.is_empty() { 0.0 } else { 5.0 + p.measure(regular, &pid, 10.0) };
         let w = 9.0 + TAB_ICON + 7.0 + title_w + pid_w + 9.0 + close_w + 7.0;
@@ -523,25 +530,30 @@ mod tests {
     fn tabs_shrink_then_become_icons_then_overflow() {
         let t = tabs(4);
         let full = total(t.iter().map(full_w));
-        assert_eq!(tab_layout(full, &t, 0, None), TabLayout::Full);
-        // Thiếu chút ít: bỏ PID, tên vẫn đủ dài.
-        let TabLayout::Shrunk(max) = tab_layout(full - 40.0, &t, 0, None) else { panic!("phải rút gọn") };
+        assert_eq!(tab_layout(full, &t, Some(0), 0, false), TabLayout::Full);
+        // Thiếu chút ít: bỏ PID, tên vẫn đủ dài; tab đang chọn vẫn đủ.
+        let TabLayout::Shrunk(max) = tab_layout(full - 40.0, &t, Some(1), 0, false) else { panic!("phải rút gọn") };
         assert!(max >= TITLE_MIN && max <= TITLE_MAX);
-        assert!(total(t.iter().map(|x| shrunk_w(x, max))) <= full - 40.0);
-        // Không đủ cả khi tên ngắn nhất: chỉ biểu tượng.
-        let icons = total(t.iter().map(|_| ICON_TAB_W));
-        assert_eq!(tab_layout(icons, &t, 0, None), TabLayout::IconsOnly);
+        let shrunk = total(t.iter().enumerate().map(|(i, x)| if i == 1 { full_w(x) } else { shrunk_w(x, max) }));
+        assert!(shrunk <= full - 40.0);
+        // Không đủ cả khi tên ngắn nhất: chỉ biểu tượng (trừ tab đang chọn).
+        let icons = full_w(&t[2]) + TAB_GAP + 3.0 * (ICON_TAB_W + TAB_GAP);
+        assert_eq!(tab_layout(icons, &t, Some(2), 0, false), TabLayout::IconsOnly);
         // Không đủ cả biểu tượng: dải tab cuộn được, hai đầu có nút.
         let many = tabs(20);
-        let TabLayout::Scroll { first, count } = tab_layout(300.0, &many, 0, None) else { panic!("phải cuộn") };
+        let TabLayout::Scroll { first, count } = tab_layout(300.0, &many, None, 0, false) else { panic!("phải cuộn") };
         assert_eq!(first, 0);
         assert!(count as f32 * (ICON_TAB_W + TAB_GAP) + 2.0 * (CHIP_W + TAB_GAP) <= 300.0);
         // Lăn tới cuối: không quá tab cuối.
-        assert_eq!(tab_layout(300.0, &many, 99, None), TabLayout::Scroll { first: 20 - count, count });
+        assert_eq!(tab_layout(300.0, &many, None, 99, false), TabLayout::Scroll { first: 20 - count, count });
+        // Tab đang chọn chiếm chỗ của một tab đủ: thấy ít tab hơn.
+        let TabLayout::Scroll { count: with_focus, .. } = tab_layout(300.0, &many, Some(17), 0, false) else { panic!() };
+        assert!(with_focus < count);
         // Cửa sổ vừa chọn ở chỗ đang ẩn: cuộn vừa đủ để thấy nó.
-        assert_eq!(tab_layout(300.0, &many, 0, Some(17)), TabLayout::Scroll { first: 18 - count, count });
-        assert_eq!(tab_layout(300.0, &many, 10, Some(2)), TabLayout::Scroll { first: 2, count });
-        assert_eq!(tab_layout(10.0, &many, 0, None), TabLayout::Scroll { first: 0, count: 1 }, "luôn hiện ít nhất một tab");
-        assert_eq!(tab_layout(0.0, &[], 0, None), TabLayout::Full);
+        assert_eq!(tab_layout(300.0, &many, Some(17), 0, true), TabLayout::Scroll { first: 18 - with_focus, count: with_focus });
+        // Tab đang chọn ở bên trái chỗ đang xem: lùi về nó (số tab thấy tuỳ bề rộng tab đó).
+        assert!(matches!(tab_layout(300.0, &many, Some(2), 10, true), TabLayout::Scroll { first: 2, .. }));
+        assert_eq!(tab_layout(10.0, &many, None, 0, false), TabLayout::Scroll { first: 0, count: 1 }, "luôn hiện ít nhất một tab");
+        assert_eq!(tab_layout(0.0, &[], None, 0, false), TabLayout::Full);
     }
 }

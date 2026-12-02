@@ -54,6 +54,43 @@ impl Bar {
         self.link.send(cmd);
     }
 
+    /// Bấm phải vào tab: menu của cửa sổ đó bung ngay dưới tab (`x0`: mép trái của tab, pixel logic).
+    pub(super) fn open_tab_menu(&mut self, id: u64, x0: f32, qh: &QueueHandle<Self>) {
+        if self.panel.is_some() {
+            let same = self.ui.page == Page::TabMenu && self.ui.tab_menu == Some(id);
+            self.close_panel();
+            if same {
+                return;
+            }
+        }
+        // Không tràn ra ngoài mép phải màn hình.
+        let max_x = (self.width as f32 - panel::MENU_WIDTH - 4.0).max(4.0);
+        self.open_panel_at(qh, Some(x0.clamp(4.0, max_x).round() as i32));
+        self.ui.page = Page::TabMenu;
+        self.ui.tab_menu = Some(id);
+        // Esc đóng luôn, không về trang chính.
+        self.ui.direct = true;
+        self.draw_panel();
+    }
+
+    /// Một mục trong menu của tab: gửi lệnh cho compositor rồi đóng menu.
+    fn tab_action(&mut self, action: panel::TabAction) {
+        let Some(id) = self.ui.tab_menu else { return };
+        match action {
+            panel::TabAction::MoveTo(desk) => self.link.send(ipc::Command::MoveWindow { id, desk }),
+            panel::TabAction::Minimize => self.link.send(ipc::Command::Minimize { id }),
+            panel::TabAction::Close => self.link.send(ipc::Command::Close { id }),
+            panel::TabAction::CloseApp => {
+                let app = self.state.windows.iter().find(|w| w.id == id).map(|w| w.app_id.clone());
+                let ids: Vec<u64> = self.state.windows.iter().filter(|w| Some(&w.app_id) == app.as_ref()).map(|w| w.id).collect();
+                for id in ids {
+                    self.link.send(ipc::Command::Close { id });
+                }
+            }
+        }
+        self.close_panel();
+    }
+
     /// Bấm phải vào nút `‹ N` / `N ›`: mở bảng thẳng vào trang Windows (mọi cửa sổ của desktop đang
     /// xem), hay đóng nếu đang mở trang đó.
     pub(super) fn toggle_windows(&mut self, qh: &QueueHandle<Self>) {
@@ -152,6 +189,10 @@ impl Bar {
                 return;
             }
             PanelHit::WindowClose(id) => self.link.send(ipc::Command::Close { id }),
+            PanelHit::TabMenu(action) => {
+                self.tab_action(action);
+                return;
+            }
             PanelHit::ClipClear => {
                 if self.ui.clip_confirm_clear {
                     self.ui.clip_confirm_clear = false;
@@ -231,12 +272,12 @@ impl Bar {
                     self.backend.send(Action::SetBluetooth(!on));
                 }
                 Page::NightLight => self.toggle_night(),
-                Page::Main | Page::Tray | Page::Clipboard | Page::Display | Page::Windows => {}
+                Page::Main | Page::Tray | Page::Clipboard | Page::Display | Page::Windows | Page::TabMenu => {}
             },
             PanelHit::Scan => match self.ui.page {
                 Page::Wifi => self.backend.send(Action::ScanWifi),
                 Page::Bluetooth => self.backend.send(Action::ScanBluetooth),
-                Page::Main | Page::Tray | Page::NightLight | Page::Clipboard | Page::Display | Page::Windows => {}
+                Page::Main | Page::Tray | Page::NightLight | Page::Clipboard | Page::Display | Page::Windows | Page::TabMenu => {}
             },
             PanelHit::Network(i) => {
                 let Some(net) = sys.wifi.as_ref().and_then(|w| w.networks.get(i)).cloned() else { return };

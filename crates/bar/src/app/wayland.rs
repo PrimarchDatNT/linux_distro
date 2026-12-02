@@ -221,6 +221,11 @@ impl PointerHandler for Bar {
                         Some(Hit::TabsBack | Hit::TabsForward) if button == BTN_RIGHT => self.toggle_windows(qh),
                         // Bấm giữa vào tab: đóng cửa sổ (như tab của trình duyệt).
                         Some(Hit::Tab(id)) if button == BTN_MIDDLE => self.link.send(ipc::Command::Close { id }),
+                        // Bấm phải vào tab (cả nút đóng của nó): menu của cửa sổ, bung dưới tab.
+                        Some(Hit::Tab(id) | Hit::Close(id)) if button == BTN_RIGHT => {
+                            let x0 = self.regions.iter().find(|r| r.hit == Hit::Tab(id)).map_or(x, |r| r.x0);
+                            self.open_tab_menu(id, x0, qh);
+                        }
                         Some(hit) if button == BTN_LEFT => self.click(hit, qh),
                         _ => {}
                     },

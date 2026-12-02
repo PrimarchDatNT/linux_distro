@@ -519,7 +519,10 @@ cuộn được (như thanh tab của Firefox): hai đầu có nút `‹ N` / `N
 bên đó hết tab ẩn). Lăn chuột trên dải tab để trượt từng tab, bấm nút để trượt một trang, bấm phải
 vào nút để xem mọi cửa sổ của desktop đang xem trong trung tâm điều khiển (tên app, tiêu đề, PID;
 bấm để chuyển tới, × để đóng). Cửa sổ vừa được chọn (Alt+Tab, phím tắt) thì dải tab tự trượt tới tab
-của nó. Bấm chuột giữa vào một tab để đóng cửa sổ đó (như tab của trình duyệt).
+của nó. Tab của cửa sổ đang chọn luôn vẽ đủ (tên app, PID, nút đóng) dù các tab khác đã thu gọn, như
+tab của Chrome. Bấm chuột giữa vào một tab để đóng cửa sổ đó (như tab của trình duyệt); bấm phải vào
+một tab để mở menu của nó ngay dưới tab: tên app, PID, tiêu đề cửa sổ, chuyển sang desktop khác, thu
+nhỏ (cửa sổ ở Desktop 3), đóng, đóng mọi cửa sổ của app đó.
 
 Phím tắt (giữ phím chính): `1`/`2`/`3` chuyển desktop, `Shift+1/2/3` chuyển cửa sổ sang desktop
 đó, `Enter` mở terminal, `W`/`Q` đóng cửa sổ, `M` chuyển cửa sổ sang desktop kế tiếp, kéo chuột

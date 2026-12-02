@@ -215,6 +215,14 @@ impl Comp {
                     t.send_close();
                 }
             }
+            Command::MoveWindow { id, desk } => {
+                if let (Some(desk), true) = (Desk::from_number(desk), self.desks.window(id).is_some()) {
+                    self.move_window(id, desk);
+                }
+            }
+            Command::Minimize { id } => {
+                self.desks.minimize(id);
+            }
             Command::Terminal => crate::input::actions::spawn_terminal(&mut *self.launcher, self.config.terminal.as_deref()),
             Command::FocusPid { pid } => self.focus_pid(pid),
             Command::NightLight { on } => {

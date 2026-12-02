@@ -111,7 +111,8 @@ struct PanelView {
     layer: LayerSurface,
     viewport: Option<WpViewport>,
     configured: bool,
-    /// Chiều cao đang xin compositor (pixel logic).
+    /// Bề rộng, chiều cao đang xin compositor (pixel logic).
+    width: u32,
     height: u32,
     regions: Vec<PRegion>,
     /// Bề mặt trong suốt phủ màn hình: bấm vào là đóng bảng.

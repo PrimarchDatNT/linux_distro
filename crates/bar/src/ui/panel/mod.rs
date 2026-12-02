@@ -9,6 +9,8 @@
 //! - Trang Display: tỉ lệ, tần số quét, độ phân giải của từng màn hình (`display.rs`).
 //! - Trang Windows: mọi cửa sổ của desktop đang xem, mở bằng bấm phải vào nút ở hai đầu dải tab
 //!   (`windows.rs`).
+//! - Menu của một tab (bấm phải vào tab, bung ngay dưới tab, hẹp hơn bảng): tên, tiêu đề cửa sổ,
+//!   chuyển sang desktop khác, thu nhỏ, đóng (`tab_menu.rs`).
 //!
 //! File này chỉ vẽ (CPU, textrender) và cho biết vùng bấm; dùng chung cho bản chạy thật và bản xem
 //! trước PNG. Toạ độ tính bằng pixel logic, nhân `scale` khi vẽ.
@@ -19,6 +21,7 @@ pub mod clipboard;
 mod display;
 mod main_page;
 mod pages;
+mod tab_menu;
 mod windows;
 
 use std::ops::{Deref, DerefMut};
@@ -40,6 +43,8 @@ pub use pages::{NIGHT_MAX, NIGHT_MIN};
 
 /// Bề rộng bảng, pixel logic.
 pub const WIDTH: f32 = 360.0;
+/// Bề rộng menu của một tab.
+pub const MENU_WIDTH: f32 = 260.0;
 pub(super) const PAD: f32 = 14.0;
 /// Bo góc của bảng.
 pub const RADIUS: f32 = 12.0;
@@ -63,6 +68,25 @@ pub enum Page {
     Clipboard,
     Display,
     Windows,
+    /// Menu của tab cửa sổ `Ui::tab_menu`.
+    TabMenu,
+}
+
+impl Page {
+    /// Bề rộng của bảng khi mở trang này.
+    pub fn width(self) -> f32 {
+        if self == Page::TabMenu { MENU_WIDTH } else { WIDTH }
+    }
+}
+
+/// Việc trong menu của một tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabAction {
+    MoveTo(u8),
+    Minimize,
+    Close,
+    /// Đóng mọi cửa sổ của cùng app.
+    CloseApp,
 }
 
 /// Trang Clipboard đang xem gì.
@@ -172,6 +196,8 @@ pub enum PanelHit {
     /// Trang Windows: chuyển tới / đóng một cửa sổ.
     Window(u64),
     WindowClose(u64),
+    /// Một mục trong menu của tab.
+    TabMenu(TabAction),
     /// Ô Display: mở trang của nó.
     DisplayOpen,
     /// Nút − (`false`) / + (`true`) tỉ lệ của màn hình thứ `.0` trong danh sách.
@@ -227,6 +253,8 @@ pub struct Ui {
     pub clip_edit: Option<crate::model::editor::Editor>,
     /// Lời báo ngắn dưới trang (vừa chép mã QR…).
     pub clip_note: Option<String>,
+    /// Cửa sổ của menu tab đang mở (trang `TabMenu`).
+    pub tab_menu: Option<u64>,
     /// Trang Display: vừa đổi chế độ, còn chừng này giây để giữ (compositor tự quay lại khi hết).
     pub display_confirm: Option<u32>,
     /// Trang Display: lần đổi vừa rồi không được (lời compositor báo).
@@ -263,7 +291,8 @@ pub fn submenu<'a>(menu: &'a [MenuItem], path: &[i32]) -> &'a [MenuItem] {
 pub struct Drawn {
     pub canvas: Canvas,
     pub regions: Vec<PRegion>,
-    /// Chiều cao bảng, pixel logic.
+    /// Bề rộng, chiều cao bảng, pixel logic.
+    pub width: f32,
     pub height: f32,
 }
 
@@ -323,7 +352,8 @@ pub fn draw(
 ) -> Drawn {
     let k = scale;
     // Vẽ lên một ảnh đủ cao rồi cắt theo chiều cao thật.
-    let mut canvas = Canvas::new((WIDTH * k).round() as u32, (1100.0 * k).round() as u32, SURFACE);
+    let width = ui.page.width();
+    let mut canvas = Canvas::new((width * k).round() as u32, (1100.0 * k).round() as u32, SURFACE);
     let mut p = PanelPainter { p: Painter::new(&mut canvas, k), regions: Vec::new(), hover: ui.hover };
     let Fonts { regular, bold } = fonts;
     let y = match ui.page {
@@ -335,12 +365,13 @@ pub fn draw(
         Page::Clipboard => clipboard::clipboard_page(&mut p, regular, bold, extra.clip, extra.clip_available, ui),
         Page::Display => display::display_page(&mut p, regular, bold, extra.outputs, ui),
         Page::Windows => windows::windows_page(&mut p, regular, bold, extra.state, extra.names, extra.icons),
+        Page::TabMenu => tab_menu::tab_menu(&mut p, regular, bold, extra, ui),
     };
     let height = y.ceil();
     let regions = std::mem::take(&mut p.regions);
     let h_px = ((height * k).round() as u32).max(1);
     let canvas = canvas.crop(0, 0, canvas.width, h_px);
-    Drawn { canvas, regions, height }
+    Drawn { canvas, regions, width, height }
 }
 
 
