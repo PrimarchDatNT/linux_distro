@@ -152,6 +152,8 @@ impl Comp {
                 pointer.frame(self);
             }
             InputEvent::PointerAxis { event, .. } => {
+                // Super + lăn chuột cũng là dùng tổ hợp: thả Super không mở menu ứng dụng.
+                self.super_alone = false;
                 let source = event.source();
                 let amount = |axis| {
                     event.amount(axis).unwrap_or_else(|| event.amount_v120(axis).unwrap_or(0.0) * 15.0 / 120.0)

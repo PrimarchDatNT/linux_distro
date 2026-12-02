@@ -117,7 +117,8 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 
 | Phím | Việc |
 |---|---|
-| `Super+Space` hoặc `Super` (bấm một mình) | Mở / đóng menu ứng dụng (như nút `+` trên thanh bar) |
+| `Super` (bấm rồi thả, không kèm phím nào) | Mở / đóng menu ứng dụng (như nút `+` trên thanh bar) |
+| `Super+Space` | Không dùng: để cho bộ gõ (fcitx5 đổi tiếng Việt / tiếng Anh, như bên KDE) |
 | `Super+Enter` hoặc `Ctrl+Alt+T` | Mở terminal: konsole, gọn không thanh menu và thanh công cụ (`terminal =` trong cấu hình để chọn khác) |
 | `Super+1` / `Super+2` / `Super+3` | Desktop 1 / 2 / 3 |
 | `Super+Shift+1` / `2` / `3` | Chuyển cửa sổ đang chọn sang Desktop 1 / 2 / 3 |

@@ -34,8 +34,6 @@ pub enum Action {
     VtSwitch(i32),
     /// Phím âm lượng / độ sáng: chuyển cho thanh bar (xem `input::media`).
     Media(ipc::KeyPress),
-    /// Mở / đóng menu ứng dụng của thanh bar.
-    Launcher,
     /// Mở / đóng lịch sử clipboard của thanh bar.
     Clipboard,
     /// Chụp màn hình: chạy Spectacle với các tham số này (xem `services::screenshot`).
@@ -48,7 +46,6 @@ pub enum Action {
 /// |---|---|
 /// | `1` `2` `3` | Chuyển Desktop 1 / 2 / 3 |
 /// | `Shift+1` `Shift+2` `Shift+3` | Chuyển cửa sổ đang chọn sang Desktop 1 / 2 / 3 |
-/// | `Space` | Mở / đóng menu ứng dụng (tìm app) |
 /// | `V` | Mở / đóng lịch sử clipboard (như KDE) |
 /// | `Enter` | Mở terminal |
 /// | `W` hoặc `Q` | Đóng cửa sổ đang chọn |
@@ -64,6 +61,9 @@ pub enum Action {
 /// | `Print` | Chụp cửa sổ đang chọn (Spectacle) |
 ///
 /// Không cần phím chính: `Print` mở Spectacle, `Shift+Print` chụp cả màn hình (như KDE).
+///
+/// Menu ứng dụng mở bằng phím Super bấm một mình (xem `input::mod`), như KDE. `Super+Space` để cho
+/// bộ gõ (fcitx5 đổi tiếng Việt / tiếng Anh bằng tổ hợp này), compositor không giữ.
 ///
 /// `Alt+Tab` chuyển sang cửa sổ dùng gần nhất trên desktop đang xem (cả khi phím chính là Super;
 /// khi đó `Super+Tab` cũng được). Giữ Alt bấm Tab tiếp để lùi xa hơn, thêm Shift để đi ngược lại.
@@ -88,7 +88,6 @@ fn binding(sym: Option<u32>, shift: bool, ctrl: bool) -> Option<Action> {
         keysyms::KEY_2 => Action::Desk(Desk::Two),
         keysyms::KEY_3 => Action::Desk(Desk::Three),
         keysyms::KEY_Return => Action::Terminal,
-        keysyms::KEY_space => Action::Launcher,
         keysyms::KEY_v => Action::Clipboard,
         keysyms::KEY_w | keysyms::KEY_q => Action::Close,
         keysyms::KEY_m => Action::Move,
@@ -185,6 +184,12 @@ mod tests {
         assert_eq!(classify(&cyrillic, false), Some(Action::Close));
         assert_eq!(classify(&KeyCombo { held: true, ..key(keysyms::KEY_v) }, false), Some(Action::Clipboard));
         assert_eq!(classify(&key(keysyms::KEY_v), false), None, "V không kèm phím chính là của app");
+    }
+
+    #[test]
+    fn super_space_goes_to_the_input_method() {
+        assert_eq!(classify(&KeyCombo { held: true, ..key(keysyms::KEY_space) }, false), None);
+        assert_eq!(classify(&KeyCombo { held: true, shift: true, ..key(keysyms::KEY_space) }, false), None);
     }
 
     #[test]

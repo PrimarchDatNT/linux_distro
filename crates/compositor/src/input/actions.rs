@@ -112,10 +112,6 @@ impl Comp {
                 self.send_key(press);
                 return;
             }
-            Action::Launcher => {
-                self.send_toggle(ipc::BarSurface::Launcher);
-                return;
-            }
             Action::Clipboard => {
                 self.send_toggle(ipc::BarSurface::Clipboard);
                 return;
