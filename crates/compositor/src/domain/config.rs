@@ -208,6 +208,13 @@ impl Config {
                         .map(|_| c.night_light = Some(value.to_string()))
                         .ok_or_else(|| format!("dòng {}: night-light phải là 'always', 'sun' hoặc dạng 19:00-06:00", n + 1))
                 }
+                // Thanh bar đọc dòng này (số mục lịch sử clipboard); ở đây chỉ kiểm tra cho đúng dạng.
+                "clipboard-history" => value
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| (1..=2048).contains(n))
+                    .map(|_| ())
+                    .ok_or_else(|| format!("dòng {}: clipboard-history phải là số mục từ 1 tới 2048", n + 1)),
                 _ if key.starts_with("mode.") => mode().map(|m| {
                     c.output_mode.insert(key["mode.".len()..].to_string(), m);
                 }),
@@ -383,9 +390,10 @@ mod tests {
 
     #[test]
     fn defaults_and_bad_lines() {
-        let (c, warnings) = Config::parse("scale = auto\nscale = 9\nlock-after = -1\nfoo = 1\nvô nghĩa\n");
+        let (c, warnings) = Config::parse("scale = auto\nscale = 9\nlock-after = -1\nfoo = 1\nvô nghĩa\nclipboard-history = 0\n");
         assert_eq!(c, Config::default());
-        assert_eq!(warnings.len(), 4, "{warnings:?}");
+        assert_eq!(warnings.len(), 5, "{warnings:?}");
+        assert!(Config::parse("clipboard-history = 100").1.is_empty(), "khoá của thanh bar");
         assert_eq!(Config::default().lock_after_secs, 600);
         assert_eq!(Config::parse("lock-after = 0").0.lock_after_secs, 0);
     }

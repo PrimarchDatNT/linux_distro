@@ -189,10 +189,11 @@ impl KeyboardHandler for Bar {
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
         _: u32,
-        _: Modifiers,
+        mods: Modifiers,
         _: RawModifiers,
         _: u32,
     ) {
+        self.mods = mods;
     }
 }
 
@@ -321,7 +322,7 @@ impl PointerHandler for Bar {
                     let rows = self.clip_scroll_acc.trunc();
                     if rows != 0.0 {
                         self.clip_scroll_acc -= rows;
-                        let len = self.clip.history.filter(&self.ui.clip_query).len();
+                        let len = self.clip_results().len();
                         panel::clipboard::scroll(&mut self.ui, len, rows as i32);
                         self.draw_panel();
                         if let Some(view) = self.panel.as_ref() {

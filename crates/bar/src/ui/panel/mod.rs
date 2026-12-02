@@ -61,6 +61,16 @@ pub enum Page {
     Display,
 }
 
+/// Trang Clipboard đang xem gì.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ClipView {
+    #[default]
+    List,
+    /// Mã QR của mục này (vị trí trong lịch sử).
+    Qr(usize),
+    Edit,
+}
+
 /// Nút nguồn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Power {
@@ -141,8 +151,20 @@ pub enum PanelHit {
     ClipItem(usize),
     /// Nút × của một mục.
     ClipDelete(usize),
-    /// Xoá hết lịch sử (bấm hai lần).
+    /// Xoá hết lịch sử trừ mục đã ghim (bấm hai lần).
     ClipClear,
+    /// Nút ghim / mã QR / sửa của một mục (vị trí trong lịch sử).
+    ClipStar(usize),
+    ClipQr(usize),
+    ClipEdit(usize),
+    /// Lọc: mọi mục / chỉ mục đã ghim.
+    ClipShowAll,
+    ClipShowStarred,
+    /// Trang mã QR: chép mã ra dạng ảnh.
+    ClipQrCopy,
+    /// Trang sửa: lưu / huỷ.
+    ClipEditSave,
+    ClipEditCancel,
     /// Ô Display: mở trang của nó.
     DisplayOpen,
     /// Nút − (`false`) / + (`true`) tỉ lệ của màn hình thứ `.0` trong danh sách.
@@ -190,6 +212,14 @@ pub struct Ui {
     pub clip_selected: usize,
     pub clip_scroll: usize,
     pub clip_confirm_clear: bool,
+    /// Trang Clipboard đang xem danh sách, mã QR của một mục, hay đang sửa một mục.
+    pub clip_view: ClipView,
+    /// Chỉ hiện mục đã ghim.
+    pub clip_starred: bool,
+    /// Đang sửa (khi `clip_view` là `Edit`).
+    pub clip_edit: Option<crate::model::editor::Editor>,
+    /// Lời báo ngắn dưới trang (vừa chép mã QR…).
+    pub clip_note: Option<String>,
     /// Trang Display: vừa đổi chế độ, còn chừng này giây để giữ (compositor tự quay lại khi hết).
     pub display_confirm: Option<u32>,
     /// Trang Display: lần đổi vừa rồi không được (lời compositor báo).

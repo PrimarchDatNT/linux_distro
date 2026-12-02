@@ -206,6 +206,8 @@ struct Bar {
     display_ticking: bool,
     /// Nút clipboard trên bar đang vẽ ở trạng thái "đang mở".
     clip_button_open: bool,
+    /// Phím bổ trợ đang giữ (Shift+Enter, Ctrl+C trên trang Clipboard).
+    mods: smithay_client_toolkit::seat::keyboard::Modifiers,
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -307,6 +309,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         display_deadline: None,
         display_ticking: false,
         clip_button_open: false,
+        mods: Default::default(),
     };
     // Theo dõi clipboard của seat compositor đã báo (seat báo sau thì ở `new_seat`).
     if let Some(seat) = bar.seat_state.seats().next() {

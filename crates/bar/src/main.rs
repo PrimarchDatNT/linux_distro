@@ -7,7 +7,7 @@
 //! ```sh
 //! bar                              # chạy thật (compositor thường tự mở bar)
 //! bar --preview bar.png [--width 1280] [--scale 2] [--desk 3]   # xuất ảnh xem trước, chạy cả trên macOS
-//! bar --preview-panel bang.png [--page main|wifi|bt|tray|night|clipboard|display|display-keep] [--scale 2]   # xem trước trung tâm điều khiển
+//! bar --preview-panel bang.png [--page main|wifi|bt|tray|night|clipboard|clipboard-qr|clipboard-edit|display|display-keep] [--scale 2]   # xem trước trung tâm điều khiển
 //! bar --preview-osd muc.png [--scale 2]   # xem trước bảng mức âm lượng / độ sáng
 //! bar --preview-launcher menu.png [--scale 2]   # xem trước menu ứng dụng
 //! ```
@@ -92,6 +92,20 @@ fn preview_panel(path: &str, scale: f32, page: &str) {
             ui.clip_query = String::new();
             ui.clip_selected = 1;
             ui.hover = Some(ui::panel::PanelHit::ClipItem(3));
+        }
+        "clipboard-qr" => {
+            ui.page = ui::panel::Page::Clipboard;
+            ui.clip_view = ui::panel::ClipView::Qr(5);
+            ui.clip_note = Some("QR code copied as an image".into());
+        }
+        "clipboard-edit" => {
+            ui.page = ui::panel::Page::Clipboard;
+            ui.clip_view = ui::panel::ClipView::Edit;
+            let text = "fn main() {\n    println!(\"hello\");\n}\n\nMột dòng chữ tiếng Việt rất dài để xem ô sửa tự ngắt dòng theo bề rộng khung như thế nào";
+            let mut ed = model::editor::Editor::new(4, text.into());
+            ed.cursor = 14;
+            ui.clip_edit = Some(ed);
+            ui.hover = Some(ui::panel::PanelHit::ClipEditSave);
         }
         "clipboard-search" => {
             ui.page = ui::panel::Page::Clipboard;

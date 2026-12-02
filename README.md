@@ -301,12 +301,23 @@ tiếp không nhảy liền nhiều bài. Ảnh bìa: ảnh trong máy (`file://
 
 **Lịch sử clipboard** (như Klipper của KDE). `Super+V`, nút clipboard trên thanh bar (bên trái nút
 `+`, như biểu tượng Klipper trong khay của KDE; bấm lần nữa để đóng) hoặc ô Clipboard trong trung tâm
-điều khiển: 20 thứ chép gần nhất (chữ, ảnh PNG), mới nhất trên cùng, có dấu ✓ là thứ đang trong
-clipboard.
+điều khiển: 20 thứ chép gần nhất (chữ, tệp đã chép, ảnh PNG), mới nhất trên cùng, có dấu ✓ là thứ
+đang trong clipboard.
 
-- gõ để tìm (không cần dấu: "tieng" ra "tiếng"), mũi tên lên xuống để chọn, `Enter` hoặc bấm vào
-  một mục để đặt lại nó vào clipboard (rồi `Ctrl+V` trong app), `Delete` hoặc nút × để xoá một mục,
-  "Clear history" (bấm hai lần) để xoá hết; `Esc` xoá chữ đang tìm, bấm lần nữa để đóng;
+- gõ để tìm (không cần dấu: "tieng" ra "tiếng"; tệp tìm theo đường dẫn), mũi tên lên xuống để chọn,
+  `Enter` hoặc bấm vào một mục để đặt lại nó vào clipboard (rồi `Ctrl+V` trong app), `Delete` hoặc
+  nút × để xoá một mục, "Clear history" (bấm hai lần) để xoá hết trừ mục đã ghim; `Esc` xoá chữ đang
+  tìm, bấm lần nữa để đóng;
+- giữ đủ các định dạng app đưa ra lúc chép (như Klipper): HTML (dán vẫn còn chữ đậm, link), danh sách
+  tệp (chép tệp trong Dolphin, chọn lại trong lịch sử rồi dán vào Dolphin vẫn ra tệp; mục hiện tên tệp
+  và thư mục), RTF, JSON, XML…, mỗi định dạng tối đa 1 MB;
+- rê chuột lên một mục (hay chọn bằng phím) hiện các nút: ☆ ghim (mục đã ghim có sao vàng, không bị
+  đẩy ra khi lịch sử đầy và không tính vào số mục, "Clear history" không xoá; có lọc All / Starred
+  khi có mục đã ghim), mã QR (mục chữ: quét bằng điện thoại để chuyển chữ, link sang máy khác; nút
+  "Copy as image" hoặc `Ctrl+C` chép mã ra ảnh), ✎ sửa chữ của mục (`Enter` hoặc `Ctrl+S` lưu,
+  `Shift+Enter` xuống dòng, `Esc` huỷ; sửa mục đang trong clipboard thì clipboard đổi theo), × xoá;
+- số mục giữ: `clipboard-history = 50` trong file cấu hình (1 tới 2048, mặc định 20), áp dụng khi thanh
+  bar mở lại;
 - app vừa chép rồi đóng vẫn dán được: clipboard trống thì bar đặt lại thứ mới nhất (Klipper cũng
   vậy). Đăng nhập lại, clipboard có sẵn thứ chép cuối của lần trước;
 - thứ chép từ trình quản lý mật khẩu (KeePassXC… đánh dấu bằng `x-kde-passwordManagerHint`) không
@@ -344,6 +355,7 @@ mode = auto              # chế độ màn hình; "auto" (mặc định) = đ�
 mode.HDMI-A-1 = 2560x1440@75   # riêng một màn hình: độ phân giải, tần số (Hz) gần nhất; bỏ "@…" = cao nhất
 night-light = 19:00-06:00      # lịch Night Light: "always" (luôn bật), "sun" (mặt trời lặn tới mọc, cần
                                # vị trí trong Night Light của KDE) hoặc giờ; mặc định theo KDE
+clipboard-history = 50         # số mục lịch sử clipboard giữ (1 tới 2048, mặc định 20; mục ghim không tính)
 ```
 
 **Đổi chế độ hiển thị, tỉ lệ lúc đang chạy** (như System Settings → Display của KDE, không cần

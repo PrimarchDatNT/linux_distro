@@ -116,6 +116,14 @@ impl Bar {
                 return;
             }
             PanelHit::ClipDelete(i) => self.clip_delete(i),
+            PanelHit::ClipStar(i) => self.clip_toggle_star(i),
+            PanelHit::ClipQr(i) => self.clip_show_qr(i),
+            PanelHit::ClipEdit(i) => self.clip_start_edit(i),
+            PanelHit::ClipShowAll => self.clip_show_starred(false),
+            PanelHit::ClipShowStarred => self.clip_show_starred(true),
+            PanelHit::ClipQrCopy => self.clip_copy_qr(),
+            PanelHit::ClipEditSave => self.clip_save_edit(),
+            PanelHit::ClipEditCancel => self.clip_back_to_list(),
             PanelHit::ClipClear => {
                 if self.ui.clip_confirm_clear {
                     self.ui.clip_confirm_clear = false;
@@ -233,7 +241,9 @@ impl Bar {
 
     /// Lùi một bước: thoát ô mật khẩu, menu con, trang con.
     pub(super) fn back(&mut self) {
-        if self.ui.password.is_some() {
+        if self.ui.page == Page::Clipboard && self.ui.clip_view != panel::ClipView::List {
+            self.clip_back_to_list();
+        } else if self.ui.password.is_some() {
             self.ui.password = None;
             wipe_string(&mut self.password);
         } else if self.ui.page == Page::Tray && self.ui.menu_path.pop().is_some() {

@@ -1,12 +1,14 @@
 //! Lịch sử clipboard trên Wayland: thanh bar là một trình quản lý clipboard (như Klipper) qua giao
 //! thức ext-data-control của compositor.
 //!
-//! - Clipboard đổi (app chép): đọc nội dung qua pipe ở luồng riêng (`services::clipboard`), thêm
-//!   vào lịch sử (`model::clipboard`), lưu xuống đĩa.
+//! - Clipboard đổi (app chép): đọc nội dung chính và các định dạng phụ (HTML, danh sách tệp…) qua
+//!   pipe ở luồng riêng (`services::clipboard`), thêm vào lịch sử (`model::clipboard`), lưu xuống đĩa.
 //! - Clipboard trống (app vừa chép đã đóng, hay mới đăng nhập): bar đặt lại mục mới nhất, nên vẫn
 //!   dán được (Klipper cũng làm vậy).
 //! - Chọn một mục trong lịch sử: bar giữ nội dung đó trong clipboard, app dán thì bar gửi qua pipe.
 //! - Chỉ đọc clipboard thường (Ctrl+C), không đọc vùng chọn để dán bằng nút giữa chuột.
+//! - Trên trang Clipboard: ghim mục, xem mã QR của mục chữ (chép ra ảnh được), sửa chữ của một mục.
+//! - Số mục tối đa: `clipboard-history = N` trong `~/.config/tre/config` (đọc lúc bar mở).
 
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::Mutex;
@@ -24,9 +26,10 @@ use smithay_client_toolkit::reexports::protocols::ext::data_control::v1::client:
     ext_data_control_source_v1::{self, ExtDataControlSourceV1},
 };
 
-use crate::model::clipboard::{self as model, Content, Entry, History, IMAGE_MIME, Want};
+use crate::model::clipboard::{self as model, Entry, History};
+use crate::model::editor::{Editor, MAX_EDIT};
 use crate::services::clipboard::{self as io, Store};
-use crate::ui::panel::{self, Page};
+use crate::ui::panel::{self, ClipView, Page};
 
 use super::Bar;
 
@@ -45,7 +48,7 @@ pub(super) struct Clip {
     manager: Option<ExtDataControlManagerV1>,
     device: Option<ExtDataControlDeviceV1>,
     /// Nội dung bar đang giữ trong clipboard.
-    source: Option<(ExtDataControlSourceV1, Content)>,
+    source: Option<(ExtDataControlSourceV1, Entry)>,
     pub history: History,
     /// Đã đọc xong lịch sử đã lưu (trước đó không ghi đè file).
     loaded: bool,
@@ -69,11 +72,18 @@ impl Clip {
         let store = Store::spawn(move |items| {
             let _ = loaded_tx.send(ClipEvent::Loaded(items));
         });
+        let mut history = History::default();
+        let configured = platform::xdg::app_config_dir()
+            .and_then(|d| std::fs::read_to_string(d.join("config")).ok())
+            .and_then(|t| model::max_items_from_config(&t));
+        if let Some(max) = configured {
+            history.set_max(max);
+        }
         Self {
             manager,
             device: None,
             source: None,
-            history: History::default(),
+            history,
             loaded: false,
             generation: 0,
             empty: false,
@@ -111,6 +121,8 @@ impl Bar {
                 // Mục chép trong lúc đang đọc đứng trước mục đã lưu.
                 let fresh = std::mem::take(&mut self.clip.history.items);
                 self.clip.history.items = items;
+                let max = self.clip.history.max;
+                self.clip.history.set_max(max);
                 for e in fresh.into_iter().rev() {
                     self.clip.history.push(e);
                 }
@@ -143,26 +155,23 @@ impl Bar {
         };
         self.clip.empty = false;
         let mimes = offer.data::<OfferData>().map(|d| d.mimes.lock().expect("khoá kiểu dữ liệu").clone()).unwrap_or_default();
-        if let Some(want) = model::pick(&mimes) {
-            let mime = match want {
-                Want::Text(m) => m,
-                Want::Image => IMAGE_MIME,
+        if let Some(plan) = model::plan(&mimes) {
+            // Mỗi kiểu một pipe: xin hết một lượt, luồng đọc lần lượt theo đúng thứ tự đã xin.
+            let request = |mime: &str| -> Option<OwnedFd> {
+                let (reader, writer) = std::io::pipe().map_err(|e| eprintln!("Không tạo được pipe để đọc clipboard: {e}")).ok()?;
+                offer.receive(mime.to_string(), writer.as_fd());
+                Some(OwnedFd::from(reader))
             };
-            match std::io::pipe() {
-                Ok((reader, writer)) => {
-                    offer.receive(mime.to_string(), writer.as_fd());
-                    drop(writer);
-                    let (generation, tx) = (self.clip.generation, self.clip.tx.clone());
-                    let reader = OwnedFd::from(reader);
-                    let spawned = std::thread::Builder::new().name("clipboard-read".into()).spawn(move || {
-                        let entry = io::read_all(reader, io::limit_for(&want)).and_then(|bytes| io::entry_from(&want, bytes));
-                        let _ = tx.send(ClipEvent::Read { generation, entry });
-                    });
-                    if let Err(e) = spawned {
-                        eprintln!("Không mở được luồng đọc clipboard: {e}");
-                    }
+            if let Some(primary) = request(plan.primary.mime()) {
+                let extras: Vec<(String, OwnedFd)> = plan.extras.iter().filter_map(|m| Some((m.clone(), request(m)?))).collect();
+                let (generation, tx, want) = (self.clip.generation, self.clip.tx.clone(), plan.primary);
+                let spawned = std::thread::Builder::new().name("clipboard-read".into()).spawn(move || {
+                    let entry = io::read_entry((want, primary), extras);
+                    let _ = tx.send(ClipEvent::Read { generation, entry });
+                });
+                if let Err(e) = spawned {
+                    eprintln!("Không mở được luồng đọc clipboard: {e}");
                 }
-                Err(e) => eprintln!("Không tạo được pipe để đọc clipboard: {e}"),
             }
         }
         offer.destroy();
@@ -176,20 +185,20 @@ impl Bar {
         if self.clip.last_restore.is_some_and(|t| t.elapsed() < RESTORE_GAP) {
             return;
         }
-        let Some(content) = self.clip.history.items.first().map(|e| e.content.clone()) else { return };
+        let Some(entry) = self.clip.history.items.first().cloned() else { return };
         self.clip.last_restore = Some(Instant::now());
-        self.clip_offer(content);
+        self.clip_offer(entry);
     }
 
-    /// Bar giữ `content` trong clipboard.
-    fn clip_offer(&mut self, content: Content) {
+    /// Bar giữ `entry` trong clipboard (đủ các định dạng đã lưu).
+    fn clip_offer(&mut self, entry: Entry) {
         let (Some(manager), Some(device)) = (&self.clip.manager, &self.clip.device) else { return };
         let source = manager.create_data_source(&self.qh, SourceData);
-        for mime in content.mimes() {
-            source.offer(mime.to_string());
+        for mime in entry.mimes() {
+            source.offer(mime);
         }
         device.set_selection(Some(&source));
-        if let Some((old, _)) = self.clip.source.replace((source, content)) {
+        if let Some((old, _)) = self.clip.source.replace((source, Entry { thumb: None, ..entry })) {
             old.destroy();
         }
         self.clip.empty = false;
@@ -197,7 +206,7 @@ impl Bar {
 
     /// App hỏi nội dung bar đang giữ, kiểu `mime`: ghi vào pipe ở luồng riêng.
     fn clip_send(&mut self, source: &ExtDataControlSourceV1, mime: String, fd: OwnedFd) {
-        let data = self.clip.source.as_ref().filter(|(s, _)| s == source).and_then(|(_, c)| c.bytes_for(&mime));
+        let data = self.clip.source.as_ref().filter(|(s, _)| s == source).and_then(|(_, e)| e.bytes_for(&mime));
         let Some(data) = data else { return };
         let spawned = std::thread::Builder::new().name("clipboard-write".into()).spawn(move || io::write_all(fd, &data));
         if let Err(e) = spawned {
@@ -215,10 +224,10 @@ impl Bar {
 
     /// Chọn mục `i` trong lịch sử: đặt lại vào clipboard, đưa lên đầu, đóng bảng.
     pub(super) fn clip_pick(&mut self, i: usize) {
-        let Some(content) = self.clip.history.items.get(i).map(|e| e.content.clone()) else { return };
+        let Some(entry) = self.clip.history.items.get(i).cloned() else { return };
         self.clip.history.promote(i);
         self.clip.save();
-        self.clip_offer(content);
+        self.clip_offer(entry);
         self.close_panel();
     }
 
@@ -226,23 +235,111 @@ impl Bar {
     pub(super) fn clip_delete(&mut self, i: usize) {
         self.clip.history.remove(i);
         self.clip.save();
-        let len = self.clip.history.filter(&self.ui.clip_query).len();
+        let len = self.clip_results().len();
         panel::clipboard::move_selection(&mut self.ui, len, 0);
         panel::clipboard::scroll(&mut self.ui, len, 0);
     }
 
-    /// Xoá hết lịch sử, và cả clipboard nếu nội dung đang là của bar.
+    /// Các mục đang hiện trong danh sách (theo chữ tìm và lọc "Starred").
+    pub(super) fn clip_results(&self) -> Vec<usize> {
+        self.clip.history.filter(&self.ui.clip_query, self.ui.clip_starred)
+    }
+
+    /// Xoá hết lịch sử trừ mục đã ghim; clipboard đang là thứ vừa xoá (của bar) thì xoá luôn.
     pub(super) fn clip_clear(&mut self) {
-        self.clip.history = History::default();
+        self.clip.history.clear();
         self.clip.save();
-        if let Some((source, _)) = self.clip.source.take() {
-            if let Some(device) = &self.clip.device {
-                device.set_selection(None);
+        let kept = self.clip.source.as_ref().is_some_and(|(_, e)| self.clip.history.items.iter().any(|h| h.content == e.content));
+        if !kept {
+            if let Some((source, _)) = self.clip.source.take() {
+                if let Some(device) = &self.clip.device {
+                    device.set_selection(None);
+                }
+                source.destroy();
             }
-            source.destroy();
         }
         self.ui.clip_selected = 0;
         self.ui.clip_scroll = 0;
+    }
+
+    /// Ghim / bỏ ghim mục `i`.
+    pub(super) fn clip_toggle_star(&mut self, i: usize) {
+        self.clip.history.toggle_star(i);
+        self.clip.save();
+        if self.ui.clip_starred && !self.clip.history.any_starred() {
+            self.ui.clip_starred = false;
+        }
+        let len = self.clip_results().len();
+        panel::clipboard::move_selection(&mut self.ui, len, 0);
+    }
+
+    /// Lọc mọi mục / chỉ mục đã ghim.
+    pub(super) fn clip_show_starred(&mut self, starred: bool) {
+        self.ui.clip_starred = starred;
+        self.ui.clip_selected = 0;
+        self.ui.clip_scroll = 0;
+    }
+
+    /// Xem mã QR của mục `i`.
+    pub(super) fn clip_show_qr(&mut self, i: usize) {
+        self.ui.clip_view = ClipView::Qr(i);
+        self.ui.clip_note = None;
+    }
+
+    /// Chép mã QR đang xem ra dạng ảnh (đặt vào clipboard, không thêm vào lịch sử).
+    pub(super) fn clip_copy_qr(&mut self) {
+        let ClipView::Qr(i) = self.ui.clip_view else { return };
+        let Some(model::Content::Text(text)) = self.clip.history.items.get(i).map(|e| e.content.clone()) else { return };
+        let Some(qr) = crate::model::qr::Qr::encode(&text) else { return };
+        match io::image_entry(std::sync::Arc::from(io::qr_png(&qr, 8))) {
+            Some(entry) => {
+                self.clip_offer(entry);
+                self.ui.clip_note = Some("QR code copied as an image".into());
+            }
+            None => self.ui.clip_note = Some("Could not make the image".into()),
+        }
+    }
+
+    /// Bắt đầu sửa mục `i` (chỉ chữ thường, không quá dài).
+    pub(super) fn clip_start_edit(&mut self, i: usize) {
+        let Some(entry) = self.clip.history.items.get(i) else { return };
+        let model::Content::Text(text) = &entry.content else { return };
+        if text.len() > MAX_EDIT {
+            self.ui.clip_note = Some("Too long to edit here".into());
+            return;
+        }
+        self.ui.clip_edit = Some(Editor::new(i, text.clone()));
+        self.ui.clip_view = ClipView::Edit;
+        self.ui.clip_note = None;
+    }
+
+    /// Lưu chữ đã sửa; mục đang trong clipboard thì đặt lại chữ mới vào clipboard.
+    pub(super) fn clip_save_edit(&mut self) {
+        let Some(ed) = self.ui.clip_edit.take() else { return };
+        self.ui.clip_view = ClipView::List;
+        let unchanged = matches!(self.clip.history.items.get(ed.index).map(|e| &e.content), Some(model::Content::Text(t)) if *t == ed.text);
+        if unchanged || model::text_from_bytes(ed.text.as_bytes()).is_none() {
+            return;
+        }
+        if let Some(i) = self.clip.history.set_text(ed.index, ed.text) {
+            self.clip.save();
+            if i == 0 {
+                if let Some(entry) = self.clip.history.items.first().cloned() {
+                    self.clip_offer(entry);
+                }
+            }
+            let pos = self.clip_results().iter().position(|&x| x == i).unwrap_or(0);
+            let len = self.clip_results().len();
+            self.ui.clip_selected = pos;
+            panel::clipboard::move_selection(&mut self.ui, len, 0);
+        }
+    }
+
+    /// Về danh sách từ trang mã QR hay trang sửa (bỏ chữ đang sửa).
+    pub(super) fn clip_back_to_list(&mut self) {
+        self.ui.clip_view = ClipView::List;
+        self.ui.clip_edit = None;
+        self.ui.clip_note = None;
     }
 
     /// Super+V (compositor báo): mở bảng thẳng vào trang Clipboard, hay đóng nếu đang mở trang đó.
@@ -265,12 +362,30 @@ impl Bar {
         self.ui.clip_selected = 0;
         self.ui.clip_scroll = 0;
         self.ui.clip_confirm_clear = false;
+        self.ui.clip_view = ClipView::List;
+        self.ui.clip_starred = false;
+        self.ui.clip_edit = None;
+        self.ui.clip_note = None;
     }
 
     /// Phím trên trang Clipboard; `true` nếu đã dùng phím đó.
     pub(super) fn clip_key(&mut self, event: &smithay_client_toolkit::seat::keyboard::KeyEvent) -> bool {
         use smithay_client_toolkit::seat::keyboard::Keysym;
-        let results = self.clip.history.filter(&self.ui.clip_query);
+        match self.ui.clip_view {
+            ClipView::Edit => return self.clip_edit_key(event),
+            ClipView::Qr(_) => {
+                match event.keysym {
+                    Keysym::Escape | Keysym::BackSpace => self.clip_back_to_list(),
+                    Keysym::c | Keysym::C if self.mods.ctrl => self.clip_copy_qr(),
+                    _ => return false,
+                }
+                return true;
+            }
+            ClipView::List => {}
+        }
+        // Gõ phím khác thì thôi lời báo cũ.
+        self.ui.clip_note = None;
+        let results = self.clip_results();
         let k = event.keysym;
         match k {
             Keysym::Up | Keysym::KP_Up => panel::clipboard::move_selection(&mut self.ui, results.len(), -1),
@@ -308,6 +423,58 @@ impl Bar {
                 self.ui.clip_query.push_str(text);
                 self.ui.clip_selected = 0;
                 self.ui.clip_scroll = 0;
+            }
+        }
+        true
+    }
+
+    /// Phím trong trang sửa: gõ, xoá, đi con trỏ; Enter lưu, Shift+Enter xuống dòng, Esc huỷ.
+    fn clip_edit_key(&mut self, event: &smithay_client_toolkit::seat::keyboard::KeyEvent) -> bool {
+        use smithay_client_toolkit::seat::keyboard::Keysym;
+        let (shift, ctrl) = (self.mods.shift, self.mods.ctrl);
+        match event.keysym {
+            Keysym::Escape => {
+                self.clip_back_to_list();
+                return true;
+            }
+            Keysym::Return | Keysym::KP_Enter if !shift => {
+                self.clip_save_edit();
+                return true;
+            }
+            Keysym::s | Keysym::S if ctrl => {
+                self.clip_save_edit();
+                return true;
+            }
+            _ => {}
+        }
+        let scale = ui_kit::scale::buffer_scale(self.scale, self.viewport.is_some());
+        let Some(ed) = self.ui.clip_edit.as_mut() else { return false };
+        let rows = panel::clipboard::EDIT_ROWS as i32;
+        let vertical = |ed: &mut Editor, delta: i32, fonts: &mut crate::ui::bar::Fonts| {
+            let lines = panel::clipboard::edit_lines(&mut fonts.regular, scale, &ed.text);
+            ed.vertical(&lines, delta);
+        };
+        match event.keysym {
+            Keysym::Return | Keysym::KP_Enter => ed.insert("\n"),
+            Keysym::BackSpace => ed.backspace(),
+            Keysym::Delete | Keysym::KP_Delete => ed.delete(),
+            Keysym::Left | Keysym::KP_Left => ed.left(),
+            Keysym::Right | Keysym::KP_Right => ed.right(),
+            Keysym::Home | Keysym::KP_Home if ctrl => ed.cursor = 0,
+            Keysym::End | Keysym::KP_End if ctrl => ed.cursor = ed.text.len(),
+            Keysym::Home | Keysym::KP_Home => ed.home(),
+            Keysym::End | Keysym::KP_End => ed.end(),
+            Keysym::Up | Keysym::KP_Up => vertical(ed, -1, &mut self.fonts),
+            Keysym::Down | Keysym::KP_Down => vertical(ed, 1, &mut self.fonts),
+            Keysym::Page_Up => vertical(ed, -rows, &mut self.fonts),
+            Keysym::Page_Down => vertical(ed, rows, &mut self.fonts),
+            _ => {
+                let Some(text) = event.utf8.as_deref().filter(|t| !t.is_empty() && !t.chars().any(char::is_control)) else {
+                    return true;
+                };
+                if !ctrl {
+                    ed.insert(text);
+                }
             }
         }
         true

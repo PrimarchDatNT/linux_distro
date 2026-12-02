@@ -72,14 +72,19 @@ pub const CHEVRON_RIGHT: &str = "\u{e06f}";
 pub const REFRESH_CW: &str = "\u{e145}";
 pub const CIRCLE: &str = "\u{e076}";
 pub const CIRCLE_DOT: &str = "\u{e345}";
+pub const STAR: &str = "\u{e176}";
+pub const QR_CODE: &str = "\u{e1df}";
+pub const PENCIL: &str = "\u{e1f9}";
+pub const FILE: &str = "\u{e0c0}";
 
 /// Mọi biểu tượng ở trên (để kiểm tra font có đủ).
-pub const ALL: [&str; 54] = [
+pub const ALL: [&str; 58] = [
     WIFI, WIFI_HIGH, WIFI_LOW, WIFI_ZERO, WIFI_OFF, BLUETOOTH, VOLUME_2, VOLUME_1, VOLUME, VOLUME_X, MIC,
     MIC_OFF, MUSIC, SUN, MOON_STAR, MONITOR, PLUS, BATTERY_FULL, BATTERY_MEDIUM, BATTERY_LOW, BATTERY, ZAP, PLAY, PAUSE,
     SQUARE, SKIP_BACK, SKIP_FORWARD, REWIND, FAST_FORWARD, LOCK, LOG_OUT, MOON, ROTATE_CW, POWER, USER,
     APP_WINDOW, COLUMNS_2, COPY, MINUS, X, HEADPHONES, KEYBOARD, MOUSE, GAMEPAD_2, SMARTPHONE, LAPTOP,
-    SEARCH, CLIPBOARD, CHECK, CHEVRON_LEFT, CHEVRON_RIGHT, REFRESH_CW, CIRCLE, CIRCLE_DOT,
+    SEARCH, CLIPBOARD, CHECK, CHEVRON_LEFT, CHEVRON_RIGHT, REFRESH_CW, CIRCLE, CIRCLE_DOT, STAR, QR_CODE, PENCIL,
+    FILE,
 ];
 
 #[cfg(test)]

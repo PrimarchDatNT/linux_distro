@@ -2,8 +2,9 @@
 //! đọc / ghi nội dung clipboard qua pipe (app gửi dữ liệu qua một đầu pipe, chậm hay treo cũng không
 //! được làm treo thanh bar: mọi việc ở luồng riêng, có giới hạn thời gian và dung lượng).
 //!
-//! Lưu ở `~/.local/state/tre/clipboard/`: `history.json` (danh sách, mới nhất trước) và
-//! mỗi ảnh một file `<mã>.png`. Thư mục chỉ chủ máy đọc được (0700): clipboard hay có thứ riêng tư.
+//! Lưu ở `~/.local/state/tre/clipboard/`: `history.json` (danh sách, mới nhất trước, kèm dấu ghim),
+//! mỗi ảnh một file `<mã>.png`, mỗi định dạng phụ (HTML, danh sách tệp…) một file `<mã>.dat`. Thư mục
+//! chỉ chủ máy đọc được (0700): clipboard hay có thứ riêng tư.
 
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
@@ -15,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::model::clipboard::{Content, Entry, MAX_IMAGE, MAX_ITEMS, MAX_TEXT, Want, text_from_bytes};
+use crate::model::clipboard::{Content, Entry, Format, MAX_FORMAT, MAX_IMAGE, MAX_ITEMS_LIMIT, MAX_TEXT, Want, text_from_bytes};
 
 /// Cỡ ảnh nhỏ trong danh sách (pixel thật, đủ nét ở tỉ lệ 2).
 const THUMB: u32 = 96;
@@ -44,7 +45,7 @@ pub fn image_entry(png: Arc<[u8]>) -> Option<Entry> {
     let (width, height) = (full.w, full.h);
     let thumb = crate::services::art::cover(&full, THUMB);
     let id = image_id(&png);
-    Some(Entry { content: Content::Image { png, width, height, id }, thumb: Some(Arc::new(thumb)) })
+    Some(Entry { content: Content::Image { png, width, height, id }, formats: Vec::new(), starred: false, thumb: Some(Arc::new(thumb)) })
 }
 
 /// Mục từ dữ liệu đọc được theo kiểu `want`.
@@ -53,6 +54,33 @@ pub fn entry_from(want: &Want, bytes: Vec<u8>) -> Option<Entry> {
         Want::Text(_) => text_from_bytes(&bytes).map(Entry::text),
         Want::Image => image_entry(Arc::from(bytes)),
     }
+}
+
+/// Đọc một lần chép: nội dung chính từ `primary`, rồi lần lượt các định dạng phụ (đọc không được hay
+/// lớn quá thì bỏ định dạng đó). Nội dung chính không dùng được thì `None`.
+pub fn read_entry(primary: (Want, OwnedFd), extras: Vec<(String, OwnedFd)>) -> Option<Entry> {
+    let (want, fd) = primary;
+    let mut entry = read_all(fd, limit_for(&want)).and_then(|bytes| entry_from(&want, bytes));
+    for (mime, fd) in extras {
+        // Vẫn đọc hết các pipe dù nội dung chính hỏng, để app không chờ ghi mãi.
+        let Some(data) = read_all(fd, MAX_FORMAT).filter(|d| !d.is_empty()) else { continue };
+        if let Some(e) = entry.as_mut() {
+            e.formats.push(Format { mime, data: Arc::from(data) });
+        }
+    }
+    entry
+}
+
+/// Mã PNG xám của mã QR, mỗi ô `px` × `px` điểm ảnh (chép mã QR ra dạng ảnh).
+pub fn qr_png(qr: &crate::model::qr::Qr, px: usize) -> Vec<u8> {
+    let (side, pixels) = qr.gray(px);
+    let mut out = Vec::new();
+    let mut e = png::Encoder::new(&mut out, side as u32, side as u32);
+    e.set_color(png::ColorType::Grayscale);
+    if let Ok(mut w) = e.write_header() {
+        let _ = w.write_image_data(&pixels);
+    }
+    out
 }
 
 /// Chờ `fd` đọc / ghi được tối đa tới `deadline`.
@@ -136,55 +164,92 @@ pub fn limit_for(want: &Want) -> usize {
     }
 }
 
-/// Đọc lịch sử đã lưu (ảnh nhỏ được làm lại từ file ảnh). File hỏng thì coi như trống.
+/// Tên file hợp lệ trong thư mục lịch sử: không có "/" hay "..", phòng file bị sửa tay.
+fn safe_name(file: &str) -> bool {
+    !file.is_empty() && !file.contains('/') && !file.starts_with('.')
+}
+
+/// Đọc lịch sử đã lưu (ảnh nhỏ được làm lại từ file ảnh). File hỏng thì coi như trống; mục nào hỏng
+/// thì bỏ mục đó.
 pub fn load_from(dir: &Path) -> Vec<Entry> {
     let Ok(text) = std::fs::read_to_string(dir.join("history.json")) else { return Vec::new() };
     let Ok(serde_json::Value::Array(list)) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new() };
     let mut out = Vec::new();
-    for item in list.iter().take(MAX_ITEMS) {
-        if let Some(t) = item.get("text").and_then(|t| t.as_str()) {
-            if let Some(t) = text_from_bytes(t.as_bytes()) {
-                out.push(Entry::text(t));
-            }
-        } else if let Some(file) = item.get("image").and_then(|f| f.as_str()) {
-            // Chỉ tên file trong thư mục này (không có "/" hay ".."), phòng file bị sửa tay.
-            if file.contains('/') || file.starts_with('.') {
+    for item in list.iter().take(MAX_ITEMS_LIMIT) {
+        let entry = if let Some(t) = item.get("text").and_then(|t| t.as_str()) {
+            text_from_bytes(t.as_bytes()).map(Entry::text)
+        } else if let Some(file) = item.get("image").and_then(|f| f.as_str()).filter(|f| safe_name(f)) {
+            std::fs::read(dir.join(file)).ok().and_then(|b| image_entry(Arc::from(b)))
+        } else {
+            None
+        };
+        let Some(mut entry) = entry else { continue };
+        entry.starred = item.get("starred").and_then(|s| s.as_bool()).unwrap_or(false);
+        for f in item.get("formats").and_then(|f| f.as_array()).into_iter().flatten() {
+            let (Some(mime), Some(file)) = (f.get("mime").and_then(|m| m.as_str()), f.get("file").and_then(|m| m.as_str())) else { continue };
+            if !safe_name(file) {
                 continue;
             }
-            if let Some(e) = std::fs::read(dir.join(file)).ok().and_then(|b| image_entry(Arc::from(b))) {
-                out.push(e);
+            if let Some(data) = std::fs::read(dir.join(file)).ok().filter(|d| d.len() <= MAX_FORMAT) {
+                entry.formats.push(Format { mime: mime.into(), data: Arc::from(data) });
             }
         }
+        out.push(entry);
     }
     out
 }
 
-/// Ghi lịch sử: ảnh mới thành file, danh sách ghi ra file tạm rồi đổi tên (không bao giờ để lại file
-/// dở), xoá ảnh không còn trong lịch sử.
-pub fn save_to(dir: &Path, items: &[Content]) -> std::io::Result<()> {
+/// Tên file của một định dạng phụ: băm kiểu và dữ liệu.
+fn format_file(f: &Format) -> String {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    f.mime.hash(&mut h);
+    f.data.hash(&mut h);
+    format!("{:016x}.dat", h.finish())
+}
+
+/// Ghi lịch sử: ảnh, định dạng phụ mới thành file, danh sách ghi ra file tạm rồi đổi tên (không bao
+/// giờ để lại file dở), xoá file không còn trong lịch sử.
+pub fn save_to(dir: &Path, items: &[Entry]) -> std::io::Result<()> {
     create_private_dir(dir)?;
     let mut keep = HashSet::new();
     let mut list = Vec::new();
-    for c in items {
-        match c {
-            Content::Text(t) => list.push(serde_json::json!({ "text": t })),
+    for e in items {
+        let mut item = match &e.content {
+            Content::Text(t) => serde_json::json!({ "text": t }),
             Content::Image { png, width, height, id } => {
                 let file = format!("{id:016x}.png");
                 let path = dir.join(&file);
                 if !path.exists() {
                     write_private(&path, png)?;
                 }
-                list.push(serde_json::json!({ "image": file, "width": width, "height": height }));
+                keep.insert(file.clone());
+                serde_json::json!({ "image": file, "width": width, "height": height })
+            }
+        };
+        if e.starred {
+            item["starred"] = serde_json::json!(true);
+        }
+        if !e.formats.is_empty() {
+            let mut formats = Vec::new();
+            for f in &e.formats {
+                let file = format_file(f);
+                let path = dir.join(&file);
+                if !path.exists() {
+                    write_private(&path, &f.data)?;
+                }
+                formats.push(serde_json::json!({ "mime": f.mime, "file": file }));
                 keep.insert(file);
             }
+            item["formats"] = serde_json::Value::Array(formats);
         }
+        list.push(item);
     }
     let tmp = dir.join("history.json.tmp");
     write_private(&tmp, serde_json::Value::Array(list).to_string().as_bytes())?;
     std::fs::rename(&tmp, dir.join("history.json"))?;
     for e in std::fs::read_dir(dir)?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".png") && !keep.contains(&name) {
+        if (name.ends_with(".png") || name.ends_with(".dat")) && !keep.contains(&name) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -205,13 +270,13 @@ fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
 
 /// Luồng ghi lịch sử: nhận ảnh chụp lịch sử, chỉ ghi bản mới nhất (gửi dồn dập thì gộp lại).
 pub struct Store {
-    tx: std::sync::mpsc::Sender<Vec<Content>>,
+    tx: std::sync::mpsc::Sender<Vec<Entry>>,
 }
 
 impl Store {
     /// Mở luồng: đọc lịch sử đã lưu rồi gọi `loaded` (ở luồng đó), sau đó chờ lệnh ghi.
     pub fn spawn(loaded: impl FnOnce(Vec<Entry>) + Send + 'static) -> Self {
-        let (tx, rx) = std::sync::mpsc::channel::<Vec<Content>>();
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<Entry>>();
         let spawned = std::thread::Builder::new().name("clipboard-store".into()).spawn(move || {
             let Some(dir) = dir() else { return };
             loaded(load_from(&dir));
@@ -230,8 +295,9 @@ impl Store {
         Self { tx }
     }
 
+    /// Ghi ở luồng riêng (dữ liệu dùng chung qua `Arc`, chép rẻ; ảnh nhỏ không ghi).
     pub fn save(&self, items: &[Entry]) {
-        let _ = self.tx.send(items.iter().map(|e| e.content.clone()).collect());
+        let _ = self.tx.send(items.iter().map(|e| Entry { thumb: None, ..e.clone() }).collect());
     }
 }
 
@@ -255,23 +321,29 @@ mod tests {
         let img = image_entry(Arc::from(png_bytes())).expect("đọc được PNG");
         let Content::Image { width, height, id, .. } = img.content else { panic!() };
         assert_eq!((width, height), (2, 1));
-        let items = vec![Entry::text("dòng 1\ndòng 2 \"ngoặc\""), img.clone(), Entry::text("b")];
-        save_to(&dir, &items.iter().map(|e| e.content.clone()).collect::<Vec<_>>()).unwrap();
+        let mut files = Entry::text("/tmp/a").with_format("text/uri-list", b"file:///tmp/a\r\n").with_format("text/html", b"<b>a</b>");
+        files.starred = true;
+        let items = vec![Entry::text("dòng 1\ndòng 2 \"ngoặc\""), img.clone(), Entry::text("b"), files.clone()];
+        save_to(&dir, &items).unwrap();
         assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
         let json = dir.join("history.json");
         assert_eq!(std::fs::metadata(&json).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(dir.join(format!("{id:016x}.png")).exists());
         let loaded = load_from(&dir);
-        assert_eq!(loaded.len(), 3);
+        assert_eq!(loaded.len(), 4);
         assert_eq!(loaded[0].content, items[0].content);
         assert_eq!(loaded[1].content, items[1].content);
         assert!(loaded[1].thumb.is_some());
-        // Bỏ ảnh khỏi lịch sử: file ảnh bị xoá.
-        save_to(&dir, &[Content::Text("b".into())]).unwrap();
+        assert_eq!(loaded[3], files, "định dạng phụ và dấu ghim");
+        let dat = format_file(&files.formats[0]);
+        assert_eq!(std::fs::metadata(dir.join(&dat)).unwrap().permissions().mode() & 0o777, 0o600);
+        // Bỏ ảnh và mục có định dạng phụ khỏi lịch sử: file của chúng bị xoá.
+        save_to(&dir, &[Entry::text("b")]).unwrap();
         assert!(!dir.join(format!("{id:016x}.png")).exists());
+        assert!(!dir.join(&dat).exists());
         assert_eq!(load_from(&dir).len(), 1);
         // File hỏng hay đường dẫn lạ: bỏ qua.
-        std::fs::write(&json, r#"[{"image":"../../etc/passwd"},{"text":"ok"}]"#).unwrap();
+        std::fs::write(&json, r#"[{"image":"../../etc/passwd"},{"text":"ok","formats":[{"mime":"text/html","file":"../x"}]}]"#).unwrap();
         assert_eq!(load_from(&dir).iter().map(|e| e.lines().0).collect::<Vec<_>>(), ["ok"]);
         std::fs::write(&json, "rác").unwrap();
         assert!(load_from(&dir).is_empty());
@@ -292,5 +364,24 @@ mod tests {
         writer.join().unwrap();
         assert_eq!(entry_from(&Want::Text("text/plain"), b"xin chao".to_vec()).map(|e| e.lines().0), Some("xin chao".into()));
         assert_eq!(entry_from(&Want::Image, b"not png".to_vec()), None);
+        // Một lần chép: chữ kèm HTML.
+        let pipe = |data: &'static [u8]| {
+            let (r, w) = std::io::pipe().unwrap();
+            std::thread::spawn(move || write_all(OwnedFd::from(w), data));
+            OwnedFd::from(r)
+        };
+        let e = read_entry((Want::Text("text/plain"), pipe(b"x")), vec![("text/html".into(), pipe(b"<b>x</b>")), ("text/rtf".into(), pipe(b""))]).unwrap();
+        assert_eq!(e.formats.len(), 1, "định dạng rỗng bị bỏ");
+        assert_eq!(e.bytes_for("text/html").as_deref(), Some(&b"<b>x</b>"[..]));
+        assert!(read_entry((Want::Text("text/plain"), pipe(b"  ")), vec![("text/html".into(), pipe(b"<i></i>"))]).is_none());
+    }
+
+    #[test]
+    fn qr_as_png() {
+        let qr = crate::model::qr::Qr::encode("xin chào").unwrap();
+        let png = qr_png(&qr, 4);
+        let e = image_entry(Arc::from(png)).expect("PNG hợp lệ");
+        let Content::Image { width, .. } = e.content else { panic!() };
+        assert_eq!(width as usize, qr.full_size() * 4);
     }
 }
