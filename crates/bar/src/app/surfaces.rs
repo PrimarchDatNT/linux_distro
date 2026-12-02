@@ -291,7 +291,7 @@ impl Bar {
         }
         // Biểu tượng của các dòng đang thấy: lần đầu phải duyệt theme, sau đó nhớ lại.
         let want = (launcher::ICON * scale).round() as u32;
-        let finder = self.icon_finder.get_or_insert_with(IconFinder::new);
+        let finder = self.icon_finder.get_or_insert_with(IconFinder::for_menu);
         for i in self.menu.visible() {
             let app = &self.apps[self.menu.results[i]];
             if !self.app_icons.contains_key(&app.icon) {

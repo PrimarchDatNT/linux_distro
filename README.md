@@ -515,7 +515,10 @@ cargo run -p compositor -- --no-bar             # không mở thanh bar
 
 Biểu tượng trên tab là hình chính app cài (theo `Icon=` trong file .desktop của app, tìm trong hicolor
 và /usr/share/pixmaps trước), không có thì của Papirus, cuối cùng là biểu tượng chung
-`application-default-icon`; `tre-bar --icon-for <app_id>` in ra file tab dùng.
+`application-default-icon`; `tre-bar --icon-for <app_id>` in ra file tab dùng. Menu ứng dụng tìm
+theme đang dùng trước (Papirus vẽ lại biểu tượng của app). Biểu tượng app (tab, menu) không lấy từ
+thư mục `Context=Status` của theme: đó là biểu tượng khay một màu, có khi trùng tên app (Papirus có
+`panel/file-manager.svg`).
 
 Thanh bar: bấm biểu tượng desktop (tab, chia ô, tự do: Desktop 1, 2, 3) để chuyển desktop, bấm tab
 để chọn cửa sổ (tab có biểu tượng của app, tên app và PID, không ghi tiêu đề cửa sổ cho gọn), bấm

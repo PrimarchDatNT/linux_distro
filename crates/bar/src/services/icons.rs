@@ -7,6 +7,10 @@
 //! Biểu tượng app trên tab cửa sổ (`IconFinder::for_apps`, `find_app_icon`): biểu tượng chính app
 //! cài (hicolor, /usr/share/pixmaps) trước, không có thì của Papirus, rồi theme khác.
 //!
+//! Biểu tượng app (tab cửa sổ, menu ứng dụng) không lấy từ thư mục `Context=Status` của theme: đó là
+//! biểu tượng một màu cho khay hệ thống, có tên trùng tên app (Papirus có `panel/file-manager.svg`,
+//! nên app tên `file-manager` hiện thành biểu tượng khay thay vì hình app cài vào hicolor).
+//!
 //! Mỗi theme chỉ nhớ danh sách thư mục (theo `Directories` trong index.theme), không nhớ từng file:
 //! theme lớn có hàng chục tới hàng trăm nghìn file (breeze 54 nghìn, Papirus 300 nghìn), nhớ hết
 //! tốn cả trăm MB RAM. Tìm một tên là hỏi xem `tên.svg` / `tên.png` có trong từng thư mục không,
@@ -30,6 +34,8 @@ pub struct IconFinder {
     /// Theo thư mục gốc (một theme, hoặc thư mục riêng của app): các thư mục có thể chứa ảnh.
     dirs: HashMap<PathBuf, Vec<PathBuf>>,
     themes: Vec<String>,
+    /// Bỏ qua thư mục `Context=Status` (biểu tượng khay): khi tìm biểu tượng của app.
+    skip_status: bool,
 }
 
 /// Cỡ biểu tượng đọc từ đường dẫn: thư mục dạng `48x48`, `48x48@2`, hoặc số trơn (`apps/22`).
@@ -78,15 +84,17 @@ fn icon_bases() -> Vec<PathBuf> {
 }
 
 /// Các thư mục có thể chứa ảnh trong `root`: theo `Directories` (và `ScaledDirectories`) của
-/// index.theme nếu có; không thì chính nó và các thư mục con, sâu tối đa 4 tầng.
-fn image_dirs(root: &Path) -> Vec<PathBuf> {
+/// index.theme nếu có (bỏ thư mục `Context=Status` nếu `skip_status`); không thì chính nó và các
+/// thư mục con, sâu tối đa 4 tầng.
+fn image_dirs(root: &Path, skip_status: bool) -> Vec<PathBuf> {
     if let Ok(text) = std::fs::read_to_string(root.join("index.theme")) {
+        let status = if skip_status { status_dirs(&text) } else { Vec::new() };
         let listed: Vec<PathBuf> = text
             .lines()
             .filter_map(|l| l.strip_prefix("Directories=").or_else(|| l.strip_prefix("ScaledDirectories=")))
             .flat_map(|v| v.split(','))
             .map(str::trim)
-            .filter(|d| !d.is_empty())
+            .filter(|d| !d.is_empty() && !status.contains(d))
             .map(|d| root.join(d))
             .filter(|d| d.is_dir())
             .collect();
@@ -96,6 +104,20 @@ fn image_dirs(root: &Path) -> Vec<PathBuf> {
     }
     let mut out = Vec::new();
     walk_dirs(root, 4, &mut out);
+    out
+}
+
+/// Tên các thư mục trong index.theme có `Context=Status` (mỗi thư mục là một nhóm `[tên]`).
+fn status_dirs(index_theme: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut section = "";
+    for line in index_theme.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name;
+        } else if line.strip_prefix("Context=").is_some_and(|c| c.trim() == "Status") {
+            out.push(section);
+        }
+    }
     out
 }
 
@@ -140,7 +162,13 @@ impl IconFinder {
                 themes.push(t.to_string());
             }
         }
-        Self { dirs: HashMap::new(), themes }
+        Self { dirs: HashMap::new(), themes, skip_status: false }
+    }
+
+    /// Tìm biểu tượng app cho menu ứng dụng: theme đang dùng trước (Papirus vẽ lại biểu tượng của
+    /// app), như [`IconFinder::new`], nhưng không lấy biểu tượng khay (`Context=Status`).
+    pub fn for_menu() -> Self {
+        Self { skip_status: true, ..Self::new() }
     }
 
     /// Tìm biểu tượng của app (cho tab cửa sổ): biểu tượng chính app cài vào hicolor hoặc
@@ -156,7 +184,7 @@ impl IconFinder {
                 themes.push(t);
             }
         }
-        Self { dirs: HashMap::new(), themes }
+        Self { dirs: HashMap::new(), themes, skip_status: true }
     }
 
     /// Đường dẫn tới biểu tượng `name` hợp nhất với cỡ `want` (pixel).
@@ -185,7 +213,8 @@ impl IconFinder {
         }
         let (svg_file, png_file) = (format!("{name}.svg"), format!("{name}.png"));
         for root in roots {
-            let dirs = self.dirs.entry(root).or_insert_with_key(|root| image_dirs(root));
+            let skip_status = self.skip_status;
+            let dirs = self.dirs.entry(root).or_insert_with_key(|root| image_dirs(root, skip_status));
             let mut best: Option<((u32, u32), PathBuf)> = None;
             for dir in dirs.iter() {
                 for (file, svg) in [(&svg_file, true), (&png_file, false)] {
@@ -326,7 +355,7 @@ mod tests {
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#41c77c"/></svg>"##,
         )
         .unwrap();
-        let mut f = IconFinder { dirs: HashMap::new(), themes: vec![] };
+        let mut f = IconFinder::default();
         let red = f.load("do", Some(&dir), 32).unwrap();
         assert_eq!((red.w, red.h, &red.rgba[..4]), (2, 2, &[255, 0, 0, 255][..]));
         let sq = f.load("vuong", Some(&dir), 24).unwrap();
@@ -357,12 +386,43 @@ mod tests {
         }
         std::fs::write(dir.join("khong-khai-bao/chi-o-day.svg"), svg).unwrap();
         std::fs::write(dir.join("index.theme"), "[Icon Theme]\nName=Thu\nDirectories=apps/16,apps/32,apps/48\n").unwrap();
-        let mut f = IconFinder { dirs: HashMap::new(), themes: vec![] };
+        let mut f = IconFinder::default();
         assert_eq!(f.find("app", Some(&dir), 32), Some(dir.join("apps/32/app.svg")));
         assert_eq!(f.find("app", Some(&dir), 16), Some(dir.join("apps/16/app.svg")));
         assert_eq!(f.find("app.svg", Some(&dir), 16), Some(dir.join("apps/16/app.svg")), "Icon= có đuôi ảnh");
         assert_eq!(f.find("chi-o-day", Some(&dir), 16), None, "thư mục không khai báo trong index.theme");
         assert_eq!(f.find("../apps/16/app", Some(&dir), 16), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn app_icons_skip_tray_icons_with_the_same_name() {
+        // Như Papirus: `panel/file-manager.svg` (biểu tượng khay) trùng tên app `file-manager`, có
+        // hình thật trong hicolor.
+        let dir = std::env::temp_dir().join(format!("icons-status-test-{}", std::process::id()));
+        let (theme, hicolor) = (dir.join("Papirus"), dir.join("hicolor"));
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"##;
+        for d in [theme.join("22x22/panel"), theme.join("48x48/apps"), hicolor.join("scalable/apps")] {
+            std::fs::create_dir_all(&d).unwrap();
+        }
+        std::fs::write(theme.join("22x22/panel/file-manager.svg"), svg).unwrap();
+        std::fs::write(theme.join("48x48/apps/firefox.svg"), svg).unwrap();
+        std::fs::write(hicolor.join("scalable/apps/file-manager.svg"), svg).unwrap();
+        std::fs::write(
+            theme.join("index.theme"),
+            "[Icon Theme]\nName=Papirus\nDirectories=22x22/panel,48x48/apps\n\n\
+             [22x22/panel]\nContext=Status\nSize=22\nType=Fixed\n\n[48x48/apps]\nContext=Applications\nSize=48\n",
+        )
+        .unwrap();
+        let find = |f: &mut IconFinder, name: &str| {
+            [&theme, &hicolor].into_iter().find_map(|root| f.find(name, Some(root), 48))
+        };
+        let mut menu = IconFinder { skip_status: true, ..IconFinder::default() };
+        assert_eq!(find(&mut menu, "file-manager"), Some(hicolor.join("scalable/apps/file-manager.svg")));
+        assert_eq!(find(&mut menu, "firefox"), Some(theme.join("48x48/apps/firefox.svg")), "theme vẫn vẽ lại app");
+        let mut tray = IconFinder::default();
+        assert_eq!(find(&mut tray, "file-manager"), Some(theme.join("22x22/panel/file-manager.svg")), "khay vẫn dùng");
+        assert_eq!(status_dirs("[a]\nContext=Status\n[b]\nContext=Applications\n"), vec!["a"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
