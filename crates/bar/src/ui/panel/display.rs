@@ -143,10 +143,13 @@ fn output_section(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, y: f
             p.right(r, I_CHECK, 14.0, right, cy, ACCENT);
             right -= w + 10.0;
         }
-        // Tần số cao nhất ở độ phân giải này, và chế độ màn hình đề nghị.
+        // Tần số cao nhất ở độ phân giải này, kèm: chế độ màn hình đề nghị, hay lớn hơn tấm nền
+        // (màn hình tự thu nhỏ, không nét hơn).
         let mut note = display::rate_label(res.rates[0]);
         if res.preferred {
             note = format!("Recommended · {note}");
+        } else if res.scaled {
+            note = format!("Scaled by display · {note}");
         }
         p.right(r, &note, 11.0, right, cy, DIM);
         if !res.current && !waiting {

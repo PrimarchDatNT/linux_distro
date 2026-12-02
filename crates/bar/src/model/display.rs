@@ -20,6 +20,10 @@ pub struct Resolution {
     /// Màn hình đề nghị độ phân giải này.
     pub preferred: bool,
     pub current: bool,
+    /// Lớn hơn hẳn (từ 20%) độ phân giải màn hình đề nghị, thường là độ phân giải thật của tấm nền:
+    /// màn hình nhận rồi tự thu nhỏ, không nét hơn (TV 1080p nhận 4K). Chênh ít thì không tính: TV
+    /// "HD ready" đề nghị 720p mà tấm nền là 1366×768.
+    pub scaled: bool,
 }
 
 /// Các độ phân giải của `output`, lớn nhất trước. Nhiều quá thì chỉ giữ [`MAX_RESOLUTIONS`] dòng lớn
@@ -33,7 +37,19 @@ pub fn resolutions(output: &OutputInfo) -> Vec<Resolution> {
                 r.preferred |= m.preferred;
                 r.current |= m.current;
             }
-            None => list.push(Resolution { width: m.width, height: m.height, rates: vec![m.refresh_mhz], preferred: m.preferred, current: m.current }),
+            None => list.push(Resolution {
+                width: m.width,
+                height: m.height,
+                rates: vec![m.refresh_mhz],
+                preferred: m.preferred,
+                current: m.current,
+                scaled: false,
+            }),
+        }
+    }
+    if let Some(native) = output.modes.iter().find(|m| m.preferred).map(|m| (m.width, m.height)) {
+        for r in &mut list {
+            r.scaled = r.width as f64 >= native.0 as f64 * 1.2 || r.height as f64 >= native.1 as f64 * 1.2;
         }
     }
     for r in &mut list {
@@ -139,7 +155,16 @@ mod tests {
         assert_eq!((list[0].width, list[0].height), (3840, 2160), "lớn nhất trước");
         assert_eq!(list[0].rates, [30_000, 29_970]);
         let fhd = list.iter().find(|r| r.width == 1920).unwrap();
-        assert!(fhd.current && fhd.preferred);
+        assert!(fhd.current && fhd.preferred && !fhd.scaled);
+        assert!(list[0].scaled, "TV 1080p nhận 4K rồi tự thu nhỏ");
+        assert!(list.iter().filter(|r| r.width < 1920).all(|r| !r.scaled));
+        // TV 720p "HD ready": 1366×768 là tấm nền thật, 1080p thì TV tự thu nhỏ.
+        let mut hd = sample().remove(0);
+        hd.modes = [(1280, 720, true), (1366, 768, false), (1920, 1080, false)]
+            .map(|(width, height, preferred)| OutputMode { width, height, refresh_mhz: 60_000, preferred, current: false })
+            .to_vec();
+        let scaled: Vec<(i32, bool)> = resolutions(&hd).iter().map(|r| (r.width, r.scaled)).collect();
+        assert_eq!(scaled, [(1920, true), (1366, false), (1280, false)]);
         assert_eq!(fhd.rates, [60_000, 59_940, 50_000]);
         assert_eq!(current_rates(tv), [60_000, 59_940, 50_000]);
         assert!(is_current_rate(tv, 60_000) && !is_current_rate(tv, 59_940));

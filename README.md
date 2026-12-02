@@ -237,7 +237,8 @@ terminal. Tìm mờ dùng thư viện nucleo-matcher (cách chấm điểm của
   clipboard), xem hai mục bên dưới;
 - ô Display (ghi độ phân giải · tần số · tỉ lệ đang dùng): trang của nó chỉnh tỉ lệ (− / +), tần số
   quét và độ phân giải của từng màn hình ngay lúc đang chạy, như System Settings → Display của KDE
-  (xem "Đổi chế độ hiển thị" bên dưới);
+  (xem "Đổi chế độ hiển thị" bên dưới). Độ phân giải lớn hơn hẳn độ phân giải màn hình đề nghị ghi
+  "Scaled by display": màn hình nhận rồi tự thu nhỏ, không nét hơn (TV 1080p nhận 4K);
 - thanh trượt âm lượng (bấm biểu tượng loa để tắt tiếng) và độ sáng màn hình; tình trạng pin;
 - ô "đang phát" khi có trình phát nhạc mở: ảnh bìa, tên bài, ca sĩ · app, nút bài trước / phát-dừng /
   bài sau (trình phát nào thì xem mục Phím phát nhạc bên dưới);
