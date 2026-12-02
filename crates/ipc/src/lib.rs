@@ -182,6 +182,15 @@ pub enum Command {
         #[serde(default)]
         frames: u32,
     },
+    /// Hỏi các khung hình và lần app vẽ (commit) mới, cho `tre-perf`: compositor trả [`TraceReply`]
+    /// cho riêng người hỏi. Chỉ trả mục có số thứ tự lớn hơn `frame` / `commit` (0: mọi thứ còn nhớ),
+    /// mỗi lần một ít (xem [`Trace::more`]).
+    Trace {
+        #[serde(default)]
+        frame: u64,
+        #[serde(default)]
+        commit: u64,
+    },
     /// Hỏi danh sách màn hình và các chế độ của chúng (`tre --output`): compositor trả
     /// [`OutputsReply`] cho riêng người hỏi.
     Outputs,
@@ -255,6 +264,73 @@ pub struct ConfigureResult {
 
 fn default_stats_seconds() -> u32 {
     10
+}
+
+/// Trả lời [`Command::Trace`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TraceReply {
+    pub trace: Trace,
+}
+
+/// Khung hình và lần app vẽ theo thứ tự thời gian (`tre-perf` hỏi; cũng là định dạng tệp nó lưu).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Trace {
+    /// Giây từ lúc compositor chạy tới lúc trả lời. Mọi mốc `t` tính từ cùng gốc đó.
+    pub now: f64,
+    /// Tên màn hình; [`TraceFrame::output`] là chỉ số trong danh sách này.
+    pub outputs: Vec<String>,
+    /// Khung đã xong (đã hiện, không đưa lên, hoặc đưa lên quá 1 giây chưa hiện), theo số thứ tự.
+    pub frames: Vec<TraceFrame>,
+    pub commits: Vec<TraceCommit>,
+    /// Tên app của các cửa sổ có trong `commits` (cửa sổ đã đóng thì không còn).
+    pub windows: Vec<TraceWindow>,
+    /// Còn mục mới chưa gửi (mỗi lần trả lời có giới hạn): hỏi tiếp ngay.
+    #[serde(default)]
+    pub more: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TraceFrame {
+    pub seq: u64,
+    pub output: u8,
+    /// Lúc bắt đầu vẽ (giây, cùng gốc với [`Trace::now`]).
+    pub t: f64,
+    /// Chu kỳ làm mới của màn hình lúc đó (ms).
+    pub refresh_ms: f32,
+    /// CPU dựng cảnh và đưa khung lên (ms).
+    pub render_ms: f32,
+    /// Đưa lên màn hình (khung có thay đổi).
+    pub queued: bool,
+    #[serde(default)]
+    pub direct: bool,
+    #[serde(default)]
+    pub cursor_plane: bool,
+    pub elements: u32,
+    /// Từ lúc đưa lên tới lúc màn hình hiện (ms).
+    #[serde(default)]
+    pub latency_ms: Option<f32>,
+    /// Cách khung trước bao lâu khi đang vẽ liên tục (ms).
+    #[serde(default)]
+    pub interval_ms: Option<f32>,
+    /// Số nhịp lỡ trước khung này.
+    #[serde(default)]
+    pub missed: u32,
+}
+
+/// Một lần app commit (vẽ) cửa sổ `window`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TraceCommit {
+    pub seq: u64,
+    pub t: f64,
+    pub window: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TraceWindow {
+    pub id: u64,
+    pub app_id: String,
+    #[serde(default)]
+    pub pid: Option<u32>,
 }
 
 /// Trả lời [`Command::Stats`].
@@ -505,6 +581,18 @@ mod tests {
         assert_eq!(decode::<Command>(&encode(&l)), Some(l));
         let l = Command::Launch { command: "slack".into(), terminal: false, app_ids: vec!["slack".into(), "Slack".into()] };
         assert_eq!(decode::<Command>(&encode(&l)), Some(l));
+        assert_eq!(decode::<Command>("{\"cmd\":\"trace\"}"), Some(Command::Trace { frame: 0, commit: 0 }));
+        let trace = TraceReply {
+            trace: Trace {
+                now: 3.5,
+                outputs: vec!["HDMI-A-1".into()],
+                frames: vec![TraceFrame { seq: 9, t: 3.4, refresh_ms: 16.7, render_ms: 0.4, queued: true, latency_ms: Some(6.0), ..Default::default() }],
+                commits: vec![TraceCommit { seq: 4, t: 3.39, window: 7 }],
+                windows: vec![TraceWindow { id: 7, app_id: "slack".into(), pid: Some(42) }],
+                more: false,
+            },
+        };
+        assert_eq!(decode::<TraceReply>(&encode(&trace)), Some(trace));
         let st = Command::Stats { seconds: 1, frames: 20 };
         assert_eq!(decode::<Command>(&encode(&st)), Some(st));
         assert_eq!(decode::<Command>("{\"cmd\":\"stats\"}"), Some(Command::Stats { seconds: 10, frames: 0 }));

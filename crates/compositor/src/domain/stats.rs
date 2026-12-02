@@ -2,8 +2,10 @@
 //!
 //! Mỗi lần vẽ một màn hình chỉ ghi vài mốc thời gian (`Instant::now()` đọc qua vDSO, không có
 //! lời gọi hệ thống) vào một bộ đệm vòng cấp sẵn ~20 giây (`CAPACITY` khung): không cấp phát,
-//! không ghi file. Mỗi lần app commit chỉ tăng một bộ đếm. Khi hỏi (`tre --stats`, lệnh
-//! IPC `stats`) compositor mới tính phân vị, số nhịp lỡ, app nào vẽ nhiều, rồi trả qua socket IPC.
+//! không ghi file. Mỗi lần app commit tăng một bộ đếm và ghi mốc thời gian vào một bộ đệm vòng
+//! khác. Khi hỏi (`tre --stats`, lệnh IPC `stats`) compositor mới tính phân vị, số nhịp lỡ, app nào
+//! vẽ nhiều, rồi trả qua socket IPC. `tre-perf` hỏi lệnh `trace`: các khung và lần commit mới, nguyên
+//! dạng, mỗi lần một ít (không làm nghẽn vòng lặp chính khi trả lời).
 //!
 //! "Lỡ nhịp": khi compositor đang vẽ liên tục (bắt đầu vẽ trong vòng một chu kỳ sau lần hiện
 //! trước), hai khung liên tiếp cách nhau quá 1,5 chu kỳ làm mới. Lúc máy rảnh, khung cách xa là
@@ -19,6 +21,13 @@ use std::time::{Duration, Instant};
 
 /// Số khung nhớ được: ~20 giây ở 100 Hz.
 const CAPACITY: usize = 2048;
+/// Số lần app commit nhớ được (~30 giây khi vài app cùng vẽ liên tục).
+const COMMIT_CAPACITY: usize = 8192;
+/// Số khung / lần commit tối đa trong một lần trả lời lệnh `trace`.
+const TRACE_FRAMES: usize = 256;
+const TRACE_COMMITS: usize = 512;
+/// Khung đưa lên mà quá chừng này chưa hiện thì coi như xong (không chờ nữa).
+const PRESENT_WAIT: Duration = Duration::from_secs(1);
 /// Số lần giật nhớ được.
 const HITCHES: usize = 20;
 /// Ghi giật nặng vào log tối đa một lần mỗi chừng này.
@@ -37,6 +46,13 @@ struct Frame {
     elements: u32,
     latency: Option<Duration>,
     interval: Option<Duration>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CommitRec {
+    seq: u64,
+    at: Instant,
+    window: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -82,6 +98,9 @@ pub struct FrameStats {
     outputs: Vec<String>,
     hitches: VecDeque<HitchRec>,
     commits: HashMap<u64, u64>,
+    commit_log: Vec<CommitRec>,
+    commit_next: usize,
+    commit_seq: u64,
     last_log: Option<Instant>,
 }
 
@@ -101,6 +120,9 @@ impl FrameStats {
             outputs: Vec::new(),
             hitches: VecDeque::with_capacity(HITCHES),
             commits: HashMap::new(),
+            commit_log: Vec::with_capacity(COMMIT_CAPACITY),
+            commit_next: 0,
+            commit_seq: 0,
             last_log: None,
         }
     }
@@ -175,7 +197,59 @@ impl FrameStats {
 
     /// App (cửa sổ `id`) vừa commit.
     pub fn commit(&mut self, id: u64) {
+        self.commit_at(id, Instant::now());
+    }
+
+    fn commit_at(&mut self, id: u64, at: Instant) {
         *self.commits.entry(id).or_insert(0) += 1;
+        self.commit_seq += 1;
+        let rec = CommitRec { seq: self.commit_seq, at, window: id };
+        if self.commit_log.len() < COMMIT_CAPACITY {
+            self.commit_log.push(rec);
+        } else {
+            self.commit_log[self.commit_next] = rec;
+        }
+        self.commit_next = (self.commit_next + 1) % COMMIT_CAPACITY;
+    }
+
+    /// Khung và lần commit có số thứ tự lớn hơn `since_frame` / `since_commit` (lệnh `trace`), cũ
+    /// trước, mỗi lần tối đa [`TRACE_FRAMES`] / [`TRACE_COMMITS`]. Khung dừng ở khung đầu tiên chưa
+    /// xong (đưa lên, chưa hiện, chưa quá [`PRESENT_WAIT`]): mọi khung đã gửi không đổi nữa, người
+    /// hỏi lần sau chỉ cần đưa số thứ tự lớn nhất đã nhận.
+    pub fn trace(&self, now: Instant, since_frame: u64, since_commit: u64, app: impl Fn(u64) -> Option<(String, Option<u32>)>) -> ipc::Trace {
+        let secs = |at: Instant| at.saturating_duration_since(self.started).as_secs_f64();
+        let mut fresh: Vec<&Frame> = self.frames.iter().filter(|f| f.seq > since_frame).collect();
+        fresh.sort_by_key(|f| f.seq);
+        let done = |f: &Frame| !f.queued || f.latency.is_some() || now.saturating_duration_since(f.at) > PRESENT_WAIT;
+        let settled = fresh.iter().take_while(|f| done(f)).count();
+        let frames: Vec<ipc::TraceFrame> = fresh[..settled]
+            .iter()
+            .take(TRACE_FRAMES)
+            .map(|f| ipc::TraceFrame {
+                seq: f.seq,
+                output: f.output,
+                t: secs(f.at),
+                refresh_ms: ms(f.refresh),
+                render_ms: ms(f.render),
+                queued: f.queued,
+                direct: f.direct,
+                cursor_plane: f.cursor_plane,
+                elements: f.elements,
+                latency_ms: f.latency.map(ms),
+                interval_ms: f.interval.map(ms),
+                missed: f.interval.map_or(0, |iv| missed_vblanks(iv, f.refresh)),
+            })
+            .collect();
+        let mut new_commits: Vec<&CommitRec> = self.commit_log.iter().filter(|c| c.seq > since_commit).collect();
+        new_commits.sort_by_key(|c| c.seq);
+        let more = settled > TRACE_FRAMES || new_commits.len() > TRACE_COMMITS;
+        let commits: Vec<ipc::TraceCommit> =
+            new_commits.iter().take(TRACE_COMMITS).map(|c| ipc::TraceCommit { seq: c.seq, t: secs(c.at), window: c.window }).collect();
+        let mut ids: Vec<u64> = commits.iter().map(|c| c.window).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let windows = ids.into_iter().filter_map(|id| app(id).map(|(app_id, pid)| ipc::TraceWindow { id, app_id, pid })).collect();
+        ipc::Trace { now: secs(now), outputs: self.outputs.clone(), frames, commits, windows, more }
     }
 
     /// Cửa sổ đã đóng.
@@ -366,6 +440,47 @@ mod tests {
         let r = st.report(t0 + Duration::from_secs(1), 10, 0, |id| Some((format!("app{id}"), Some(100))));
         assert_eq!(r.commits.len(), 1);
         assert_eq!((r.commits[0].app_id.as_str(), r.commits[0].commits), ("app7", 30));
+    }
+
+    #[test]
+    fn trace_sends_settled_frames_and_commits_in_chunks() {
+        let t0 = Instant::now();
+        let mut st = FrameStats::new(t0);
+        let mut vblank = None;
+        for i in 0..300u64 {
+            let p = frame(&mut st, t0, i * 10 + 6, 1, true, vblank).unwrap();
+            let now = t0 + Duration::from_millis((i + 1) * 10);
+            st.presented(p, now, vblank);
+            vblank = Some(now);
+            st.commit_at(7, t0 + Duration::from_millis(i * 10 + 2));
+        }
+        // Khung cuối đã đưa lên, chưa hiện: chưa gửi.
+        let pending = frame(&mut st, t0, 3006, 1, true, vblank).unwrap();
+        let now = t0 + Duration::from_millis(3008);
+        let name = |id: u64| (id == 7).then(|| ("slack".to_string(), Some(42)));
+        let a = st.trace(now, 0, 0, name);
+        assert_eq!(a.outputs, ["HDMI-A-1"]);
+        assert_eq!(a.frames.len(), TRACE_FRAMES);
+        assert!(a.more, "còn khung chưa gửi");
+        assert_eq!(a.frames[0].seq, 1);
+        assert!((a.frames[1].t - 0.016).abs() < 1e-6 && a.frames[1].latency_ms.is_some());
+        assert_eq!(a.commits.len(), 300);
+        assert_eq!(a.windows, [ipc::TraceWindow { id: 7, app_id: "slack".into(), pid: Some(42) }]);
+        let b = st.trace(now, a.frames.last().unwrap().seq, a.commits.last().unwrap().seq, name);
+        assert_eq!(b.frames.len(), 300 - TRACE_FRAMES, "dừng trước khung chưa hiện");
+        assert!(b.commits.is_empty() && b.windows.is_empty() && !b.more);
+        assert!((b.now - 3.008).abs() < 1e-6);
+        // Hiện trễ một nhịp: gửi kèm số nhịp lỡ.
+        st.presented(pending, t0 + Duration::from_millis(3020), vblank);
+        let c = st.trace(now, b.frames.last().unwrap().seq, 300, name);
+        assert_eq!((c.frames.len(), c.frames[0].missed), (1, 1));
+        // Vòng commit đầy thì chỉ còn các lần mới nhất.
+        for i in 0..COMMIT_CAPACITY as u64 + 10 {
+            st.commit_at(8, t0 + Duration::from_micros(i));
+        }
+        let d = st.trace(now, u64::MAX, 0, |_| None);
+        assert_eq!(d.commits[0].seq, 300 + 11);
+        assert!(d.more && d.frames.is_empty());
     }
 
     /// Chi phí ghi mỗi khung (đo bằng `cargo test --release -p compositor -- --ignored overhead --nocapture`).

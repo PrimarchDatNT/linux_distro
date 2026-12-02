@@ -1,0 +1,20 @@
+[package]
+name = "perf"
+description = "Theo dõi hiệu năng khung hình của TRE (tre-perf): biểu đồ khoảng cách giữa các khung, lỡ nhịp, CPU dựng cảnh, app nào vẽ lúc nào."
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+# Lệnh `trace` và kiểu dữ liệu của nó (cũng là định dạng tệp lưu ra).
+ipc.workspace = true
+textrender.workspace = true
+# Thư mục lưu tệp (~/.local/state/tre/perf).
+platform.workspace = true
+# Bảng màu, vẽ chữ và hình, nạp font, biểu tượng (dùng chung với thanh bar và màn khoá).
+ui-kit = { workspace = true, features = ["wayland"] }
+# Tên tệp lưu theo giờ.
+chrono.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# "xkbcommon": phím tắt (Space, Ctrl+S).
+smithay-client-toolkit.workspace = true

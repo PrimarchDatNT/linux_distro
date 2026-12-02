@@ -3,7 +3,7 @@
 # Sau khi cài: đăng xuất, chọn phiên "TRE" ở màn hình đăng nhập.
 
 pkgname=tre-desktop
-pkgver=0.25.0
+pkgver=0.26.0
 pkgrel=1
 pkgdesc="TRE: desktop viết bằng Rust, compositor Wayland tự viết, ba desktop, thanh bar, màn khoá, màn hình đăng nhập"
 arch=('x86_64' 'aarch64')
@@ -63,7 +63,7 @@ _root() { cd "$startdir/../.."; }
 build() {
   _root
   export CARGO_TARGET_DIR="$srcdir/target"
-  cargo build --release --locked -p compositor -p bar -p lock -p greeter
+  cargo build --release --locked -p compositor -p bar -p lock -p greeter -p perf
 }
 
 check() {
@@ -79,6 +79,8 @@ package() {
   install -Dm755 "$srcdir/target/release/compositor" "$pkgdir/usr/bin/tre"
   install -Dm755 "$srcdir/target/release/bar" "$pkgdir/usr/bin/tre-bar"
   install -Dm755 "$srcdir/target/release/lock" "$pkgdir/usr/bin/tre-lock"
+  install -Dm755 "$srcdir/target/release/perf" "$pkgdir/usr/bin/tre-perf"
+  install -Dm644 packaging/tre-perf.desktop "$pkgdir/usr/share/applications/tre-perf.desktop"
   install -Dm644 packaging/tre-lock.pam "$pkgdir/etc/pam.d/tre-lock"
   # Màn hình đăng nhập cho greetd (README, mục Màn hình đăng nhập): bật bằng tre-greeter-setup.
   install -Dm755 "$srcdir/target/release/greeter" "$pkgdir/usr/bin/tre-greeter"

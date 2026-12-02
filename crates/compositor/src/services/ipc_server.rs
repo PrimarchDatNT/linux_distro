@@ -84,6 +84,7 @@ impl Comp {
                             match ipc::decode::<Command>(&line) {
                                 // Hỏi số liệu: trả riêng cho người hỏi, không vẽ lại (khỏi làm lệch số liệu).
                                 Some(Command::Stats { seconds, frames }) => data.state.reply_stats(id, seconds, frames),
+                                Some(Command::Trace { frame, commit }) => data.state.reply_trace(id, frame, commit),
                                 // Màn hình: trả lời riêng người hỏi (`tre --output`, state::displays).
                                 Some(Command::Outputs) => {
                                     let outputs = data.state.outputs_info();
@@ -134,6 +135,17 @@ impl Comp {
         };
         let stats = self.stats.report(std::time::Instant::now(), seconds, frames.min(2048), app);
         self.reply(id, ipc::encode(&ipc::StatsReply { stats }));
+    }
+
+    /// Trả khung hình và lần app vẽ mới cho client `id` (lệnh `trace` của `tre-perf`).
+    fn reply_trace(&mut self, id: u64, since_frame: u64, since_commit: u64) {
+        let app = |win: u64| {
+            let toplevel = self.desks.window(win)?.toplevel()?.clone();
+            let pid = client_pid(toplevel.wl_surface(), &self.display_handle);
+            Some((toplevel_app_id(&toplevel), pid))
+        };
+        let trace = self.stats.trace(std::time::Instant::now(), since_frame, since_commit, app);
+        self.reply(id, ipc::encode(&ipc::TraceReply { trace }));
     }
 
     /// Gửi tin trả lời (một dòng đã mã hoá) cho riêng client `id`. Socket đang ở chế độ không chặn: đổi sang chặn (tối đa
@@ -234,7 +246,7 @@ impl Comp {
                 return;
             }
             // Trả lời ngay ở chỗ đọc lệnh (cần biết ai hỏi), xem `reply_stats`, `reply`.
-            Command::Stats { .. } | Command::Outputs | Command::ConfigureOutput { .. } | Command::ConfirmOutput | Command::RevertOutput => {}
+            Command::Stats { .. } | Command::Trace { .. } | Command::Outputs | Command::ConfigureOutput { .. } | Command::ConfirmOutput | Command::RevertOutput => {}
             Command::Launch { command, terminal, app_ids } => {
                 if terminal {
                     crate::input::actions::spawn_terminal_with(&mut *self.launcher, self.config.terminal.as_deref(), &["-e", "sh", "-c", &command]);

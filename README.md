@@ -53,6 +53,9 @@ crates/
                tự vẽ bằng ui-kit. Không dùng `ipc`: chạy được trên mọi compositor có ext-session-lock.
   greeter/     Màn hình đăng nhập (`tre-greeter`) cho greetd: client layer-shell trong `tre --greeter`,
                đăng nhập qua giao thức IPC của greetd, tự vẽ bằng ui-kit giống màn khoá.
+  perf/        Theo dõi hiệu năng khung hình (`tre-perf`): cửa sổ xdg-shell tự vẽ bằng ui-kit, hỏi
+               compositor qua IPC (lệnh `trace`). `model` (dữ liệu, gộp theo cột, có test), `draw`
+               (vẽ, mọi hệ điều hành, `--preview` ra PNG), `poll` (luồng hỏi), `app/` (phần sctk).
   font-lab/    Công cụ xuất ảnh so sánh các kiểu render với tiếng Việt.
 ```
 
@@ -179,6 +182,28 @@ tre --stats --json       # dữ liệu thô
 
 Thấy giật thì chạy ngay: số liệu của lúc giật vẫn còn. Giật nặng (lỡ từ 2 nhịp khi đang vẽ liên tục)
 còn được ghi một dòng vào session.log (tối đa một dòng mỗi 5 giây).
+
+**TRE Performance** (`tre-perf`, trong menu ứng dụng): xem số liệu đó dạng biểu đồ, theo thời gian thật.
+
+- *Frame interval*: mỗi khung là một cột phủ đúng khoảng thời gian từ khung trước tới nó, cao bằng
+  khoảng cách đó; xanh là đúng nhịp, đỏ là lỡ nhịp (khối đỏ rộng, cao gấp đôi), vạch xám thấp là khung
+  vẽ sau lúc rảnh (máy chỉ vẽ khi có thay đổi, không tính là giật). Vạch ngang ở 1 và 2 chu kỳ màn hình.
+- *Render and present*: CPU dựng cảnh (cột xanh dương) và từ lúc đưa khung lên tới lúc màn hình hiện
+  (chấm vàng). *Frames per second*: số khung mỗi giây.
+- *Apps drawing*: mỗi app (cửa sổ) một dòng, mỗi lần app vẽ (commit) một vạch, thẳng hàng với biểu đồ
+  phía trên: nhìn là biết lần giật nào trùng với lúc app nào vẽ. Bên phải là số lần vẽ mỗi giây.
+- Rê chuột lên biểu đồ: dòng dưới cùng hiện chi tiết khung gần nhất (lúc nào, cách khung trước, lỡ mấy
+  nhịp, CPU, lúc hiện, số phần tử, con trỏ phần cứng / direct scanout, app nào vẽ ngay trước nó).
+- Chọn màn hình (nút tên màn hình), khoảng 10 / 30 giây (hoặc phím `1` / `3`), `Space` tạm dừng để soi
+  một lần giật, `Ctrl+S` / Save lưu 60 giây gần nhất ra `~/.local/state/tre/perf/trace-<giờ>.json`.
+- `tre-perf --record giat.png` (hoặc `.json`): không mở cửa sổ, lấy ~30 giây gần nhất của phiên đang
+  chạy rồi vẽ ra ảnh / lưu tệp, tiện gửi kèm khi báo lỗi.
+
+Cửa sổ chỉ vẽ lại khi có dữ liệu mới (4 lần mỗi giây) hay khi rê chuột, và chờ compositor hiện xong ảnh
+trước mới vẽ tiếp (bị che, ở desktop khác hay đang tạm dừng thì không vẽ), nên gần như không làm lệch
+số liệu đang đo; chính nó cũng hiện trong danh sách app vẽ (`tre-perf`). Compositor trả lệnh `trace`
+mỗi lần tối đa 256 khung và 512 lần commit (app hỏi tiếp nếu còn), để lúc mở app vòng lặp của
+compositor không phải ghi một khối dữ liệu lớn.
 
 Log của phiên nằm ở `~/.local/state/tre/session.log` (lần trước: `session.log.old`).
 Tự khởi động app (mở sau khi thanh bar vẽ khung đầu tiên, hoặc sau 10 giây nếu thanh bar chưa lên: vừa

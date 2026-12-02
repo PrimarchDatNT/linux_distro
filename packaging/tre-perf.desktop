@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=TRE Performance
+GenericName=Frame timing monitor
+Comment=Frame intervals, missed vblanks, render time and which app drew when
+Exec=tre-perf
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Monitor;
+Keywords=fps;frame;stutter;jank;vblank;performance;
+OnlyShowIn=TRE;
+StartupWMClass=tre-perf
