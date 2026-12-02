@@ -349,6 +349,14 @@ Display của Plasma thì cắm vào phiên này cũng ra như vậy: compositor
 KWin và đọc `~/.config/kwinoutputconfig.json`. `mode` hay `scale` đặt trong file cấu hình ở trên vẫn
 được ưu tiên. Rút màn hình thì thanh bar chuyển sang màn hình còn lại, hoặc chờ màn hình cắm vào sau.
 
+**TV cắt mép hình (overscan).** Nhiều TV phóng to hình vào từ HDMI vài phần trăm khi nhận chế độ video
+chuẩn (720p, 1080p): mất một phần thanh bar, mép cửa sổ. TV nào ghi trong EDID là luôn hiện đủ chế
+độ kiểu máy tính (như 1366×768) mà có thể cắt chế độ video, thì compositor dùng chế độ máy tính cùng
+khuôn hình đó, thường cũng là độ phân giải thật của tấm nền (TV "HD ready" 32" đề nghị 720p nhưng
+tấm nền 1366×768): hình vừa khít, chữ nét hơn. session.log ghi "TV không cắt mép". Chỉ áp dụng khi
+chưa đặt `mode` trong cấu hình và KDE chưa lưu chế độ cho TV đó. Vẫn bị cắt thì tắt trong menu hình
+ảnh của TV (Panasonic: "16:9 Overscan" → Off; hãng khác: "Just Scan", "Screen Fit", "Full Pixel").
+
 **Màn hình tỉ lệ cao (HiDPI).** Lúc cắm màn hình, compositor tính mật độ điểm ảnh từ cỡ (mm) và độ
 phân giải rồi chọn tỉ lệ theo bậc 0,25 (ví dụ laptop 14" 2880×1800 → 1,75; 13,3" Full HD → 1,25;
 màn 27" 2K → 1). Tỉ lệ đã chọn ghi trong session.log; chưa vừa mắt thì chỉnh bằng phím

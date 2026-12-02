@@ -9,3 +9,4 @@ pub mod kde_outputs;
 pub mod night_light;
 pub mod shot;
 pub mod stats;
+pub mod tv;

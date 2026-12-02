@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 //! Cắm, rút màn hình: dò các cổng của GPU, dựng màn hình mới (chọn chế độ hiển thị theo cấu hình,
-//! đoán tỉ lệ), bỏ màn hình đã rút.
+//! như KDE, hay để TV không cắt mép; đoán tỉ lệ), bỏ màn hình đã rút.
 
 use std::time::Duration;
 
@@ -15,11 +15,10 @@ use smithay_drm_extras::drm_scanner::DrmScanEvent;
 use super::frames::Screen;
 use super::udev_of;
 use crate::domain::config::{ModeChoice, ModeInfo, guess_scale, pick_mode};
-use crate::domain::kde_outputs;
+use crate::domain::{kde_outputs, tv};
 use crate::render::elements::OutputElement;
 use crate::state::Comp;
 
-/// Dò lại các cổng màn hình: dựng màn hình mới cắm vào, bỏ màn hình đã rút.
 /// Dò lại các cổng màn hình: dựng màn hình mới cắm vào, bỏ màn hình đã rút.
 pub fn scan_connectors(state: &mut Comp) {
     let Some(udev) = udev_of(&mut state.backend) else { return };
@@ -55,16 +54,24 @@ fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc:
         .collect();
     eprintln!("Màn hình {name} có các chế độ (* là chế độ màn hình đề nghị): {}", mode_list(&infos));
     // Chế độ: tự đặt trong cấu hình, không có thì như KDE đã lưu cho màn hình này (theo EDID), không
-    // có nữa thì độ phân giải màn hình đề nghị ở tần số cao nhất.
-    let kde = udev_of(&mut state.backend)
-        .and_then(|u| read_edid(u.manager.device(), connector.handle()))
-        .and_then(|edid| kde_outputs::load_for(&edid, &name));
+    // có nữa thì chế độ TV không cắt mép (domain::tv), không có nữa thì độ phân giải màn hình đề nghị
+    // ở tần số cao nhất.
+    let edid = udev_of(&mut state.backend).and_then(|u| read_edid(u.manager.device(), connector.handle()));
+    let kde = edid.as_ref().and_then(|edid| kde_outputs::load_for(edid, &name));
+    let tv = edid.as_deref().and_then(tv::video_capability);
+    if let Some(cap) = tv {
+        eprintln!("Màn hình {name} (TV): chế độ IT {:?}, chế độ CE {:?}", cap.it, cap.ce);
+    }
+    let exact = |m: &ModeInfo| ModeChoice::Exact { width: m.width, height: m.height, refresh_hz: Some(m.refresh as f64 / 1000.0) };
     let (choice, source) = match (state.config.configured_mode(&name), kde.as_ref().and_then(|k| k.mode)) {
         (Some(c), _) => (c, "cấu hình"),
         (None, Some((width, height, refresh))) => {
             (ModeChoice::Exact { width, height, refresh_hz: Some(refresh as f64 / 1000.0) }, "như KDE")
         }
-        (None, None) => (ModeChoice::Auto, "tự chọn"),
+        (None, None) => match tv.and_then(|cap| tv::underscanned_mode(&infos, cap)) {
+            Some(i) => (exact(&infos[i]), "TV không cắt mép"),
+            None => (ModeChoice::Auto, "tự chọn"),
+        },
     };
     let picked = pick_mode(&infos, choice).or_else(|| {
         eprintln!("Màn hình {name} không có chế độ {choice:?} ({source}), dùng chế độ tự chọn.");
