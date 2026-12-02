@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Khoá màn hình (giao thức ext-session-lock) và tự khoá khi không dùng máy.
 //!
-//! - Chương trình khoá (`linux-distro-lock`, hoặc swaylock…) xin khoá. Compositor thôi vẽ cửa sổ
+//! - Chương trình khoá (`tre-lock`, hoặc swaylock…) xin khoá. Compositor thôi vẽ cửa sổ
 //!   và thanh bar, chỉ vẽ bề mặt của chương trình khoá, chỉ gửi phím/chuột cho nó, và chỉ báo
 //!   "đã khoá" sau khi mọi màn hình đã thật sự hiện một khung hình che kín.
 //! - Chương trình khoá tự kiểm tra mật khẩu rồi xin mở khoá. Chỉ đúng chương trình đang giữ khoá
@@ -29,7 +29,7 @@ use crate::state::surface::root_surface;
 pub enum LockCommand {
     /// Lệnh trong cấu hình (`lock-command`), chạy qua `sh -c`.
     Shell(String),
-    /// linux-distro-lock của distro.
+    /// tre-lock của distro.
     Program(PathBuf),
 }
 
@@ -163,7 +163,7 @@ impl Lock {
             Some(LockCommand::Shell(cmd)) => Some(crate::ports::shell(cmd)),
             Some(LockCommand::Program(path)) => Some(Command::new(path)),
             None => {
-                eprintln!("Không tìm thấy linux-distro-lock (hoặc lock-command trong cấu hình): không khoá được.");
+                eprintln!("Không tìm thấy tre-lock (hoặc lock-command trong cấu hình): không khoá được.");
                 None
             }
         }
@@ -298,10 +298,10 @@ mod tests {
 
     #[test]
     fn locker_is_not_started_twice_in_a_row() {
-        let mut lock = Lock::new(Some(LockCommand::Program("/usr/bin/linux-distro-lock".into())));
+        let mut lock = Lock::new(Some(LockCommand::Program("/usr/bin/tre-lock".into())));
         let t0 = Instant::now();
         let cmd = lock.locker_command(t0).expect("lần đầu mở");
-        assert_eq!(Spawned::of(&cmd).program, "/usr/bin/linux-distro-lock");
+        assert_eq!(Spawned::of(&cmd).program, "/usr/bin/tre-lock");
         assert!(lock.locker_command(t0 + Duration::from_millis(500)).is_none(), "bấm lại ngay: bỏ qua");
         assert!(lock.locker_command(t0 + Duration::from_secs(3)).is_some(), "sau 2 giây thì mở lại được");
         let mut shell = Lock::new(Some(LockCommand::Shell("swaylock -f".into())));

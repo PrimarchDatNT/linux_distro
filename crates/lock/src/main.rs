@@ -1,4 +1,4 @@
-//! Màn hình khoá của distro (`linux-distro-lock`).
+//! Màn hình khoá của distro (`tre-lock`).
 //!
 //! Chạy được trên mọi compositor có giao thức ext-session-lock (compositor của distro, sway,
 //! Hyprland, niri…). Kiểm tra mật khẩu qua PAM, tự vẽ bằng CPU với `textrender`, đúng tỉ lệ của

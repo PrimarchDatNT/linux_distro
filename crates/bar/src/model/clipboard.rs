@@ -27,7 +27,7 @@ pub const URI_LIST: &str = "text/uri-list";
 /// Trình quản lý mật khẩu đánh dấu nội dung bí mật bằng kiểu này (quy ước của KDE).
 pub const PASSWORD_HINT: &str = "x-kde-passwordManagerHint";
 /// Dấu của chính bar trên nội dung nó đặt vào clipboard.
-pub const OWN_MARK: &str = "application/x-linux-distro-clipboard";
+pub const OWN_MARK: &str = "application/x-tre-clipboard";
 
 /// Nội dung một mục.
 #[derive(Clone, Debug, PartialEq)]

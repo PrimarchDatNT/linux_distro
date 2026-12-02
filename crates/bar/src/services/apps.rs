@@ -1,5 +1,5 @@
 //! Đọc danh sách ứng dụng của máy (`~/.local/share/applications`, `/usr/share/applications`…) và số
-//! lần mở từng app (`~/.local/state/linux-distro/launcher-counts`).
+//! lần mở từng app (`~/.local/state/tre/launcher-counts`).
 
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 

@@ -1,6 +1,8 @@
-# linux_distro
+# TRE
 
-Distro nhẹ dựa trên CachyOS, phần riêng là giao diện: một thanh bar và ba desktop.
+Distro nhẹ dựa trên CachyOS, phần riêng là giao diện: một thanh bar và ba desktop. Tên đọc là "tre"
+như cây tre; "tre" cũng là "ba" trong tiếng Ý, Thuỵ Điển (ba desktop), và chữ R là Rust, ngôn ngữ viết
+toàn bộ desktop.
 
 - **Desktop 1**: mọi cửa sổ toàn màn hình, chuyển qua lại bằng tab trên thanh bar.
 - **Desktop 2**: một vùng cố định tự chia ô cho cửa sổ mới, kéo khe giữa hai ô để chỉnh tỉ lệ.
@@ -26,7 +28,7 @@ crates/
                theo pixel logic, nạp font, biểu tượng, bo góc, vùng bấm, ghi PNG; tính năng `wayland`
                thêm phần smithay-client-toolkit chung cho thanh bar và màn khoá.
   ipc/         Giao thức compositor ↔ bar: mỗi dòng một tin JSON qua Unix socket; tìm socket của phiên.
-  compositor/  Compositor Wayland tự viết trên Smithay 0.7 (`linux-distro`). Chỉ chạy trên Linux.
+  compositor/  Compositor Wayland tự viết trên Smithay 0.7 (`tre`). Chỉ chạy trên Linux.
     domain/      luật thuần và dữ liệu: cấu hình, app tự khởi động, terminal, số liệu khung hình,
                  ảnh chụp, thiết lập chữ của KDE (mọi hệ điều hành, có test)
     ui/          vẽ thanh tiêu đề bằng CPU
@@ -40,14 +42,14 @@ crates/
                  và `winit` (chạy lồng), đều cài trait `Backend`
     services/    chương trình con (`Children`), IPC cho thanh bar, D-Bus chụp màn hình cho Spectacle
     app/         dựng tất cả lại: tham số dòng lệnh, chương trình của phiên, `--stats`
-  bar/         Thanh bar (`linux-distro-bar`): client layer-shell, tự vẽ bằng CPU.
+  bar/         Thanh bar (`tre-bar`): client layer-shell, tự vẽ bằng CPU.
     model/       dữ liệu và luật thuần: trạng thái máy, khay, trình phát nhạc, app, lịch, thiết bị
     ui/          vẽ và vùng bấm: thanh bar, trung tâm điều khiển, menu ứng dụng, bảng mức
     services/    luồng chạy nền: trạng thái máy (trait `SystemBackend`: máy thật / chế độ thử), khay
                  và trình phát nhạc (D-Bus), thiết bị cắm vào (udev), file .desktop, biểu tượng
     link.rs      nói chuyện với compositor (trait `CompositorLink`, bản thật qua socket IPC)
     app/         `Bar`: nối tất cả trên Wayland; xử lý bấm, phím; `wayland.rs` là phần sctk
-  lock/        Màn hình khoá (`linux-distro-lock`): client ext-session-lock, kiểm tra mật khẩu qua PAM,
+  lock/        Màn hình khoá (`tre-lock`): client ext-session-lock, kiểm tra mật khẩu qua PAM,
                tự vẽ bằng ui-kit. Không dùng `ipc`: chạy được trên mọi compositor có ext-session-lock.
   font-lab/    Công cụ xuất ảnh so sánh các kiểu render với tiếng Việt.
 ```
@@ -66,15 +68,15 @@ Chiều phụ thuộc giữa các tầng (tầng trên chỉ dùng tầng dướ
 
 ## Cài lên CachyOS / Arch để thử
 
-Cài xong, màn hình đăng nhập có thêm phiên **linux-distro**. Hệ thống đang có giữ nguyên, muốn quay
+Cài xong, màn hình đăng nhập có thêm phiên **TRE**. Hệ thống đang có giữ nguyên, muốn quay
 lại thì đăng xuất và chọn phiên cũ.
 
 **Cách 1: gói dựng sẵn.** Mỗi lần đẩy lên `main`, GitHub Actions dựng gói x86_64 trên một máy Arch
-sạch. Vào tab Actions của repo, mở lần chạy mới nhất, tải `linux-distro-desktop-x86_64` ở mục
-Artifacts (hoặc `gh run download -n linux-distro-desktop-x86_64`), giải nén rồi:
+sạch. Vào tab Actions của repo, mở lần chạy mới nhất, tải `tre-desktop-x86_64` ở mục
+Artifacts (hoặc `gh run download -n tre-desktop-x86_64`), giải nén rồi:
 
 ```sh
-sudo pacman -U linux-distro-desktop-*.pkg.tar.zst
+sudo pacman -U tre-desktop-*.pkg.tar.zst
 ```
 
 **Cách 2: tự dựng trên máy.**
@@ -85,19 +87,24 @@ cd linux_distro/packaging/arch
 makepkg -si
 ```
 
+**Máy đang cài bản cũ tên `linux-distro-desktop` (trước 0.21.0):** gói mới thay gói cũ (pacman hỏi gỡ
+gói cũ, chọn `y`). Lần đầu vào phiên TRE, `~/.config/linux-distro` và `~/.local/state/linux-distro`
+(autostart, cấu hình, lịch sử clipboard, Night Light) tự chuyển sang `~/.config/tre`,
+`~/.local/state/tre`. Biến môi trường `LINUX_DISTRO_*` đổi thành `TRE_*`.
+
 Nên cài thêm: `mako` (hiện thông báo; thiếu nó app như Slack treo 25 giây mỗi lần thông báo), `foot` (terminal), `xwayland-satellite` (app X11), `fcitx5 fcitx5-unikey` hoặc
 `fcitx5-bamboo` (gõ tiếng Việt), `adwaita-cursors` (con trỏ).
 
-**Thử an toàn trước:** đang ở desktop hiện tại (KDE…), mở terminal và chạy `linux-distro`. Compositor
+**Thử an toàn trước:** đang ở desktop hiện tại (KDE…), mở terminal và chạy `tre`. Compositor
 chạy lồng trong một cửa sổ (phím chính là Alt), không đụng gì tới hệ thống. Ổn rồi mới đăng xuất
-và chọn phiên linux-distro. Cũng có thể thử phiên thật từ TTY: `Ctrl+Alt+F3`, đăng nhập, gõ
-`linux-distro-session`.
+và chọn phiên TRE. Cũng có thể thử phiên thật từ TTY: `Ctrl+Alt+F3`, đăng nhập, gõ
+`tre-session`.
 
-**Thử khoá màn hình an toàn:** chạy `linux-distro-lock --check` trong terminal, gõ mật khẩu. Ra
+**Thử khoá màn hình an toàn:** chạy `tre-lock --check` trong terminal, gõ mật khẩu. Ra
 "Correct password" thì màn khoá chắc chắn mở được. Sau đó thử khoá trong bản chạy lồng (`Alt+L`): có
 kẹt thì chỉ cần đóng cửa sổ đó.
 
-**Máy có ananicy-cpp (CachyOS):** gói cài thêm `/etc/ananicy.d/linux-distro.rules`. Màn hình đăng
+**Máy có ananicy-cpp (CachyOS):** gói cài thêm `/etc/ananicy.d/tre.rules`. Màn hình đăng
 nhập bị ananicy xếp loại "Launcher" (nice 16) và compositor do nó mở thừa kế nice 16: máy hơi bận là
 compositor lỡ nhịp vẽ. Luật đưa compositor, xwayland-satellite, màn khoá, fcitx5 về loại LowLatency_RT
 (nice -12, như kwin_wayland, sway, niri); compositor tự đặt nice 0 cho app nó mở. Cài xong chạy
@@ -134,27 +141,27 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 khung tốn ~90 ns, không ghi file) và đếm số lần mỗi app vẽ; chỉ tính khi hỏi:
 
 ```sh
-linux-distro --stats              # 10 giây gần nhất: khung/giây, lỡ nhịp, thời gian dựng cảnh, độ trễ,
+tre --stats              # 10 giây gần nhất: khung/giây, lỡ nhịp, thời gian dựng cảnh, độ trễ,
                                   # direct scanout, con trỏ phần cứng, app vẽ nhiều nhất, các lần giật
-linux-distro --stats --watch      # cập nhật mỗi giây (số liệu của giây vừa qua)
-linux-distro --stats --frames 50  # kèm 50 khung gần nhất
-linux-distro --stats --json       # dữ liệu thô
+tre --stats --watch      # cập nhật mỗi giây (số liệu của giây vừa qua)
+tre --stats --frames 50  # kèm 50 khung gần nhất
+tre --stats --json       # dữ liệu thô
 ```
 
 Thấy giật thì chạy ngay: số liệu của lúc giật vẫn còn. Giật nặng (lỡ từ 2 nhịp khi đang vẽ liên tục)
 còn được ghi một dòng vào session.log (tối đa một dòng mỗi 5 giây).
 
-Log của phiên nằm ở `~/.local/state/linux-distro/session.log` (lần trước: `session.log.old`).
+Log của phiên nằm ở `~/.local/state/tre/session.log` (lần trước: `session.log.old`).
 Tự khởi động app:
 - Theo chuẩn freedesktop: các mục trong `~/.config/autostart` và `/etc/xdg/autostart`, như khay cập
   nhật của CachyOS hay KDE Connect. Mục dành riêng cho desktop khác (`OnlyShowIn=KDE`…) thì bỏ qua;
   tắt một mục bằng file cùng tên có `Hidden=true` trong `~/.config/autostart`.
 - Trình hiện thông báo `mako`, nếu máy có: cùng màu với thanh bar (cấu hình kèm theo ở
-  `/usr/share/linux-distro/mako.conf`; có `~/.config/mako/config` thì dùng file đó). Bấm thông báo để
+  `/usr/share/tre/mako.conf`; có `~/.config/mako/config` thì dùng file đó). Bấm thông báo để
   mở đúng chỗ trong app, bấm phải để ẩn.
 - Bộ gõ `fcitx5` luôn được mở nếu máy có cài. Nếu phiên khác của bạn (Plasma ở VT khác) đang giữ
   fcitx5 thì phiên này lấy lại, để gõ được tiếng Việt.
-- Thêm lệnh riêng: mỗi dòng một lệnh trong `~/.config/linux-distro/autostart`.
+- Thêm lệnh riêng: mỗi dòng một lệnh trong `~/.config/tre/autostart`.
 
 Chữ của app GTK, Chromium, Electron (Brave, Slack, VS Code) và app X11 vẽ như bên KDE: lúc vào phiên
 compositor chép thiết lập khử răng cưa chữ của KDE (`XftAntialias`, `XftSubPixel`, `XftHintStyle`
@@ -166,7 +173,7 @@ App Qt (konsole, Dolphin…) dùng theme, màu, font đã chọn trong KDE nếu
 và gõ tiếng Việt qua fcitx5-qt.
 
 Hộp chọn tệp, hộp "mở bằng…" của app GTK, Chromium, Electron và Flatpak là của KDE như trong Plasma
-(xdg-desktop-portal dùng bản KDE theo `linux-distro-portals.conf`, cần `xdg-desktop-portal-kde`), và
+(xdg-desktop-portal dùng bản KDE theo `tre-portals.conf`, cần `xdg-desktop-portal-kde`), và
 nổi giữa cửa sổ của app đã mở nó (giao thức xdg-foreign). Mở file theo app mặc định của KDE: ảnh
 bằng Gwenview, thư mục bằng Dolphin, video bằng Haruna…; app bạn tự chọn (`~/.config/mimeapps.list`,
 chỉnh trong System Settings của Plasma) vẫn được ưu tiên.
@@ -251,7 +258,7 @@ tượng trên thanh bar, bên trái nút `+`, và trong mục "Background apps"
 Khay theo chuẩn StatusNotifierItem qua D-Bus (như KDE, waybar): thanh bar tự làm
 `org.kde.StatusNotifierWatcher`, nếu máy đã có cái khác (KDE đang chạy) thì dùng chung cái đó. Biểu
 tượng lấy từ ảnh app gửi, hoặc tìm theo tên trong theme biểu tượng (theme GTK đang chọn, rồi
-breeze-dark, Papirus, Adwaita, hicolor; đặt `LINUX_DISTRO_ICON_THEME` để chọn theme khác); biểu
+breeze-dark, Papirus, Adwaita, hicolor; đặt `TRE_ICON_THEME` để chọn theme khác); biểu
 tượng một màu ("-symbolic") được tô sáng cho hợp nền tối. Mỗi theme chỉ nhớ danh sách thư mục (theo
 index.theme), không nhớ từng file, nên theme lớn như Papirus (300 nghìn file) không tốn RAM.
 
@@ -297,7 +304,7 @@ tiếp không nhảy liền nhiều bài. Ảnh bìa: ảnh trong máy (`file://
   vậy). Đăng nhập lại, clipboard có sẵn thứ chép cuối của lần trước;
 - thứ chép từ trình quản lý mật khẩu (KeePassXC… đánh dấu bằng `x-kde-passwordManagerHint`) không
   bao giờ được lưu; chữ dài quá 512 KB, ảnh quá 24 MB cũng không lưu;
-- lưu ở `~/.local/state/linux-distro/clipboard/` (chỉ chủ máy đọc được), xoá thư mục này là mất hết.
+- lưu ở `~/.local/state/tre/clipboard/` (chỉ chủ máy đọc được), xoá thư mục này là mất hết.
 
 Compositor có giao thức data-control (ext và wlr), nên `wl-copy`, `wl-paste`, cliphist… dùng được;
 và có vùng chọn để dán bằng nút giữa chuột (primary selection) như KDE.
@@ -310,18 +317,18 @@ vàng đậm tới 6500 K không đổi màu, mặc định 4500 K) và lịch �
   hoặc từ lúc mặt trời lặn tới lúc mọc ở vị trí KDE đã biết; lúc chuyển giữa ngày và đêm màu đổi dần
   trong 30 phút (hoặc thời gian đặt trong KDE). Chưa từng đặt trong KDE thì bật lên là ngả vàng luôn.
   Đặt lịch riêng cho phiên này bằng dòng `night-light = …` trong file cấu hình (bên dưới).
-- Bật/tắt và nhiệt độ chọn ở đây được nhớ (`~/.local/state/linux-distro/night-light`), không đổi
+- Bật/tắt và nhiệt độ chọn ở đây được nhớ (`~/.local/state/tre/night-light`), không đổi
   thiết lập của KDE.
 - Đổi màu bằng bảng gamma của card màn hình (như KDE), nên ảnh chụp màn hình không bị ngả vàng. Chỉ
   có khi chạy thẳng trên phần cứng; chuyển sang TTY khác hay thoát phiên thì màu trở lại như cũ.
 
-**Cấu hình** (không bắt buộc), file `~/.config/linux-distro/config`, đọc lúc vào phiên:
+**Cấu hình** (không bắt buộc), file `~/.config/tre/config`, đọc lúc vào phiên:
 
 ```text
 scale = 1.5              # tỉ lệ cho mọi màn hình; "auto" (mặc định) = tự đoán theo cỡ màn hình
 scale.HDMI-A-1 = 1       # riêng một màn hình (tên màn hình có trong session.log)
 lock-after = 10          # khoá sau chừng này phút không dùng; 0 = không tự khoá
-lock-command = swaylock  # dùng chương trình khoá khác thay cho linux-distro-lock
+lock-command = swaylock  # dùng chương trình khoá khác thay cho tre-lock
 terminal = foot          # terminal mở bằng Super+Enter / Ctrl+Alt+T (mặc định konsole), kèm tham số được
 gaps = 4                 # khe giữa các ô ở Desktop 2 (px); mặc định theo cỡ màn hình: ≤1440 px rộng
                          # thì 4, Full HD 6, lớn hơn 8
@@ -350,7 +357,7 @@ màn 27" 2K → 1). Tỉ lệ đã chọn ghi trong session.log; chưa vừa m�
 
 **Khoá màn hình.** `Super+L`, nút ổ khoá cạnh đồng hồ, hoặc tự khoá sau 10 phút không dùng (trừ khi
 app đang hiện xin giữ màn hình, như trình xem video). Gõ mật khẩu đăng nhập rồi Enter; `Esc` xoá
-những gì đã gõ. Màn khoá kiểm tra mật khẩu qua PAM (`/etc/pam.d/linux-distro-lock`, giống swaylock).
+những gì đã gõ. Màn khoá kiểm tra mật khẩu qua PAM (`/etc/pam.d/tre-lock`, giống swaylock).
 Lúc khoá, compositor không vẽ gì của app và không gửi phím chuột cho app; chương trình khoá có chết
 thì màn hình vẫn che, bấm một phím bất kỳ để mở lại nó.
 
@@ -409,8 +416,8 @@ code của niri.
   (client-side: Chromium, Brave, Electron có thanh tiêu đề riêng) thì được tự vẽ, như KWin.
 - Layer-shell: thanh bar giữ riêng dải trên cùng, cửa sổ xếp vào phần còn lại (tính từ vùng
   bar giữ, không cố định). Không có bar thì cửa sổ dùng cả màn hình.
-- IPC cho bar: compositor mở socket `$XDG_RUNTIME_DIR/linux-distro-<wayland>.sock`, đặt đường dẫn
-  vào biến `LINUX_DISTRO_SOCKET`, gửi danh sách cửa sổ mỗi khi có thay đổi (mở, đóng, đổi tiêu đề,
+- IPC cho bar: compositor mở socket `$XDG_RUNTIME_DIR/tre-<wayland>.sock`, đặt đường dẫn
+  vào biến `TRE_SOCKET`, gửi danh sách cửa sổ mỗi khi có thay đổi (mở, đóng, đổi tiêu đề,
   đổi desktop) và nhận lệnh từ bar: chuyển desktop, chọn cửa sổ, đóng cửa sổ, mở terminal.
 - Tự mở thanh bar nằm cạnh file chạy của compositor. Thanh bar sập (hay bị tắt) thì mở lại ngay;
   sập liên tục ngay sau khi mở thì chờ lâu dần (1, 2, 4… tối đa 30 giây). Chương trình mở từ
@@ -453,7 +460,7 @@ cargo run -p compositor -- --no-bar             # không mở thanh bar
 
 Biểu tượng trên tab là hình chính app cài (theo `Icon=` trong file .desktop của app, tìm trong hicolor
 và /usr/share/pixmaps trước), không có thì của Papirus, cuối cùng là biểu tượng chung
-`application-default-icon`; `linux-distro-bar --icon-for <app_id>` in ra file tab dùng.
+`application-default-icon`; `tre-bar --icon-for <app_id>` in ra file tab dùng.
 
 Thanh bar: bấm biểu tượng desktop (tab, chia ô, tự do: Desktop 1, 2, 3) để chuyển desktop, bấm tab để chọn cửa sổ (tab có biểu tượng của app, tên app và PID, không
 ghi tiêu đề cửa sổ cho gọn), bấm biểu tượng đóng trên tab,
@@ -559,5 +566,5 @@ không có thì vẫn lấy được từ RobotoMono Nerd Font Propo (font dự 
 
 - Font: giao diện dùng font chung của KDE (hoặc Google Sans), `lucide.ttf` và "RobotoMono Nerd Font
   Propo" trong font hệ thống. Máy chưa có `lucide.ttf` thì chữ vẫn hiện, nhưng biểu tượng sẽ không hiện.
-  Thử font chưa cài: đặt `LINUX_DISTRO_FONT_DIR` tới thư mục chứa font.
+  Thử font chưa cài: đặt `TRE_FONT_DIR` tới thư mục chứa font.
 - Giấy phép: chưa chọn. Nếu fork niri (GPL-3.0) thì phần đó phải theo GPL-3.0.

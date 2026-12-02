@@ -7,14 +7,14 @@
 //! - Layer-shell cho thanh bar (crate `bar`), IPC cho bar (crate `ipc`), menu của app,
 //!   gõ tiếng Việt qua input-method (fcitx5), app X11 qua xwayland-satellite.
 //! - Màn hình tỉ lệ cao (HiDPI, cả tỉ lệ lẻ), khoá màn hình (crate `lock`, giao thức
-//!   ext-session-lock) và tự khoá khi không dùng máy. Cấu hình ở `~/.config/linux-distro/config`.
+//!   ext-session-lock) và tự khoá khi không dùng máy. Cấu hình ở `~/.config/tre/config`.
 //!
 //! ```sh
-//! linux-distro                      # đang ở trong một desktop khác: chạy lồng; ở TTY: chạy thật
-//! linux-distro --backend udev       # ép chạy trên phần cứng (thường do linux-distro-session gọi)
-//! linux-distro --backend winit      # ép chạy lồng
-//! linux-distro --mod alt|super      # phím chính cho phím tắt
-//! linux-distro --no-bar -c foot     # không mở thanh bar, mở sẵn foot
+//! tre                      # đang ở trong một desktop khác: chạy lồng; ở TTY: chạy thật
+//! tre --backend udev       # ép chạy trên phần cứng (thường do tre-session gọi)
+//! tre --backend winit      # ép chạy lồng
+//! tre --mod alt|super      # phím chính cho phím tắt
+//! tre --no-bar -c foot     # không mở thanh bar, mở sẵn foot
 //! ```
 
 // Tầng (ai được dùng ai: xem README, mục Cấu trúc):

@@ -109,7 +109,7 @@ pub enum Action {
     PowerOff,
 }
 
-/// Trạng thái mẫu, cho ảnh xem trước và cho chế độ thử (`LINUX_DISTRO_FAKE_SYSTEM=1`).
+/// Trạng thái mẫu, cho ảnh xem trước và cho chế độ thử (`TRE_FAKE_SYSTEM=1`).
 pub fn sample() -> System {
     let net = |ssid: &str, signal, secure, active, saved| Network { ssid: ssid.into(), signal, secure, active, saved };
     let dev = |mac: &str, name: &str, icon: &str, paired, connected| BtDevice {

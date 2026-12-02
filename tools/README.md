@@ -46,7 +46,7 @@ cửa sổ "Lima: ld" là màn hình của máy ảo. Chạy `limactl shell ld -
 thật trên màn hình đó (DRM/KMS, libinput, logind; như phiên đăng nhập trên máy thật), bấm vào cửa sổ
 để dùng chuột và bàn phím, phím chính là Option (Alt). Sửa code xong thì `$T build` rồi `$T desktop`
 để chạy bản mới; `$T desktop stop` trả lại màn hình đăng nhập. Máy ảo không có Wi-Fi, Bluetooth,
-loa, pin: thêm `LINUX_DISTRO_FAKE_SYSTEM=1` trước `$T start` hay `$T desktop` để trung tâm điều khiển
+loa, pin: thêm `TRE_FAKE_SYSTEM=1` trước `$T start` hay `$T desktop` để trung tâm điều khiển
 dùng dữ liệu giả (bấm thử mọi nút, không đụng gì tới máy). `limactl screenshot ld -o anh.png`
 chụp màn hình máy ảo.
 

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=TRE
+Comment=Desktop viết bằng Rust: compositor tự viết, ba desktop, thanh bar, màn khoá
+Exec=tre-session
+Type=Application
+DesktopNames=TRE

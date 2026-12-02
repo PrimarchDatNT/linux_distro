@@ -1,4 +1,4 @@
-//! Tham số dòng lệnh của compositor (`linux-distro`, xem đầu main.rs).
+//! Tham số dòng lệnh của compositor (`tre`, xem đầu main.rs).
 
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 

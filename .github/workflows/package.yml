@@ -31,7 +31,7 @@ jobs:
       - name: Đưa gói lên mục Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: linux-distro-desktop-x86_64
+          name: tre-desktop-x86_64
           path: packaging/arch/*.pkg.tar.zst
           if-no-files-found: error
 

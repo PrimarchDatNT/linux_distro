@@ -11,7 +11,7 @@ textrender.workspace = true
 platform.workspace = true
 # Bảng màu, nạp font, cắt chữ cho thanh tiêu đề (dùng chung với thanh bar).
 ui-kit.workspace = true
-# Giao thức với thanh bar, và `linux-distro --stats` (stats.rs, chạy mọi hệ điều hành).
+# Giao thức với thanh bar, và `tre --stats` (stats.rs, chạy mọi hệ điều hành).
 ipc.workspace = true
 # setpriority cho chương trình con (children.rs).
 libc.workspace = true

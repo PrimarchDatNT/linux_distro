@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 /// Tên thư mục riêng của distro trong các thư mục XDG.
-pub const APP_DIR: &str = "linux-distro";
+pub const APP_DIR: &str = "tre";
 
 fn env(name: &str) -> Option<OsString> {
     std::env::var_os(name)
@@ -67,12 +67,12 @@ pub fn state_home_from(get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf
     home_dir(&get, "XDG_STATE_HOME", ".local/state")
 }
 
-/// Thư mục cấu hình của distro: `~/.config/linux-distro`.
+/// Thư mục cấu hình của distro: `~/.config/tre`.
 pub fn app_config_dir() -> Option<PathBuf> {
     config_home().map(|c| c.join(APP_DIR))
 }
 
-/// Thư mục trạng thái của distro: `~/.local/state/linux-distro`.
+/// Thư mục trạng thái của distro: `~/.local/state/tre`.
 pub fn app_state_dir() -> Option<PathBuf> {
     state_home().map(|s| s.join(APP_DIR))
 }

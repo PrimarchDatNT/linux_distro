@@ -2,7 +2,7 @@
 //! bar và cho app tự khởi động của compositor.
 
 /// Tên desktop của phiên trong `XDG_CURRENT_DESKTOP`, dùng cho `OnlyShowIn` / `NotShowIn`.
-pub const DESKTOP: &str = "linux-distro";
+pub const DESKTOP: &str = "TRE";
 
 /// Tách danh sách cách nhau bằng `;` (`Categories=`, `OnlyShowIn=`…), bỏ phần rỗng.
 pub fn split_list(value: &str) -> Vec<String> {
@@ -77,8 +77,8 @@ mod tests {
         let has = |p: &str| p != "khong-co";
         assert!(rules(&[]).allows(DESKTOP, has));
         assert!(!rules(&[("OnlyShowIn", "KDE;")]).allows(DESKTOP, has));
-        assert!(rules(&[("OnlyShowIn", "KDE;linux-distro;")]).allows(DESKTOP, has));
-        assert!(!rules(&[("NotShowIn", "linux-distro")]).allows(DESKTOP, has));
+        assert!(rules(&[("OnlyShowIn", "KDE;TRE;")]).allows(DESKTOP, has));
+        assert!(!rules(&[("NotShowIn", "TRE")]).allows(DESKTOP, has));
         assert!(!rules(&[("TryExec", "khong-co")]).allows(DESKTOP, has));
         assert!(!ShowRules::default().take("Exec", "x"));
     }

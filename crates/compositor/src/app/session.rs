@@ -47,7 +47,7 @@ pub fn start_xwayland_satellite(launcher: &mut dyn ProcessLauncher) -> Option<u3
 ///   phiên khác của cùng người dùng đang giữ fcitx5 (Plasma ở VT khác) thì bảo bản đó thoát trước;
 /// - trình hiện thông báo mako, nếu máy có (xem `start_notifications`);
 /// - thiết lập chữ của KDE cho app GTK, Chromium, Electron, X11 (`sync_from_kde`);
-/// - các lệnh trong `~/.config/linux-distro/autostart`, mỗi dòng một lệnh.
+/// - các lệnh trong `~/.config/tre/autostart`, mỗi dòng một lệnh.
 pub fn autostart(launcher: &mut dyn ProcessLauncher) {
     let sh = std::path::Path::new("sh");
     let mut want_fcitx = platform::path::find_in_path("fcitx5").is_some();
@@ -73,7 +73,7 @@ pub fn autostart(launcher: &mut dyn ProcessLauncher) {
 }
 
 /// Cấu hình mako kèm theo distro (packaging/mako.conf), dùng khi người dùng chưa có cấu hình riêng.
-const MAKO_CONFIG: &str = "/usr/share/linux-distro/mako.conf";
+const MAKO_CONFIG: &str = "/usr/share/tre/mako.conf";
 
 /// Mở trình hiện thông báo mako (nếu máy có). Thiếu trình hiện thông báo, app hiện thông báo qua
 /// D-Bus (Slack khi có tin nhắn mới…) phải chờ 25 giây rồi mới bỏ cuộc, vì file dịch vụ của Plasma

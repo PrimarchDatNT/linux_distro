@@ -154,7 +154,7 @@ pub struct Comp {
     pub orphan_layers: Vec<smithay::desktop::LayerSurface>,
     /// Lần gần nhất người dùng bấm vào thanh bar (biểu tượng ở khay…).
     pub bar_clicked_at: Option<std::time::Instant>,
-    /// Số liệu khung hình, số lần app vẽ (`domain::stats`; `linux-distro --stats`).
+    /// Số liệu khung hình, số lần app vẽ (`domain::stats`; `tre --stats`).
     pub stats: crate::domain::stats::FrameStats,
     /// Mở chương trình con (app, terminal, màn khoá…) và dọn khi chúng thoát.
     pub launcher: Box<dyn ProcessLauncher>,

@@ -296,8 +296,8 @@ mod tests {
         assert!(hidden("NoDisplay=true").is_none());
         assert!(hidden("Hidden=true").is_none());
         assert!(hidden("OnlyShowIn=KDE;").is_none());
-        assert!(hidden("OnlyShowIn=KDE;linux-distro;").is_some());
-        assert!(hidden("NotShowIn=linux-distro;").is_none());
+        assert!(hidden("OnlyShowIn=KDE;TRE;").is_some());
+        assert!(hidden("NotShowIn=TRE;").is_none());
         assert!(hidden("TryExec=khong-co-chuong-trinh-nay").is_none());
         assert!(parse("x.desktop", "[Desktop Entry]\nType=Link\nName=X\nExec=x\n", &langs()).is_none());
         assert_eq!(strip_field_codes("app --x 50%% %F"), "app --x 50%");

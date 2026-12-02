@@ -20,7 +20,7 @@ const CLIENT_BUFFER_MAX: usize = 4 * 1024 * 1024;
 #[cfg(target_os = "linux")]
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     use std::path::PathBuf;
-    // `linux-distro --stats …`: hỏi số liệu hiệu năng của phiên đang chạy rồi thoát (stats_cli.rs).
+    // `tre --stats …`: hỏi số liệu hiệu năng của phiên đang chạy rồi thoát (stats_cli.rs).
     if std::env::args().nth(1).as_deref() == Some("--stats") {
         let rest: Vec<String> = std::env::args().skip(2).collect();
         return stats_cli::cli(&rest);
@@ -48,7 +48,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             .or_else(|| exe_dir.as_ref().map(|d| d.join(dev)).filter(|p| p.is_file()))
     };
     let bar = match args.bar {
-        BarChoice::Companion => companion("linux-distro-bar", "bar"),
+        BarChoice::Companion => companion("tre-bar", "bar"),
         BarChoice::Path(p) => Some(p),
         BarChoice::None => None,
     };
@@ -56,7 +56,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = crate::domain::config::Config::load();
     let lock_command = match &config.lock_command {
         Some(cmd) => Some(crate::state::lock::LockCommand::Shell(cmd.clone())),
-        None => companion("linux-distro-lock", "lock").map(crate::state::lock::LockCommand::Program),
+        None => companion("tre-lock", "lock").map(crate::state::lock::LockCommand::Program),
     };
     let lock_after = config.lock_after_secs;
 
@@ -114,7 +114,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Thanh bar sập thì tự mở lại; chương trình con nào thoát thì dọn (xem services/process.rs).
     let mut bar = bar.map(crate::services::process::Bar::start);
     if bar.is_none() {
-        eprintln!("Không mở thanh bar (không tìm thấy linux-distro-bar, hoặc có --no-bar).");
+        eprintln!("Không mở thanh bar (không tìm thấy tre-bar, hoặc có --no-bar).");
     }
     {
         use smithay::reexports::calloop::timer::{TimeoutAction, Timer};

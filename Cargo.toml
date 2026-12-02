@@ -5,7 +5,7 @@ members = ["crates/layout", "crates/textrender", "crates/font-lab", "crates/comp
 exclude = ["tools"]
 
 [workspace.package]
-version = "0.20.1"
+version = "0.21.0"
 edition = "2024"
 
 [workspace.dependencies]

@@ -1,4 +1,4 @@
-//! Chế độ thử (`LINUX_DISTRO_FAKE_SYSTEM=1`): trạng thái mẫu, các việc chỉ đổi trạng thái (không
+//! Chế độ thử (`TRE_FAKE_SYSTEM=1`): trạng thái mẫu, các việc chỉ đổi trạng thái (không
 //! đụng gì tới máy), để thử giao diện trong máy ảo không có Wi-Fi/Bluetooth.
 
 use std::time::Duration;

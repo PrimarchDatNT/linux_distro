@@ -61,10 +61,10 @@ impl Font {
     }
 
     /// Tìm một file font theo tên trong các thư mục font thường gặp của macOS và Linux (và trong
-    /// `$LINUX_DISTRO_FONT_DIR` nếu đặt, để thử font chưa cài).
+    /// `$TRE_FONT_DIR` nếu đặt, để thử font chưa cài).
     pub fn find(file_name: &str) -> Option<Self> {
         let mut dirs = Vec::new();
-        if let Some(dir) = std::env::var_os("LINUX_DISTRO_FONT_DIR") {
+        if let Some(dir) = std::env::var_os("TRE_FONT_DIR") {
             dirs.push(std::path::PathBuf::from(dir));
         }
         if let Some(home) = std::env::var_os("HOME") {

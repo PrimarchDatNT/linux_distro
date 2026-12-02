@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Kiểm tra mật khẩu qua PAM (libpam của Linux-PAM), gọi thẳng bằng FFI.
 //!
-//! Dùng dịch vụ PAM `linux-distro-lock` (gói cài `/etc/pam.d/linux-distro-lock`, nội dung
+//! Dùng dịch vụ PAM `tre-lock` (gói cài `/etc/pam.d/tre-lock`, nội dung
 //! `auth include login` giống swaylock); không có file đó thì dùng thẳng `login`. Chương trình
 //! chạy bằng quyền người dùng thường: pam_unix tự nhờ unix_chkpwd (setuid) đọc mật khẩu.
 
@@ -132,7 +132,7 @@ unsafe fn free_replies(replies: *mut PamResponse, n: usize) {
 
 /// Kiểm tra mật khẩu của `user`. Sai thì trả về lý do để hiện lên màn khoá.
 pub fn authenticate(user: &str, password: &str) -> Result<(), String> {
-    let service = if Path::new("/etc/pam.d/linux-distro-lock").exists() { "linux-distro-lock" } else { "login" };
+    let service = if Path::new("/etc/pam.d/tre-lock").exists() { "tre-lock" } else { "login" };
     let service = CString::new(service).expect("tên dịch vụ không có byte 0");
     let user = CString::new(user).map_err(|_| "Invalid user name".to_string())?;
     let password = CString::new(password).map_err(|_| "The password contains invalid characters".to_string())?;

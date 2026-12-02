@@ -1,11 +1,11 @@
 # Gói Arch/CachyOS dựng từ chính thư mục mã nguồn này.
 #   cd packaging/arch && makepkg -si
-# Sau khi cài: đăng xuất, chọn phiên "linux-distro" ở màn hình đăng nhập.
+# Sau khi cài: đăng xuất, chọn phiên "TRE" ở màn hình đăng nhập.
 
-pkgname=linux-distro-desktop
-pkgver=0.20.1
+pkgname=tre-desktop
+pkgver=0.21.0
 pkgrel=1
-pkgdesc="Desktop thử nghiệm: compositor Wayland tự viết, ba desktop, thanh bar, màn khoá"
+pkgdesc="TRE: desktop viết bằng Rust, compositor Wayland tự viết, ba desktop, thanh bar, màn khoá"
 arch=('x86_64' 'aarch64')
 url="https://github.com/PrimarchDatNT/linux_distro"
 license=('LicenseRef-unspecified' 'OFL-1.1' 'ISC')
@@ -39,6 +39,9 @@ optdepends=(
   'plasma-desktop: app mặc định theo kiểu file như KDE (Gwenview cho ảnh, Dolphin cho thư mục…)'
   'breeze-icons: biểu tượng cho app trong khay ứng dụng chạy nền (hoặc papirus-icon-theme)'
 )
+# Trước 0.21.0 gói tên linux-distro-desktop: cài gói này thay cho gói đó.
+conflicts=('linux-distro-desktop')
+replaces=('linux-distro-desktop')
 options=('!lto')
 # Font chữ giao diện: Google Sans biến thiên từ Google Fonts (giấy phép SIL OFL 1.1, được phép đóng
 # gói kèm), ghim theo một commit để bản dựng nào cũng cùng một file.
@@ -52,7 +55,7 @@ source=("GoogleSans.ttf::$_gfonts/GoogleSans%5BGRAD%2Copsz%2Cwght%5D.ttf"
 sha256sums=('d0a87d835a944b8b40d0e82a5651bb59ab97b936a2aeed5946eb57e7b2a3a90a'
             '2b75ef20f13d83a7514aee452c4782c20cdc9ff2dee17600f44d37a06d4fb958'
             'be3b73fa4fc10727c1c2c21dc11bd8d91a36012ce3aa9436eda4c2020021f4d1')
-backup=('etc/pam.d/linux-distro-lock')
+backup=('etc/pam.d/tre-lock')
 
 _root() { cd "$startdir/../.."; }
 
@@ -66,28 +69,28 @@ check() {
   _root
   export CARGO_TARGET_DIR="$srcdir/target"
   # Test kiểm font Lucide có đủ biểu tượng giao diện dùng (font chưa cài lúc dựng gói).
-  export LINUX_DISTRO_FONT_DIR="$srcdir/package/font"
+  export TRE_FONT_DIR="$srcdir/package/font"
   cargo test --release --locked --workspace
 }
 
 package() {
   _root
-  install -Dm755 "$srcdir/target/release/compositor" "$pkgdir/usr/bin/linux-distro"
-  install -Dm755 "$srcdir/target/release/bar" "$pkgdir/usr/bin/linux-distro-bar"
-  install -Dm755 "$srcdir/target/release/lock" "$pkgdir/usr/bin/linux-distro-lock"
-  install -Dm644 packaging/linux-distro-lock.pam "$pkgdir/etc/pam.d/linux-distro-lock"
-  install -Dm755 packaging/linux-distro-session "$pkgdir/usr/bin/linux-distro-session"
-  install -Dm644 packaging/linux-distro.desktop "$pkgdir/usr/share/wayland-sessions/linux-distro.desktop"
-  install -Dm644 packaging/mako.conf "$pkgdir/usr/share/linux-distro/mako.conf"
+  install -Dm755 "$srcdir/target/release/compositor" "$pkgdir/usr/bin/tre"
+  install -Dm755 "$srcdir/target/release/bar" "$pkgdir/usr/bin/tre-bar"
+  install -Dm755 "$srcdir/target/release/lock" "$pkgdir/usr/bin/tre-lock"
+  install -Dm644 packaging/tre-lock.pam "$pkgdir/etc/pam.d/tre-lock"
+  install -Dm755 packaging/tre-session "$pkgdir/usr/bin/tre-session"
+  install -Dm644 packaging/tre.desktop "$pkgdir/usr/share/wayland-sessions/tre.desktop"
+  install -Dm644 packaging/mako.conf "$pkgdir/usr/share/tre/mako.conf"
   # Hộp chọn tệp, "mở bằng…" của KDE (xdg-desktop-portal chọn cổng theo tên phiên).
-  install -Dm644 packaging/linux-distro-portals.conf "$pkgdir/usr/share/xdg-desktop-portal/linux-distro-portals.conf"
+  install -Dm644 packaging/tre-portals.conf "$pkgdir/usr/share/xdg-desktop-portal/tre-portals.conf"
   # App mặc định theo kiểu file như KDE (ảnh: Gwenview, thư mục: Dolphin…): danh sách của Plasma
   # chỉ được đọc trong phiên tên KDE, nên trỏ tên phiên này tới cùng danh sách đó.
   install -d "$pkgdir/usr/share/applications"
-  ln -s kde-mimeapps.list "$pkgdir/usr/share/applications/linux-distro-mimeapps.list"
+  ln -s kde-mimeapps.list "$pkgdir/usr/share/applications/tre-mimeapps.list"
   # Ưu tiên CPU cho compositor khi máy có ananicy-cpp (CachyOS).
-  install -Dm644 packaging/ananicy-linux-distro.rules "$pkgdir/etc/ananicy.d/linux-distro.rules"
-  install -Dm644 README.md "$pkgdir/usr/share/doc/linux-distro/README.md"
+  install -Dm644 packaging/ananicy-tre.rules "$pkgdir/etc/ananicy.d/tre.rules"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/tre/README.md"
   install -Dm644 "$srcdir/GoogleSans.ttf" "$pkgdir/usr/share/fonts/TTF/GoogleSans[GRAD,opsz,wght].ttf"
   install -Dm644 "$srcdir/GoogleSans-OFL.txt" "$pkgdir/usr/share/licenses/$pkgname/GoogleSans-OFL.txt"
   install -Dm644 "$srcdir/package/font/lucide.ttf" "$pkgdir/usr/share/fonts/TTF/lucide.ttf"

@@ -2,7 +2,7 @@
 //! thanh bar không bao giờ phải chờ một lệnh chạy lâu.
 //!
 //! [`SystemBackend`] là nơi đọc / làm thật: [`real::Real`] chạy công cụ của hệ thống, [`fake::Fake`]
-//! (`LINUX_DISTRO_FAKE_SYSTEM=1`) giả lập để thử giao diện. [`drive`] là vòng lặp chung: nhận việc,
+//! (`TRE_FAKE_SYSTEM=1`) giả lập để thử giao diện. [`drive`] là vòng lặp chung: nhận việc,
 //! gộp việc trùng, báo "đang làm", làm, đọc lại, giữ câu báo lỗi một lúc.
 
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -46,7 +46,7 @@ impl Backend {
 /// Bật luồng chạy lệnh. Trạng thái mới gửi về vòng lặp chính qua kênh trả về.
 #[cfg(target_os = "linux")]
 pub fn spawn() -> (Backend, smithay_client_toolkit::reexports::calloop::channel::Channel<System>) {
-    let fake = std::env::var_os("LINUX_DISTRO_FAKE_SYSTEM").is_some_and(|v| v != "0" && !v.is_empty());
+    let fake = std::env::var_os("TRE_FAKE_SYSTEM").is_some_and(|v| v != "0" && !v.is_empty());
     let (tx, rx) = mpsc::channel();
     let (out, channel) = smithay_client_toolkit::reexports::calloop::channel::channel();
     let send = move |sys| {

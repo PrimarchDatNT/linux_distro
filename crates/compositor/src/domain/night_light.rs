@@ -5,7 +5,7 @@
 //! - Thiết lập của KDE: nhóm `[NightColor]` trong `~/.config/kwinrc` (`Active`, `Mode`,
 //!   `NightTemperature`, giờ bắt đầu, toạ độ). Không có nhóm này thì bật lên là ngả vàng luôn.
 //! - Bật/tắt và nhiệt độ chỉnh trong trung tâm điều khiển được nhớ ở
-//!   `~/.local/state/linux-distro/night-light`, ưu tiên hơn thiết lập của KDE.
+//!   `~/.local/state/tre/night-light`, ưu tiên hơn thiết lập của KDE.
 //! - Lịch đặt trong cấu hình (`night-light = always | sun | 19:00-06:00`) ưu tiên hơn lịch của KDE.
 //!
 //! Màu ở mỗi nhiệt độ: điểm trắng của vật đen (công thức Kim et al. cho đường Planck), đổi sang

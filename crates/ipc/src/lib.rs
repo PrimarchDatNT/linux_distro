@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// Biến môi trường chứa đường dẫn socket.
-pub const ENV: &str = "LINUX_DISTRO_SOCKET";
+pub const ENV: &str = "TRE_SOCKET";
 
 /// Trạng thái để thanh bar vẽ.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,7 +169,7 @@ pub enum Command {
     NightLight { on: bool },
     /// Đổi nhiệt độ màu ban đêm (độ K), ví dụ khi kéo thanh trượt.
     NightTemperature { kelvin: u32 },
-    /// Hỏi số liệu hiệu năng (`linux-distro --stats`): compositor trả [`StatsReply`] cho riêng
+    /// Hỏi số liệu hiệu năng (`tre --stats`): compositor trả [`StatsReply`] cho riêng
     /// người hỏi. `seconds`: tính khung hình trong chừng này giây gần nhất; `frames`: kèm chừng
     /// này khung hình chi tiết gần nhất.
     Stats {
@@ -270,14 +270,14 @@ pub struct FrameRow {
     pub interval_ms: Option<f32>,
 }
 
-/// Đường dẫn socket cho một phiên Wayland, ví dụ `$XDG_RUNTIME_DIR/linux-distro-wayland-1.sock`.
+/// Đường dẫn socket cho một phiên Wayland, ví dụ `$XDG_RUNTIME_DIR/tre-wayland-1.sock`.
 pub fn socket_path(wayland_display: &str) -> PathBuf {
     socket_path_from(|n| std::env::var_os(n), wayland_display)
 }
 
 fn socket_path_from(get: impl Fn(&str) -> Option<OsString>, wayland_display: &str) -> PathBuf {
     let dir = get("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    dir.join(format!("linux-distro-{wayland_display}.sock"))
+    dir.join(format!("tre-{wayland_display}.sock"))
 }
 
 /// Socket của compositor mà chương trình này đang chạy bên trong (thanh bar): [`ENV`] do compositor
@@ -295,7 +295,7 @@ pub fn discover_from(get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> 
     Some(socket_path_from(get, &display))
 }
 
-/// Socket của một phiên đang chạy, cho công cụ dòng lệnh chạy từ terminal bất kỳ (`linux-distro
+/// Socket của một phiên đang chạy, cho công cụ dòng lệnh chạy từ terminal bất kỳ (`tre
 /// --stats`): [`ENV`] nếu socket đó còn, không thì socket mới nhất trong `$XDG_RUNTIME_DIR`.
 pub fn discover_running() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os(ENV).map(PathBuf::from).filter(|p| p.exists()) {
@@ -304,12 +304,12 @@ pub fn discover_running() -> Option<PathBuf> {
     newest_socket(Path::new(&std::env::var_os("XDG_RUNTIME_DIR")?))
 }
 
-/// Socket `linux-distro-*.sock` sửa đổi gần nhất trong `dir`.
+/// Socket `tre-*.sock` sửa đổi gần nhất trong `dir`.
 pub fn newest_socket(dir: &Path) -> Option<PathBuf> {
     std::fs::read_dir(dir)
         .ok()?
         .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("linux-distro-") && e.file_name().to_string_lossy().ends_with(".sock"))
+        .filter(|e| e.file_name().to_string_lossy().starts_with("tre-") && e.file_name().to_string_lossy().ends_with(".sock"))
         .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
         .map(|e| e.path())
 }
@@ -354,7 +354,7 @@ mod tests {
         assert_eq!(discover_from(env(&[(ENV, "/a.sock"), ("WAYLAND_DISPLAY", "wayland-1")])), Some(PathBuf::from("/a.sock")));
         assert_eq!(
             discover_from(env(&[("WAYLAND_DISPLAY", "wayland-2"), ("XDG_RUNTIME_DIR", "/run/user/1000")])),
-            Some(PathBuf::from("/run/user/1000/linux-distro-wayland-2.sock"))
+            Some(PathBuf::from("/run/user/1000/tre-wayland-2.sock"))
         );
         assert_eq!(discover_from(env(&[])), None);
     }
@@ -363,11 +363,11 @@ mod tests {
     fn newest_socket_in_runtime_dir() {
         let dir = std::env::temp_dir().join(format!("ipc-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("linux-distro-wayland-1.sock"), "").unwrap();
+        std::fs::write(dir.join("tre-wayland-1.sock"), "").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(dir.join("linux-distro-wayland-2.sock"), "").unwrap();
+        std::fs::write(dir.join("tre-wayland-2.sock"), "").unwrap();
         std::fs::write(dir.join("khac.sock"), "").unwrap();
-        assert_eq!(newest_socket(&dir), Some(dir.join("linux-distro-wayland-2.sock")));
+        assert_eq!(newest_socket(&dir), Some(dir.join("tre-wayland-2.sock")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

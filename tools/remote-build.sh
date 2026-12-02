@@ -24,10 +24,10 @@ rsync -az --delete \
 
 start=$(date +%s)
 ssh "${ssh_opts[@]}" "$build" "cd $dir/packaging/arch && rm -f ./*.pkg.tar.zst \
-    && { makepkg -f --nodeps --noconfirm > ~/linux-distro-build.log 2>&1 || { tail -40 ~/linux-distro-build.log; exit 1; }; }"
+    && { makepkg -f --nodeps --noconfirm > ~/tre-build.log 2>&1 || { tail -40 ~/tre-build.log; exit 1; }; }"
 echo "Dựng xong trên $build sau $(( $(date +%s) - start )) giây."
 
-pkg=$(ssh "${ssh_opts[@]}" "$build" "ls $dir/packaging/arch/linux-distro-desktop-[0-9]*.pkg.tar.zst" | head -1)
+pkg=$(ssh "${ssh_opts[@]}" "$build" "ls $dir/packaging/arch/tre-desktop-[0-9]*.pkg.tar.zst" | head -1)
 mkdir -p "$repo/dist"
 scp -q "${ssh_opts[@]}" "$build:$pkg" "$repo/dist/"
 name=$(basename "$pkg")
@@ -35,5 +35,5 @@ echo "Gói: dist/$name"
 
 if [ -n "$install" ]; then
     scp -q "${ssh_opts[@]}" "$repo/dist/$name" "$install:/tmp/"
-    ssh "${ssh_opts[@]}" "$install" "sudo pacman -U --noconfirm /tmp/$name > /dev/null && rm -f /tmp/$name && pacman -Q linux-distro-desktop"
+    ssh "${ssh_opts[@]}" "$install" "sudo pacman -U --noconfirm /tmp/$name > /dev/null && rm -f /tmp/$name && pacman -Q tre-desktop"
 fi

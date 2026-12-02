@@ -47,7 +47,7 @@ pub fn init_winit(event_loop: &mut EventLoop<LoopData>, data: &mut LoopData) -> 
     let mode = Mode { size: backend.window_size(), refresh: 60_000 };
     let output = Output::new(
         NAME.to_string(),
-        PhysicalProperties { size: (0, 0).into(), subpixel: Subpixel::Unknown, make: "linux_distro".into(), model: "winit".into() },
+        PhysicalProperties { size: (0, 0).into(), subpixel: Subpixel::Unknown, make: "TRE".into(), model: "winit".into() },
     );
     state.add_output(&output, mode, mode, Transform::Flipped180, backend.window().scale_factor());
     state.outputs_changed();

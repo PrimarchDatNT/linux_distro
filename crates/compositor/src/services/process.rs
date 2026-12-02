@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use crate::ports::ProcessLauncher;
 
 /// Chương trình con chạy ở mức ưu tiên CPU thường (nice 0), không thừa kế mức của compositor:
-/// compositor được ananicy-cpp đặt nice -12 (packaging/ananicy-linux-distro.rules), app mở từ nó
+/// compositor được ananicy-cpp đặt nice -12 (packaging/ananicy-tre.rules), app mở từ nó
 /// không nên giành CPU như vậy; còn nếu compositor bị nice 16 (thừa kế từ màn hình đăng nhập) thì
 /// app cũng không nên chậm theo (hạ nice cần quyền nên khi đó lệnh này không làm gì).
 fn normal_priority(cmd: &mut Command) -> &mut Command {

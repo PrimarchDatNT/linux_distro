@@ -229,8 +229,8 @@ mod tests {
         assert_eq!(e.command(), "/bin/sh -c \"sleep 3 && arch-update --tray\"");
         // Dành riêng KDE: không chạy trong phiên này.
         assert!(!parse("[Desktop Entry]\nExec=kaccess\nOnlyShowIn=KDE\n").should_run(DESKTOP, has));
-        assert!(parse("[Desktop Entry]\nExec=x\nOnlyShowIn=KDE;linux-distro;\n").should_run(DESKTOP, has));
-        assert!(!parse("[Desktop Entry]\nExec=x\nNotShowIn=linux-distro\n").should_run(DESKTOP, has));
+        assert!(parse("[Desktop Entry]\nExec=x\nOnlyShowIn=KDE;TRE;\n").should_run(DESKTOP, has));
+        assert!(!parse("[Desktop Entry]\nExec=x\nNotShowIn=TRE\n").should_run(DESKTOP, has));
         assert!(!parse("[Desktop Entry]\nExec=x\nHidden=true\n").should_run(DESKTOP, has));
         assert!(!parse("[Desktop Entry]\nExec=x\nX-GNOME-Autostart-enabled=false\n").should_run(DESKTOP, has));
         assert!(!parse("[Desktop Entry]\nExec=x\nTryExec=khong-co\n").should_run(DESKTOP, has));

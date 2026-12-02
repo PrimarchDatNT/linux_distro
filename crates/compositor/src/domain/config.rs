@@ -1,11 +1,11 @@
-//! Cấu hình của phiên, đọc từ `~/.config/linux-distro/config`. Mỗi dòng `khoá = giá trị`,
+//! Cấu hình của phiên, đọc từ `~/.config/tre/config`. Mỗi dòng `khoá = giá trị`,
 //! phần sau dấu `#` là ghi chú. Không có file thì dùng mặc định.
 //!
 //! ```text
 //! scale = 1.5              # tỉ lệ cho mọi màn hình; "auto" (mặc định) = tự đoán theo cỡ màn hình
 //! scale.HDMI-A-1 = 1       # riêng một màn hình (tên màn hình có trong session.log)
 //! lock-after = 10          # khoá màn hình sau chừng này phút không dùng; 0 = không tự khoá
-//! lock-command = swaylock  # dùng chương trình khoá khác thay cho linux-distro-lock
+//! lock-command = swaylock  # dùng chương trình khoá khác thay cho tre-lock
 //! terminal = konsole       # terminal mở bằng Super+Enter / Ctrl+Alt+T, có thể kèm tham số
 //! gaps = 4                 # khe giữa các ô ở Desktop 2 (px); mặc định tự chọn theo cỡ màn hình
 //! mode = auto              # chế độ màn hình; "auto" (mặc định) = độ phân giải ưu tiên, tần số cao nhất
@@ -33,7 +33,7 @@ pub struct Config {
     pub output_scale: HashMap<String, f64>,
     /// Khoá màn hình sau chừng này giây không dùng; 0 = không tự khoá.
     pub lock_after_secs: u64,
-    /// Lệnh khoá màn hình thay cho linux-distro-lock (chạy qua `sh -c`).
+    /// Lệnh khoá màn hình thay cho tre-lock (chạy qua `sh -c`).
     pub lock_command: Option<String>,
     /// Terminal mở bằng Super+Enter / Ctrl+Alt+T; `None` = tự chọn (xem `domain::apps`).
     pub terminal: Option<String>,

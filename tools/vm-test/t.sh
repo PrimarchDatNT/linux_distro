@@ -129,7 +129,7 @@ log)
     ;;
 state)
     # Trạng thái compositor gửi cho thanh bar (danh sách cửa sổ, desktop đang xem).
-    sock=$(ls "$XDG_RUNTIME_DIR"/linux-distro-*.sock 2>/dev/null | head -1)
+    sock=$(ls "$XDG_RUNTIME_DIR"/tre-*.sock 2>/dev/null | head -1)
     timeout 1 socat - "UNIX-CONNECT:$sock" 2>/dev/null | head -1
     ;;
 alive)
@@ -150,7 +150,7 @@ desktop)
     fi
     sudo tee /etc/systemd/system/ld-desktop.service > /dev/null <<EOF
 [Unit]
-Description=linux-distro trên màn hình của máy ảo (tty1)
+Description=TRE trên màn hình của máy ảo (tty1)
 After=systemd-user-sessions.service
 Conflicts=getty@tty1.service
 
@@ -166,8 +166,8 @@ StandardInput=tty
 StandardOutput=journal
 StandardError=journal
 WorkingDirectory=$HOME
-Environment=XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=linux-distro RUST_LOG=warn RUST_BACKTRACE=1
-Environment=LINUX_DISTRO_FAKE_SYSTEM=${LINUX_DISTRO_FAKE_SYSTEM:-}
+Environment=XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=TRE RUST_LOG=warn RUST_BACKTRACE=1
+Environment=TRE_FAKE_SYSTEM=${TRE_FAKE_SYSTEM:-}
 ExecStart=$BIN/compositor --backend udev --mod alt
 EOF
     sudo systemctl daemon-reload

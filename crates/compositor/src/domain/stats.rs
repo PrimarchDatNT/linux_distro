@@ -2,7 +2,7 @@
 //!
 //! Mỗi lần vẽ một màn hình chỉ ghi vài mốc thời gian (`Instant::now()` đọc qua vDSO, không có
 //! lời gọi hệ thống) vào một bộ đệm vòng cấp sẵn ~20 giây (`CAPACITY` khung): không cấp phát,
-//! không ghi file. Mỗi lần app commit chỉ tăng một bộ đếm. Khi hỏi (`linux-distro --stats`, lệnh
+//! không ghi file. Mỗi lần app commit chỉ tăng một bộ đếm. Khi hỏi (`tre --stats`, lệnh
 //! IPC `stats`) compositor mới tính phân vị, số nhịp lỡ, app nào vẽ nhiều, rồi trả qua socket IPC.
 //!
 //! "Lỡ nhịp": khi compositor đang vẽ liên tục (bắt đầu vẽ trong vòng một chu kỳ sau lần hiện
@@ -164,7 +164,7 @@ impl FrameStats {
         if missed >= 2 && self.last_log.is_none_or(|t| now.saturating_duration_since(t) >= HITCH_LOG_EVERY) {
             self.last_log = Some(now);
             eprintln!(
-                "Giật hình {}: hai khung cách {:.1} ms (lỡ {missed} nhịp ở {:.0} Hz), dựng cảnh {:.2} ms (linux-distro --stats để xem thêm)",
+                "Giật hình {}: hai khung cách {:.1} ms (lỡ {missed} nhịp ở {:.0} Hz), dựng cảnh {:.2} ms (tre --stats để xem thêm)",
                 self.outputs[rec.output as usize],
                 ms(interval),
                 1.0 / frame.refresh.as_secs_f64(),
@@ -272,7 +272,7 @@ fn percentiles(mut v: Vec<f32>) -> ipc::Percentiles {
     ipc::Percentiles { p50: at(0.50), p95: at(0.95), p99: at(0.99), max: v[v.len() - 1] }
 }
 
-// ----- lệnh `linux-distro --stats` -----
+// ----- lệnh `tre --stats` -----
 
 #[cfg(test)]
 mod tests {

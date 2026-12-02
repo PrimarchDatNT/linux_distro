@@ -2,7 +2,7 @@
 //! đọc / ghi nội dung clipboard qua pipe (app gửi dữ liệu qua một đầu pipe, chậm hay treo cũng không
 //! được làm treo thanh bar: mọi việc ở luồng riêng, có giới hạn thời gian và dung lượng).
 //!
-//! Lưu ở `~/.local/state/linux-distro/clipboard/`: `history.json` (danh sách, mới nhất trước) và
+//! Lưu ở `~/.local/state/tre/clipboard/`: `history.json` (danh sách, mới nhất trước) và
 //! mỗi ảnh một file `<mã>.png`. Thư mục chỉ chủ máy đọc được (0700): clipboard hay có thứ riêng tư.
 
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]

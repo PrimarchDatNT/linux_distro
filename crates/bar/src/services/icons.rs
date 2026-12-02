@@ -132,7 +132,7 @@ fn rank(svg: bool, size: u32, want: u32) -> (u32, u32) {
 impl IconFinder {
     pub fn new() -> Self {
         let mut themes = Vec::new();
-        if let Some(t) = std::env::var("LINUX_DISTRO_ICON_THEME").ok().or_else(gtk_theme) {
+        if let Some(t) = std::env::var("TRE_ICON_THEME").ok().or_else(gtk_theme) {
             themes.push(t);
         }
         for t in ["breeze-dark", "breeze", "Papirus-Dark", "Papirus", "Adwaita", "hicolor", PIXMAPS] {
@@ -147,7 +147,7 @@ impl IconFinder {
     /// /usr/share/pixmaps trước (đúng hình của app), rồi Papirus, theme đang dùng, các theme khác.
     pub fn for_apps() -> Self {
         let mut themes: Vec<String> = Vec::new();
-        let configured = std::env::var("LINUX_DISTRO_ICON_THEME").ok().or_else(gtk_theme);
+        let configured = std::env::var("TRE_ICON_THEME").ok().or_else(gtk_theme);
         let order = ["hicolor", PIXMAPS, "Papirus-Dark", "Papirus"].into_iter().map(String::from).chain(configured).chain(
             ["breeze-dark", "breeze", "Adwaita"].into_iter().map(String::from),
         );

@@ -1,4 +1,4 @@
-//! `linux-distro --stats [--watch] [--seconds N] [--frames N] [--json]`: hỏi số liệu khung hình của
+//! `tre --stats [--watch] [--seconds N] [--frames N] [--json]`: hỏi số liệu khung hình của
 //! phiên đang chạy qua socket IPC rồi in ra (số liệu ghi ở `domain::stats`).
 
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -23,14 +23,14 @@ fn ask(stream: &mut std::os::unix::net::UnixStream, lines: &mut ipc::LineBuffer,
     }
 }
 
-/// `linux-distro --stats [--watch] [--seconds N] [--frames N] [--json]`.
+/// `tre --stats [--watch] [--seconds N] [--frames N] [--json]`.
 pub fn cli(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let flag = |f: &str| args.iter().any(|a| a == f);
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<u32>().ok());
     let watch = flag("--watch");
     let seconds = value("--seconds").unwrap_or(if watch { 1 } else { 10 });
     let frames = value("--frames").unwrap_or(0);
-    let path = ipc::discover_running().ok_or("không tìm thấy phiên linux-distro đang chạy (socket IPC)")?;
+    let path = ipc::discover_running().ok_or("không tìm thấy phiên TRE đang chạy (socket IPC)")?;
     let mut stream = std::os::unix::net::UnixStream::connect(&path)?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut lines = ipc::LineBuffer::default();
