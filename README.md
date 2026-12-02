@@ -177,7 +177,9 @@ Hộp chọn tệp, hộp "mở bằng…" của app GTK, Chromium, Electron và
 (xdg-desktop-portal dùng bản KDE theo `tre-portals.conf`, cần `xdg-desktop-portal-kde`), và
 nổi giữa cửa sổ của app đã mở nó (giao thức xdg-foreign). Mở file theo app mặc định của KDE: ảnh
 bằng Gwenview, thư mục bằng Dolphin, video bằng Haruna…; app bạn tự chọn (`~/.config/mimeapps.list`,
-chỉnh trong System Settings của Plasma) vẫn được ưu tiên.
+chỉnh trong System Settings của Plasma) vẫn được ưu tiên. App mặc định chỉ cho phiên TRE (KDE không
+đổi theo) đặt trong `~/.config/tre-mimeapps.list` (phiên đặt `XDG_CURRENT_DESKTOP=TRE`), ví dụ
+`inode/directory=file-manager.desktop;` để mở thư mục bằng trình quản lý tệp khác.
 
 Giao diện sáng / tối theo KDE: như Plasma, phiên đặt `XDG_CONFIG_DIRS` có `~/.config/kdedefaults` (bộ
 màu, bộ biểu tượng, con trỏ của giao diện KDE đang chọn, ví dụ Breeze Dark) và chuyển nó cùng
@@ -279,7 +281,8 @@ không chờ bấm chọn). Spectacle trên Wayland chỉ chụp qua KWin, nên 
 **Thiết bị cắm vào.** Như Device Notifier của KDE: cắm điện thoại hay máy ảnh ở chế độ truyền tệp
 (MTP / PTP) thì hiện thông báo "Pixel 6a connected", bấm vào để xem tệp trong máy bằng Dolphin
 (`mtp:/`, cần `kio-extras`); cắm USB hay thẻ nhớ thì hiện tên ổ và dung lượng, bấm vào để gắn ổ
-(`udisksctl`) rồi mở bằng Dolphin. Rút ra thì thông báo tự đóng. Chuột, bàn phím, điện thoại chỉ
+(`udisksctl`) rồi mở bằng trình quản lý tệp mặc định (`xdg-open`, như mở thư mục từ app khác).
+Rút ra thì thông báo tự đóng. Chuột, bàn phím, điện thoại chỉ
 bật gỡ lỗi (ADB) không báo. Thanh bar nghe udev (`services/devices.rs`), thông báo đi qua mako.
 
 **Phím âm lượng và độ sáng.** Các phím trên bàn phím (loa to/nhỏ, tắt tiếng, tắt micro, độ sáng

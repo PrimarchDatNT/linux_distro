@@ -3,7 +3,7 @@
 //! - điện thoại, máy ảnh (MTP / PTP): thông báo "Pixel 6a connected", bấm thì mở tệp trong máy
 //!   bằng Dolphin (`mtp:/`, cần kio-extras);
 //! - USB, thẻ nhớ có hệ thống tệp: thông báo tên ổ và dung lượng, bấm thì gắn ổ (udisksctl) rồi mở
-//!   bằng Dolphin.
+//!   bằng trình quản lý tệp mặc định (`xdg-open`; trong TRE theo `~/.config/tre-mimeapps.list`).
 //!
 //! Chuột, bàn phím, bộ phát Bluetooth, điện thoại chỉ bật gỡ lỗi (ADB) không báo. Rút thiết bị thì
 //! thông báo của nó tự đóng. Thiết bị đã cắm sẵn lúc vào phiên không báo.
@@ -21,7 +21,7 @@ use smithay_client_toolkit::reexports::calloop::channel::{self, Channel};
 use smithay_client_toolkit::reexports::calloop::generic::Generic;
 use smithay_client_toolkit::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 
-use crate::model::devices::{Found, Launch, classify};
+use crate::model::devices::{Found, Launch, Opener, classify, dolphin_ids, folder_app_ids};
 use crate::services::dbus;
 
 const DEST: &str = "org.freedesktop.Notifications";
@@ -86,7 +86,7 @@ fn watch_udev(tx: mpsc::Sender<Msg>) -> Result<(), Box<dyn std::error::Error>> {
 fn notify_loop(rx: mpsc::Receiver<Msg>, out: channel::Sender<Launch>) -> zbus::Result<()> {
     // Không chờ quá 3 giây: máy chưa có trình hiện thông báo thì D-Bus có thể chờ 25 giây.
     let conn = dbus::session_bus()?;
-    let commands: Arc<Mutex<HashMap<u32, String>>> = Arc::default();
+    let commands: Commands = Arc::default();
     listen_clicks(&conn, commands.clone(), out)?;
     let mut finder = crate::services::icons::IconFinder::for_apps();
     let mut shown: HashMap<String, u32> = HashMap::new();
@@ -115,7 +115,7 @@ fn notify_loop(rx: mpsc::Receiver<Msg>, out: channel::Sender<Launch>) -> zbus::R
                     Ok(id) => {
                         shown.insert(key, id);
                         if let Ok(mut c) = commands.lock() {
-                            c.insert(id, found.command);
+                            c.insert(id, (found.command, found.opener));
                         }
                     }
                     Err(e) => eprintln!("Không hiện được thông báo thiết bị: {e}"),
@@ -134,16 +134,31 @@ fn notify_loop(rx: mpsc::Receiver<Msg>, out: channel::Sender<Launch>) -> zbus::R
     Ok(())
 }
 
+/// Lệnh mở của từng thông báo đang hiện, theo mã thông báo.
+type Commands = Arc<Mutex<HashMap<u32, (String, Opener)>>>;
+
+/// Tên file .desktop của trình quản lý tệp mặc định (`xdg-mime` đọc mimeapps.list của desktop
+/// đang chạy, theo `XDG_CURRENT_DESKTOP`).
+fn default_folder_app() -> Option<String> {
+    let out = std::process::Command::new("xdg-mime").args(["query", "default", "inode/directory"]).output().ok()?;
+    let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !id.is_empty()).then_some(id)
+}
+
 /// Người dùng bấm thông báo (ActionInvoked): gửi lệnh mở về thanh bar.
-fn listen_clicks(conn: &zbus::blocking::Connection, commands: Arc<Mutex<HashMap<u32, String>>>, out: channel::Sender<Launch>) -> zbus::Result<()> {
+fn listen_clicks(conn: &zbus::blocking::Connection, commands: Commands, out: channel::Sender<Launch>) -> zbus::Result<()> {
     let rule = format!("type='signal',interface='{DEST}',member='ActionInvoked'");
     let iter = zbus::blocking::MessageIterator::for_match_rule(rule.as_str(), conn, Some(64))?;
     std::thread::spawn(move || {
         for msg in iter.flatten() {
             let Ok((id, _action)) = msg.body().deserialize::<(u32, String)>() else { continue };
             let command = commands.lock().ok().and_then(|c| c.get(&id).cloned());
-            if let Some(command) = command {
-                if out.send(Launch { command }).is_err() {
+            if let Some((command, opener)) = command {
+                let app_ids = match opener {
+                    Opener::Dolphin => dolphin_ids(),
+                    Opener::Folders => folder_app_ids(default_folder_app().as_deref()),
+                };
+                if out.send(Launch { command, app_ids }).is_err() {
                     break;
                 }
             }

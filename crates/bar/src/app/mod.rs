@@ -369,12 +369,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .map_err(|e| e.error)?;
-    // Bấm thông báo thiết bị vừa cắm: compositor mở Dolphin (kèm mã kích hoạt, cửa sổ ra trước).
+    // Bấm thông báo thiết bị vừa cắm: compositor mở Dolphin hoặc trình quản lý tệp mặc định (kèm mã
+    // kích hoạt, cửa sổ ra trước).
     event_loop
         .handle()
         .insert_source(devices_channel, |event, _, bar| {
             if let channel::Event::Msg(launch) = event {
-                bar.run_command(launch.command, crate::model::devices::dolphin_ids());
+                bar.run_command(launch.command, launch.app_ids);
             }
         })
         .map_err(|e| e.error)?;

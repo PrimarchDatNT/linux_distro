@@ -1,6 +1,10 @@
 //! Thiết bị vừa cắm (điện thoại, máy ảnh, USB, thẻ nhớ): nhận ra từ thuộc tính udev thiết bị nào
 //! đáng báo, báo gì, bấm thông báo thì chạy lệnh gì. Nghe udev và gửi thông báo ở
 //! `services::devices`.
+//!
+//! Điện thoại, máy ảnh mở bằng Dolphin (đọc MTP qua KIO, trình quản lý tệp khác thường không đọc
+//! được). USB, thẻ nhớ mở bằng trình quản lý tệp mặc định của desktop (`xdg-open`: trong phiên TRE
+//! đọc `~/.config/tre-mimeapps.list` trước `mimeapps.list`).
 
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
@@ -16,12 +20,25 @@ pub struct Found {
     pub icons: &'static [&'static str],
     /// Lệnh chạy qua `sh -c` khi bấm thông báo.
     pub command: String,
+    /// App mà lệnh mở ra.
+    pub opener: Opener,
+}
+
+/// App mở thiết bị khi bấm thông báo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opener {
+    /// Dolphin (điện thoại, máy ảnh: `mtp:/`).
+    Dolphin,
+    /// Trình quản lý tệp mặc định cho thư mục (`inode/directory`).
+    Folders,
 }
 
 /// Lệnh mở app khi bấm thông báo: chuyển cho compositor chạy (`ipc::Command::Launch`).
+/// `app_ids`: tên nhận dạng cửa sổ của app đó.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Launch {
     pub command: String,
+    pub app_ids: Vec<String>,
 }
 
 const DOLPHIN_IDS: [&str; 2] = ["org.kde.dolphin", "dolphin"];
@@ -29,6 +46,17 @@ const DOLPHIN_IDS: [&str; 2] = ["org.kde.dolphin", "dolphin"];
 /// Tên app Dolphin để compositor nhận ra cửa sổ của nó.
 pub fn dolphin_ids() -> Vec<String> {
     DOLPHIN_IDS.iter().map(|s| s.to_string()).collect()
+}
+
+/// Tên nhận dạng cửa sổ của trình quản lý tệp mặc định, từ tên file .desktop mà
+/// `xdg-mime query default inode/directory` trả về (`file-manager.desktop` → `file-manager`,
+/// `org.kde.dolphin.desktop` → `org.kde.dolphin`). Không biết thì coi là Dolphin.
+pub fn folder_app_ids(default_desktop_id: Option<&str>) -> Vec<String> {
+    let id = default_desktop_id.map(str::trim).and_then(|d| d.strip_suffix(".desktop")).filter(|d| !d.is_empty());
+    match id {
+        Some(id) => vec![id.to_string()],
+        None => dolphin_ids(),
+    }
 }
 
 /// Tên thiết bị trong udev (`Pixel_6a`) thành chữ đọc được (`Pixel 6a`).
@@ -78,6 +106,7 @@ pub fn classify(
                     .into(),
                 icons: if camera { &["camera-photo", "camera"] } else { &["smartphone", "phone", "pda"] },
                 command: "dolphin mtp:/".into(),
+                opener: Opener::Dolphin,
             })
         }
         ("block", "partition" | "disk") => {
@@ -90,17 +119,18 @@ pub fn classify(
             let model = prop("ID_MODEL").map(|m| pretty(&m)).filter(|m| !m.is_empty());
             let name = label.or(model).unwrap_or_else(|| "USB drive".into());
             let size = size_bytes.filter(|s| *s > 0).map(|s| format!(" ({})", human_size(s))).unwrap_or_default();
-            // Gắn ổ (đã gắn thì lấy chỗ đang gắn), rồi mở bằng Dolphin.
+            // Gắn ổ (đã gắn thì lấy chỗ đang gắn), rồi mở bằng trình quản lý tệp mặc định.
             let q = shell_quote(dev);
             let command = format!(
                 "p=$(udisksctl mount --no-user-interaction -b {q} 2>/dev/null | sed -n 's/^Mounted .* at //p' | sed 's/\\.$//'); \
-                 [ -n \"$p\" ] || p=$(findmnt -nro TARGET {q} | head -n1); exec dolphin \"${{p:-/run/media}}\""
+                 [ -n \"$p\" ] || p=$(findmnt -nro TARGET {q} | head -n1); exec xdg-open \"${{p:-/run/media}}\""
             );
             Some(Found {
                 summary: format!("{name}{size} plugged in"),
-                body: "Click to open it in Dolphin.".into(),
+                body: "Click to open it.".into(),
                 icons: &["drive-removable-media-usb", "drive-removable-media", "media-removable"],
                 command,
+                opener: Opener::Folders,
             })
         }
         _ => None,
@@ -133,6 +163,7 @@ mod tests {
         let f = run("usb", "usb_device", &p, None, None).unwrap();
         assert_eq!(f.summary, "Pixel 6a connected");
         assert_eq!(f.command, "dolphin mtp:/");
+        assert_eq!(f.opener, Opener::Dolphin, "MTP: trình quản lý tệp khác thường không đọc được");
         assert!(run("usb", "usb_interface", &p, None, None).is_none(), "chỉ báo một lần cho cả thiết bị");
     }
 
@@ -150,12 +181,21 @@ mod tests {
         let f = run("block", "partition", &p, Some(31_000_000_000), Some("/dev/sdb1")).unwrap();
         assert_eq!(f.summary, "KINGSTON (31.0 GB) plugged in");
         assert!(f.command.contains("udisksctl mount --no-user-interaction -b '/dev/sdb1'"));
-        assert!(f.command.contains("exec dolphin"));
+        assert!(f.command.contains("exec xdg-open \"${p:-/run/media}\""), "mở bằng trình quản lý tệp mặc định");
+        assert_eq!(f.opener, Opener::Folders);
         // Ổ trong máy (NVMe, SATA) và phân vùng không có hệ thống tệp: không báo.
         let internal = props(&[("ID_BUS", "nvme"), ("ID_FS_USAGE", "filesystem")]);
         assert!(run("block", "partition", &internal, Some(1), Some("/dev/nvme0n1p2")).is_none());
         let raw = props(&[("ID_BUS", "usb"), ("ID_PART_TABLE_TYPE", "gpt")]);
         assert!(run("block", "disk", &raw, Some(1), Some("/dev/sdb")).is_none());
+    }
+
+    #[test]
+    fn default_folder_app_ids() {
+        assert_eq!(folder_app_ids(Some("file-manager.desktop\n")), vec!["file-manager"]);
+        assert_eq!(folder_app_ids(Some("org.kde.dolphin.desktop")), vec!["org.kde.dolphin"]);
+        assert_eq!(folder_app_ids(None), dolphin_ids(), "không biết app mặc định: Dolphin");
+        assert_eq!(folder_app_ids(Some("")), dolphin_ids());
     }
 
     #[test]
