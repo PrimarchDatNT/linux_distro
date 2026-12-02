@@ -40,8 +40,9 @@ const RESTORE_GAP: Duration = Duration::from_secs(1);
 pub(super) enum ClipEvent {
     /// Lịch sử đã lưu đọc xong.
     Loaded(Vec<Entry>),
-    /// Đọc xong nội dung lần đổi clipboard thứ `generation`.
-    Read { generation: u64, entry: Option<Entry> },
+    /// Đọc xong nội dung lần đổi clipboard thứ `generation`. `take_over`: bar giữ clipboard thay app
+    /// (app đưa ra chữ mà không gửi được, bar đưa lại đủ mọi kiểu của app, có cả chữ).
+    Read { generation: u64, entry: Option<Entry>, take_over: bool },
 }
 
 pub(super) struct Clip {
@@ -130,11 +131,14 @@ impl Bar {
                 self.clip.save();
                 self.clip_restore();
             }
-            ClipEvent::Read { generation, entry } => {
+            ClipEvent::Read { generation, entry, take_over } => {
                 if generation != self.clip.generation {
                     return;
                 }
                 let Some(entry) = entry else { return };
+                if take_over {
+                    self.clip_offer(entry.clone());
+                }
                 if self.clip.history.push(entry) {
                     self.clip.save();
                 }
@@ -166,8 +170,11 @@ impl Bar {
                 let extras: Vec<(String, OwnedFd)> = plan.extras.iter().filter_map(|m| Some((m.clone(), request(m)?))).collect();
                 let (generation, tx, want) = (self.clip.generation, self.clip.tx.clone(), plan.primary);
                 let spawned = std::thread::Builder::new().name("clipboard-read".into()).spawn(move || {
-                    let entry = io::read_entry((want, primary), extras);
-                    let _ = tx.send(ClipEvent::Read { generation, entry });
+                    let copied = io::read_entry((want, primary), extras);
+                    // Chữ app đưa ra mà rỗng (lấy từ danh sách tệp): bar giữ clipboard để app khác
+                    // dán ra được đường dẫn, nếu bar đưa lại đủ mọi kiểu của app.
+                    let take_over = copied.as_ref().is_some_and(|c| c.text_from_files && c.entry.covers(&mimes));
+                    let _ = tx.send(ClipEvent::Read { generation, entry: copied.map(|c| c.entry), take_over });
                 });
                 if let Err(e) = spawned {
                     eprintln!("Không mở được luồng đọc clipboard: {e}");

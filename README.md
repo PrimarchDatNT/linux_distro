@@ -323,6 +323,9 @@ tiếp không nhảy liền nhiều bài. Ảnh bìa: ảnh trong máy (`file://
   bar mở lại;
 - app vừa chép rồi đóng vẫn dán được: clipboard trống thì bar đặt lại thứ mới nhất (Klipper cũng
   vậy). Đăng nhập lại, clipboard có sẵn thứ chép cuối của lần trước;
+- tệp chép bằng app KDE dùng KSystemClipboard (nút "Copy to Clipboard" của Spectacle sau khi lưu ảnh):
+  app chỉ có danh sách tệp mà vẫn báo có chữ và gửi chữ rỗng. Bar lấy đường dẫn tệp làm chữ của mục, và
+  giữ clipboard thay app, nên dán vào terminal, ô chữ ra đường dẫn, dán vào Dolphin vẫn ra tệp;
 - thứ chép từ trình quản lý mật khẩu (KeePassXC… đánh dấu bằng `x-kde-passwordManagerHint`) không
   bao giờ được lưu; chữ dài quá 512 KB, ảnh quá 24 MB cũng không lưu;
 - lưu ở `~/.local/state/tre/clipboard/` (chỉ chủ máy đọc được), xoá thư mục này là mất hết.

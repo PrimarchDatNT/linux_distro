@@ -179,6 +179,11 @@ impl Entry {
         self.formats.iter().find(|f| f.mime == mime).map(|f| f.data.clone())
     }
 
+    /// Bar đưa lại được mọi kiểu trong `offered` từ mục này: giữ clipboard thay app thì không mất gì.
+    pub fn covers(&self, offered: &[String]) -> bool {
+        offered.iter().all(|m| self.bytes_for(m).is_some())
+    }
+
     /// Tệp đã chép (danh sách tệp kèm mục), đường dẫn đã giải mã.
     pub fn files(&self) -> Vec<String> {
         self.formats.iter().find(|f| f.mime == URI_LIST).map(|f| file_paths(&String::from_utf8_lossy(&f.data))).unwrap_or_default()
@@ -208,6 +213,12 @@ impl Entry {
             Content::Image { width, height, .. } => ("Image".into(), Some(format!("{width} × {height}"))),
         }
     }
+}
+
+/// Chữ thay cho một danh sách tệp: đường dẫn các tệp, mỗi dòng một tệp (`None` nếu danh sách rỗng).
+pub fn text_for_files(uri_list: &[u8]) -> Option<String> {
+    let paths = file_paths(&String::from_utf8_lossy(uri_list));
+    (!paths.is_empty()).then(|| paths.join("\n"))
 }
 
 /// Đường dẫn tệp trong một danh sách `text/uri-list`: các dòng `file://…`, giải mã `%xx`; dòng chú
@@ -435,6 +446,12 @@ mod tests {
         assert_eq!(many.files(), ["/home/d/ánh.png", "/home/d/b.png"]);
         assert_eq!(many.lines().0, "ánh.png and 1 more");
         assert_eq!(percent_decode("50%"), "50%", "%% thiếu số giữ nguyên");
+        // Chữ thay cho danh sách tệp: đường dẫn, mỗi dòng một tệp; địa chỉ khác file:// giữ nguyên.
+        assert_eq!(text_for_files(b"file:///home/d/a%20b.png\r\nhttps://x.org/c\r\n").as_deref(), Some("/home/d/a b.png\nhttps://x.org/c"));
+        assert_eq!(text_for_files(b"# rong\r\n"), None);
+        // Giữ clipboard thay app chỉ khi đưa lại được mọi kiểu của app.
+        assert!(e.covers(&[URI_LIST.into(), "text/plain;charset=utf-8".into(), "text/html".into()]));
+        assert!(!e.covers(&[URI_LIST.into(), "application/x-kde-cutselection".into()]), "dấu cắt tệp không giữ");
     }
 
     #[test]

@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::model::clipboard::{Content, Entry, Format, MAX_FORMAT, MAX_IMAGE, MAX_ITEMS_LIMIT, MAX_TEXT, Want, text_from_bytes};
+use crate::model::clipboard::{Content, Entry, Format, MAX_FORMAT, MAX_IMAGE, MAX_ITEMS_LIMIT, MAX_TEXT, URI_LIST, Want, text_for_files, text_from_bytes};
 
 /// Cỡ ảnh nhỏ trong danh sách (pixel thật, đủ nét ở tỉ lệ 2).
 const THUMB: u32 = 96;
@@ -56,19 +56,37 @@ pub fn entry_from(want: &Want, bytes: Vec<u8>) -> Option<Entry> {
     }
 }
 
+/// Một lần chép đã đọc.
+pub struct Copied {
+    pub entry: Entry,
+    /// App đưa ra kiểu chữ nhưng gửi về rỗng, chữ lấy từ danh sách tệp. KSystemClipboard của KDE làm
+    /// vậy với nội dung chỉ có URL (như nút "Copy to Clipboard" của Spectacle sau khi lưu ảnh): nó
+    /// thêm `text/plain;charset=utf-8` vào các kiểu đưa ra nhưng không có chữ để gửi.
+    pub text_from_files: bool,
+}
+
 /// Đọc một lần chép: nội dung chính từ `primary`, rồi lần lượt các định dạng phụ (đọc không được hay
-/// lớn quá thì bỏ định dạng đó). Nội dung chính không dùng được thì `None`.
-pub fn read_entry(primary: (Want, OwnedFd), extras: Vec<(String, OwnedFd)>) -> Option<Entry> {
+/// lớn quá thì bỏ định dạng đó). Chữ rỗng mà có danh sách tệp thì chữ là đường dẫn các tệp; còn lại,
+/// nội dung chính không dùng được thì `None`.
+pub fn read_entry(primary: (Want, OwnedFd), extras: Vec<(String, OwnedFd)>) -> Option<Copied> {
     let (want, fd) = primary;
-    let mut entry = read_all(fd, limit_for(&want)).and_then(|bytes| entry_from(&want, bytes));
+    let main = read_all(fd, limit_for(&want)).and_then(|bytes| entry_from(&want, bytes));
+    let mut formats = Vec::new();
     for (mime, fd) in extras {
         // Vẫn đọc hết các pipe dù nội dung chính hỏng, để app không chờ ghi mãi.
         let Some(data) = read_all(fd, MAX_FORMAT).filter(|d| !d.is_empty()) else { continue };
-        if let Some(e) = entry.as_mut() {
-            e.formats.push(Format { mime, data: Arc::from(data) });
-        }
+        formats.push(Format { mime, data: Arc::from(data) });
     }
-    entry
+    let (mut entry, text_from_files) = match main {
+        Some(entry) => (entry, false),
+        None if matches!(want, Want::Text(m) if m != URI_LIST) => {
+            let list = formats.iter().find(|f| f.mime == URI_LIST)?;
+            (Entry::text(text_for_files(&list.data)?), true)
+        }
+        None => return None,
+    };
+    entry.formats.extend(formats);
+    Some(Copied { entry, text_from_files })
 }
 
 /// Mã PNG xám của mã QR, mỗi ô `px` × `px` điểm ảnh (chép mã QR ra dạng ảnh).
@@ -370,10 +388,19 @@ mod tests {
             std::thread::spawn(move || write_all(OwnedFd::from(w), data));
             OwnedFd::from(r)
         };
-        let e = read_entry((Want::Text("text/plain"), pipe(b"x")), vec![("text/html".into(), pipe(b"<b>x</b>")), ("text/rtf".into(), pipe(b""))]).unwrap();
-        assert_eq!(e.formats.len(), 1, "định dạng rỗng bị bỏ");
-        assert_eq!(e.bytes_for("text/html").as_deref(), Some(&b"<b>x</b>"[..]));
+        let c = read_entry((Want::Text("text/plain"), pipe(b"x")), vec![("text/html".into(), pipe(b"<b>x</b>")), ("text/rtf".into(), pipe(b""))]).unwrap();
+        assert!(!c.text_from_files);
+        assert_eq!(c.entry.formats.len(), 1, "định dạng rỗng bị bỏ");
+        assert_eq!(c.entry.bytes_for("text/html").as_deref(), Some(&b"<b>x</b>"[..]));
         assert!(read_entry((Want::Text("text/plain"), pipe(b"  ")), vec![("text/html".into(), pipe(b"<i></i>"))]).is_none());
+        // Như nút "Copy to Clipboard" của Spectacle: chữ rỗng, có danh sách tệp → chữ là đường dẫn.
+        let shot = b"file:///home/me/Pictures/Screenshot%20a.png\r\n";
+        let c = read_entry((Want::Text("text/plain;charset=utf-8"), pipe(b"")), vec![("text/uri-list".into(), pipe(shot))]).unwrap();
+        assert!(c.text_from_files);
+        assert_eq!(c.entry.content, Content::Text("/home/me/Pictures/Screenshot a.png".into()));
+        assert_eq!(c.entry.bytes_for("text/uri-list").as_deref(), Some(&shot[..]), "giữ danh sách tệp để dán ra tệp");
+        assert!(c.entry.covers(&["text/uri-list".into(), "text/plain;charset=utf-8".into()]));
+        assert!(read_entry((Want::Text("text/plain"), pipe(b"")), vec![("text/uri-list".into(), pipe(b"# comment only\r\n"))]).is_none());
     }
 
     #[test]
