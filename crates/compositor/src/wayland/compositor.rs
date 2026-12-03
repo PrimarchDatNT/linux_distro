@@ -52,6 +52,7 @@ impl CompositorHandler for Comp {
             let ready = state.loop_handle.insert_source(source, move |_, _, data| {
                 let dh = data.display_handle.clone();
                 data.state.client_compositor_state(&client).blocker_cleared(&mut data.state, &dh);
+                data.state.queue_redraw();
                 Ok(())
             });
             if ready.is_ok() {
@@ -77,6 +78,10 @@ impl CompositorHandler for Comp {
         }
         self.handle_xdg_commit(surface);
         self.handle_layer_commit(surface);
+        // Commit không chỉ tới lúc xử lý tin của app (sau đó vòng sự kiện tự hẹn vẽ lại): commit bị chốt
+        // chờ GPU của app (`new_surface`) được áp dụng sau, từ nguồn sự kiện của chốt. Không hẹn vẽ ở
+        // đây thì khung đó nằm chờ tới khi có gì khác đổi (rê chuột): video Brave đứng hình cả giây.
+        self.queue_redraw();
     }
 }
 
