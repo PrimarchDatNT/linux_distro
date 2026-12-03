@@ -3,9 +3,9 @@
 # Sau khi cài: đăng xuất, chọn phiên "TRE" ở màn hình đăng nhập.
 
 pkgname=tre-desktop
-pkgver=0.24.9
+pkgver=0.25.0
 pkgrel=1
-pkgdesc="TRE: desktop viết bằng Rust, compositor Wayland tự viết, ba desktop, thanh bar, màn khoá"
+pkgdesc="TRE: desktop viết bằng Rust, compositor Wayland tự viết, ba desktop, thanh bar, màn khoá, màn hình đăng nhập"
 arch=('x86_64' 'aarch64')
 url="https://github.com/PrimarchDatNT/linux_distro"
 license=('LicenseRef-unspecified' 'OFL-1.1' 'ISC')
@@ -38,6 +38,7 @@ optdepends=(
   'xdg-desktop-portal-kde: hộp chọn tệp, "mở bằng…" của KDE cho app GTK, Chromium, Electron, Flatpak'
   'plasma-desktop: app mặc định theo kiểu file như KDE (Gwenview cho ảnh, Dolphin cho thư mục…)'
   'breeze-icons: biểu tượng cho app trong khay ứng dụng chạy nền (hoặc papirus-icon-theme)'
+  'greetd: màn hình đăng nhập TRE (bật bằng sudo tre-greeter-setup)'
 )
 # Trước 0.21.0 gói tên linux-distro-desktop: cài gói này thay cho gói đó.
 conflicts=('linux-distro-desktop')
@@ -62,7 +63,7 @@ _root() { cd "$startdir/../.."; }
 build() {
   _root
   export CARGO_TARGET_DIR="$srcdir/target"
-  cargo build --release --locked -p compositor -p bar -p lock
+  cargo build --release --locked -p compositor -p bar -p lock -p greeter
 }
 
 check() {
@@ -79,6 +80,11 @@ package() {
   install -Dm755 "$srcdir/target/release/bar" "$pkgdir/usr/bin/tre-bar"
   install -Dm755 "$srcdir/target/release/lock" "$pkgdir/usr/bin/tre-lock"
   install -Dm644 packaging/tre-lock.pam "$pkgdir/etc/pam.d/tre-lock"
+  # Màn hình đăng nhập cho greetd (README, mục Màn hình đăng nhập): bật bằng tre-greeter-setup.
+  install -Dm755 "$srcdir/target/release/greeter" "$pkgdir/usr/bin/tre-greeter"
+  install -Dm755 packaging/tre-greeter-setup "$pkgdir/usr/bin/tre-greeter-setup"
+  install -Dm755 packaging/tre-greeter-session "$pkgdir/usr/lib/tre/greeter-session"
+  install -Dm755 packaging/tre-login-shell "$pkgdir/usr/lib/tre/login-shell"
   install -Dm755 packaging/tre-session "$pkgdir/usr/bin/tre-session"
   install -Dm644 packaging/tre.desktop "$pkgdir/usr/share/wayland-sessions/tre.desktop"
   install -Dm644 packaging/mako.conf "$pkgdir/usr/share/tre/mako.conf"

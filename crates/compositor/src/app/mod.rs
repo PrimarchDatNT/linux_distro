@@ -51,6 +51,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let nested = std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
     let args = Args::parse(std::env::args().skip(1), nested)?;
     let (hardware, mod_key, command) = (args.hardware, args.mod_key(), args.command.clone());
+    // Màn hình đăng nhập (greetd): chỉ chạy chương trình đăng nhập, xem `services::process::Greeter`.
+    let greeter = args.greeter.clone();
+    let normal = greeter.is_none();
     let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from));
     // Chương trình đi kèm: cạnh file chạy này (bản cài), trong PATH, hoặc tên lúc dựng (cargo).
     let companion = |installed: &str, dev: &str| -> Option<PathBuf> {
@@ -68,11 +71,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let config = crate::domain::config::Config::load();
+    // Màn hình đăng nhập không khoá màn hình (chưa ai đăng nhập).
     let lock_command = match &config.lock_command {
+        _ if !normal => None,
         Some(cmd) => Some(crate::state::lock::LockCommand::Shell(cmd.clone())),
         None => companion("tre-lock", "lock").map(crate::state::lock::LockCommand::Program),
     };
-    let lock_after = config.lock_after_secs;
+    let lock_after = if normal { config.lock_after_secs } else { 0 };
 
     let mut event_loop: EventLoop<'static, LoopData> = EventLoop::try_new()?;
     let display: Display<Comp> = Display::new()?;
@@ -83,6 +88,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let display_handle = display.handle();
     let launcher = Box::new(crate::services::process::Children::default());
     let mut state = Comp::new(&mut event_loop, display, mod_key, config, lock_command, launcher);
+    state.greeter = !normal;
 
     let ipc_path = crate::services::ipc_server::init(&mut event_loop, &mut state)?;
     // An toàn: lúc này chương trình mới chạy một luồng. Mọi app mở từ đây đều thấy các biến này.
@@ -102,10 +108,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         crate::backend::winit::init_winit(&mut event_loop, &mut data)?;
     }
     eprintln!("Compositor chạy trên WAYLAND_DISPLAY={}", data.state.socket_name.to_string_lossy());
-    data.state.night_start();
-
-    data.state.xwayland_pid = session::start_xwayland_satellite(&mut *data.state.launcher);
-    if hardware {
+    if normal {
+        data.state.night_start();
+        data.state.xwayland_pid = session::start_xwayland_satellite(&mut *data.state.launcher);
+    }
+    if hardware && normal {
         // Cho các dịch vụ dbus/systemd (portal, thông báo…) biết phiên Wayland mới.
         if let Some(bin) = platform::path::find_in_path("dbus-update-activation-environment") {
             // XDG_CONFIG_DIRS (có ~/.config/kdedefaults) và QT_QPA_PLATFORMTHEME: cổng KDE và app mở qua
@@ -127,11 +134,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // Dịch vụ khay ứng dụng: giữ tên trước khi mở thanh bar, sống suốt phiên (bar mở lại thì app không
     // mất biểu tượng). Sau mọi lần đặt biến môi trường ở trên: zbus chạy thêm luồng.
-    crate::services::tray_watcher::start();
+    if normal {
+        crate::services::tray_watcher::start();
+    }
     // Thanh bar sập thì tự mở lại; chương trình con nào thoát thì dọn (xem services/process.rs).
     let mut bar = bar.map(crate::services::process::Bar::start);
     let has_bar = bar.is_some();
-    if !has_bar {
+    if !has_bar && normal {
         eprintln!("Không mở thanh bar (không tìm thấy tre-bar, hoặc có --no-bar).");
     }
     {
@@ -148,7 +157,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("Không hẹn được giờ theo dõi thanh bar.");
         }
     }
-    if hardware {
+    if hardware && normal {
         // Dịch vụ D-Bus cho Spectacle (chụp màn hình). Mở sau mọi lần đặt biến môi trường ở trên:
         // zbus chạy thêm luồng, mà đặt biến môi trường chỉ an toàn khi còn một luồng.
         crate::services::screenshot::start(&event_loop.handle());
@@ -183,6 +192,26 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(cmd) = command {
         session::spawn(&mut *data.state.launcher, std::path::Path::new("sh"), &["-c", &cmd]);
     }
+    // Chương trình đăng nhập thoát (đã đăng nhập xong, hoặc lỗi) thì compositor thoát theo, cùng mã
+    // thoát: greetd chờ nó thoát rồi mới mở phiên của người dùng.
+    let greeter_exit = std::rc::Rc::new(std::cell::Cell::new(None::<i32>));
+    if let Some(path) = &greeter {
+        use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+        let mut child = crate::services::process::Greeter::start(path)?;
+        let exit = greeter_exit.clone();
+        let every = std::time::Duration::from_millis(100);
+        event_loop
+            .handle()
+            .insert_source(Timer::from_duration(every), move |_, _, data| match child.exited() {
+                Some(code) => {
+                    exit.set(Some(code));
+                    data.state.loop_signal.stop();
+                    TimeoutAction::Drop
+                }
+                None => TimeoutAction::ToDuration(every),
+            })
+            .map_err(|e| e.error)?;
+    }
 
     event_loop.run(None, &mut data, |data| {
         data.state.space.refresh();
@@ -193,5 +222,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let _ = data.display_handle.flush_clients();
     })?;
     let _ = std::fs::remove_file(&ipc_path);
+    if let Some(code) = greeter_exit.get() {
+        eprintln!("Màn hình đăng nhập đã thoát (mã {code}).");
+        // Trả màn hình, bàn phím cho phiên sắp mở trước khi thoát.
+        drop(data);
+        drop(event_loop);
+        if code != 0 {
+            std::process::exit(code);
+        }
+    }
     Ok(())
 }

@@ -125,6 +125,8 @@ pub struct Comp {
     pub super_alone: bool,
     /// Vừa thả phím Super bấm một mình: báo bar mở menu ứng dụng.
     pub launcher_request: bool,
+    /// Đang chạy làm màn hình đăng nhập (`tre --greeter`): phím tắt không chạy, như lúc khoá.
+    pub greeter: bool,
     /// Hình con trỏ trong lúc kéo cửa sổ tự do (ưu tiên hơn hình theo khe).
     pub grab_cursor: Option<CursorShape>,
     /// Cửa sổ tự do đang được kéo đổi cỡ.
@@ -252,6 +254,7 @@ impl Comp {
             media_repeat: None,
             super_alone: false,
             launcher_request: false,
+            greeter: false,
             grab_cursor: None,
             resizing: None,
             snap_preview: None,

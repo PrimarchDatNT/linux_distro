@@ -46,5 +46,5 @@ jobs:
 
       - name: Biên dịch và chạy test phần chạy mọi hệ điều hành
         run: |
-          cargo check --locked -p compositor -p bar -p lock
-          cargo test --locked -p layout -p ipc -p textrender -p platform -p ui-kit -p bar -p lock -p compositor
+          cargo check --locked -p compositor -p bar -p lock -p greeter
+          cargo test --locked -p layout -p ipc -p textrender -p platform -p ui-kit -p bar -p lock -p greeter -p compositor

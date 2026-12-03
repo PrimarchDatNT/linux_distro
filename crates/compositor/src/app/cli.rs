@@ -25,13 +25,16 @@ pub struct Args {
     /// `-c lệnh`: chạy sẵn lệnh này.
     pub command: Option<String>,
     pub bar: BarChoice,
+    /// `--greeter đường/dẫn`: chạy làm màn hình đăng nhập (greetd): chỉ mở chương trình này, không
+    /// thanh bar, không app tự khởi động, không phím tắt; nó thoát thì compositor thoát theo.
+    pub greeter: Option<PathBuf>,
 }
 
 impl Args {
     /// Đọc tham số `args` (không có tên chương trình). `nested`: đang ở trong một desktop khác
     /// (có `WAYLAND_DISPLAY` hoặc `DISPLAY`), khi đó mặc định chạy lồng.
     pub fn parse(args: impl IntoIterator<Item = String>, nested: bool) -> Result<Self, String> {
-        let mut out = Args { hardware: !nested, mod_key: None, command: None, bar: BarChoice::Companion };
+        let mut out = Args { hardware: !nested, mod_key: None, command: None, bar: BarChoice::Companion, greeter: None };
         let mut args = args.into_iter();
         while let Some(a) = args.next() {
             match a.as_str() {
@@ -48,8 +51,17 @@ impl Args {
                 "-c" | "--command" => out.command = args.next(),
                 "--bar" => out.bar = args.next().map_or(BarChoice::None, |p| BarChoice::Path(p.into())),
                 "--no-bar" => out.bar = BarChoice::None,
+                "--greeter" => match args.next() {
+                    Some(p) if !p.is_empty() => out.greeter = Some(p.into()),
+                    _ => return Err("--greeter cần đường dẫn tới chương trình màn hình đăng nhập".into()),
+                },
                 other => return Err(format!("Không hiểu tham số: {other}")),
             }
+        }
+        if out.greeter.is_some() {
+            // Màn hình đăng nhập không có thanh bar, không chạy lệnh nào khác.
+            out.bar = BarChoice::None;
+            out.command = None;
         }
         Ok(out)
     }
@@ -89,5 +101,16 @@ mod tests {
         assert_eq!(parse(&["--no-bar"], true).unwrap().bar, BarChoice::None);
         assert!(parse(&["--backend", "x11"], true).is_err());
         assert!(parse(&["--gì-đó"], true).is_err());
+    }
+
+    #[test]
+    fn greeter_runs_alone() {
+        let a = parse(&["--backend", "udev", "--greeter", "/usr/bin/tre-greeter", "-c", "foot"], false).unwrap();
+        assert_eq!(a.greeter, Some(PathBuf::from("/usr/bin/tre-greeter")));
+        assert_eq!(a.bar, BarChoice::None, "không thanh bar");
+        assert_eq!(a.command, None, "không lệnh nào khác");
+        assert!(parse(&["--greeter"], false).is_err());
+        assert!(parse(&["--greeter", ""], false).is_err());
+        assert_eq!(parse(&[], false).unwrap().greeter, None);
     }
 }

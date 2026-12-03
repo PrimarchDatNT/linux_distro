@@ -1,0 +1,19 @@
+#!/bin/sh
+# Chạy lệnh của một phiên desktop (các tham số) qua shell đăng nhập của người dùng, để phiên có đủ biến
+# môi trường của /etc/profile, ~/.profile, ~/.zprofile… như khi đăng nhập ở TTY hay qua SDDM, Plasma
+# Login. Màn hình đăng nhập TRE (tre-greeter) mở phiên bằng: /usr/lib/tre/login-shell tre-session
+# Không có tham số thì mở phiên TRE (agreety, màn đăng nhập chữ dự phòng, gọi như vậy).
+
+[ $# -gt 0 ] || set -- tre-session
+case "${SHELL##*/}" in
+    bash | zsh)
+        # Shell đăng nhập đọc profile của nó rồi chạy đúng lệnh này, giữ nguyên từng tham số.
+        exec "$SHELL" --login -c 'exec "$@"' tre-login-shell "$@"
+        ;;
+    *)
+        # sh, dash, fish… : đọc profile kiểu sh.
+        [ -f /etc/profile ] && . /etc/profile
+        [ -f "$HOME/.profile" ] && . "$HOME/.profile"
+        exec "$@"
+        ;;
+esac

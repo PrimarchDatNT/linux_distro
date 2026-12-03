@@ -41,7 +41,8 @@ impl Comp {
                 // Bấm hay thả phím nào cũng làm phím âm lượng đang giữ thôi lặp (như niri).
                 self.stop_media_repeat();
                 let mod_key = self.mod_key;
-                let locked = self.lock.active();
+                // Màn hình đăng nhập: chỉ đổi TTY và phím âm lượng / độ sáng, như lúc khoá.
+                let locked = self.lock.active() || self.greeter;
                 let keyboard = self.seat.get_keyboard().expect("bàn phím");
                 let action = keyboard.input::<Action, _>(
                     self,
@@ -85,8 +86,9 @@ impl Comp {
                     self.media_key_pressed(press);
                 } else if let Some(a) = action {
                     self.run_action(a);
-                } else if locked && pressed && !self.lock.owner_alive() {
-                    // Chương trình khoá đã chết, màn hình vẫn che: bấm phím bất kỳ để mở lại nó.
+                } else if self.lock.active() && pressed && !self.lock.owner_alive() {
+                    // Chương trình khoá đã chết, màn hình vẫn che: bấm phím bất kỳ để mở lại nó (màn
+                    // hình đăng nhập không có chương trình khoá).
                     self.spawn_locker();
                 }
             }

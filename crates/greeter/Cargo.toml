@@ -1,0 +1,19 @@
+[package]
+name = "greeter"
+description = "Màn hình đăng nhập (greeter của greetd): chạy trong compositor `tre --greeter`, tự vẽ bằng textrender như màn khoá"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+textrender.workspace = true
+# Giờ, ngày, thư mục XDG, xoá trắng mật khẩu (dùng chung với thanh bar, màn khoá).
+platform.workspace = true
+# Bảng màu, vẽ chữ và hình, nạp font (dùng chung với thanh bar, màn khoá).
+ui-kit = { workspace = true, features = ["wayland"] }
+# Tin IPC của greetd là JSON.
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# "xkbcommon": đổi phím bấm ra chữ theo kiểu bàn phím đang dùng.
+smithay-client-toolkit.workspace = true

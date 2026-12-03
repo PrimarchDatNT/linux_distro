@@ -1,0 +1,34 @@
+#!/bin/sh
+# Màn hình đăng nhập TRE, do greetd chạy bằng tài khoản greeter (/etc/greetd/config.toml:
+# command = "/usr/lib/tre/greeter-session"; bật bằng `sudo tre-greeter-setup`).
+#
+# Mở compositor ở chế độ màn hình đăng nhập (`tre --greeter`); compositor mở tre-greeter. Đăng nhập xong
+# thì cả hai thoát và greetd mở phiên. Compositor hay màn hình đăng nhập không chạy được thì chuyển sang
+# agreety (màn đăng nhập chữ của greetd), để lúc nào cũng đăng nhập được.
+
+state=/var/lib/tre-greeter
+log=/dev/null
+if [ -d "$state" ] && [ -w "$state" ]; then
+    # Nơi ghi nhớ người dùng, phiên lần trước, bộ đệm font và shader (đọc nhanh hơn lần sau), log.
+    export XDG_STATE_HOME="$state" XDG_CACHE_HOME="$state/cache" XDG_CONFIG_HOME="$state/config"
+    log="$state/greeter.log"
+    [ -f "$log" ] && mv -f "$log" "$log.old"
+fi
+
+done_file="${XDG_RUNTIME_DIR:-/tmp}/tre-greeter.done"
+rm -f "$done_file"
+
+# Trong lúc compositor khởi động: màn hình chữ đen, không có con trỏ nhấp nháy.
+printf '\033[?25l\033[H\033[2J' 2>/dev/null
+
+tre --backend udev --greeter /usr/bin/tre-greeter >>"$log" 2>&1
+code=$?
+if [ "$code" -eq 0 ] || [ -e "$done_file" ]; then
+    rm -f "$done_file"
+    exit 0
+fi
+
+echo "tre-greeter-session: màn hình đăng nhập TRE thoát với mã $code, chuyển sang agreety (xem $log)." >&2
+printf '\033[?25h\033[H\033[2J' 2>/dev/null
+echo "The TRE login screen could not start (see $log). Log in here instead."
+exec agreety --cmd /usr/lib/tre/login-shell

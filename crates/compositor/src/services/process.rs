@@ -2,6 +2,7 @@
 //!
 //! - Thanh bar: sập (hay bị tắt) thì mở lại ngay. Nếu nó cứ sập ngay sau khi mở (cài hỏng, thiếu
 //!   thư viện…) thì chờ lâu dần, 1, 2, 4… tối đa 30 giây, để không quay vòng tốn máy.
+//! - Màn hình đăng nhập (`tre --greeter`): chương trình đăng nhập thoát thì compositor thoát theo.
 //! - Mọi chương trình khác mở từ compositor (terminal, màn khoá, autostart, xwayland-satellite…):
 //!   thoát thì được dọn, không nằm lại thành tiến trình "zombie" tới hết phiên.
 //!
@@ -121,6 +122,32 @@ impl Bar {
     }
 }
 
+/// Chương trình đăng nhập của `tre --greeter` (greetd mở compositor, compositor mở chương trình này).
+pub struct Greeter {
+    child: Child,
+}
+
+impl Greeter {
+    pub fn start(path: &std::path::Path) -> std::io::Result<Self> {
+        let child = normal_priority(&mut Command::new(path)).spawn().map_err(|e| {
+            std::io::Error::new(e.kind(), format!("không mở được màn hình đăng nhập {}: {e}", path.display()))
+        })?;
+        Ok(Self { child })
+    }
+
+    /// Mã thoát nếu chương trình đã thoát (bị giết bằng tín hiệu, hay không theo dõi được: 1).
+    pub fn exited(&mut self) -> Option<i32> {
+        match self.child.try_wait() {
+            Ok(None) => None,
+            Ok(Some(status)) => Some(status.code().unwrap_or(1)),
+            Err(e) => {
+                eprintln!("Không theo dõi được màn hình đăng nhập: {e}");
+                Some(1)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +192,25 @@ mod tests {
         bar.tick(t0 + S(1));
         let second = bar.child.as_ref().map(Child::id);
         assert!(second.is_some() && second != first, "đã mở lại");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn greeter_exit_code_is_reported() {
+        let wait = |path: &str| {
+            let mut g = Greeter::start(std::path::Path::new(path)).unwrap();
+            let deadline = Instant::now() + S(5);
+            loop {
+                if let Some(code) = g.exited() {
+                    return code;
+                }
+                assert!(Instant::now() < deadline, "{path} chưa thoát");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        assert_eq!(wait("/usr/bin/true"), 0);
+        assert_eq!(wait("/usr/bin/false"), 1);
+        assert!(Greeter::start(std::path::Path::new("/khong/co/chuong-trinh")).is_err());
     }
 
     #[cfg(unix)]

@@ -59,6 +59,23 @@ impl<'a> Painter<'a> {
         self.text(r, s, size, cx - w / 2.0, baseline, color);
     }
 
+    /// Đồng hồ lớn `hh:mm` căn giữa quanh `cx` (màn khoá, màn đăng nhập). Font đơn cách (`mono`) cho
+    /// dấu ":" rộng bằng một chữ số nên trông thưa; khép ô của nó lại còn khoảng một nửa cho hai bên
+    /// cân (font tỉ lệ như Google Sans thì giữ nguyên).
+    #[allow(clippy::too_many_arguments)]
+    pub fn clock(&mut self, r: &mut Renderer, time: &str, size: f32, cx: f32, baseline: f32, mono: bool, color: Rgb) {
+        let Some((hh, mm)) = time.split_once(':') else {
+            self.centered_at(r, time, size, cx, baseline, color);
+            return;
+        };
+        let (hh_w, colon_w, mm_w) = (self.measure(r, hh, size), self.measure(r, ":", size), self.measure(r, mm, size));
+        let cell = if mono { colon_w * 0.55 } else { colon_w };
+        let x = cx - (hh_w + cell + mm_w) / 2.0;
+        self.text(r, hh, size, x, baseline, color);
+        self.text(r, ":", size, x + hh_w - (colon_w - cell) / 2.0, baseline, color);
+        self.text(r, mm, size, x + hh_w + cell, baseline, color);
+    }
+
     /// Chữ kết thúc ở `x_end`, nằm giữa theo chiều dọc quanh `cy`.
     pub fn right(&mut self, r: &mut Renderer, s: &str, size: f32, x_end: f32, cy: f32, color: Rgb) {
         let w = self.measure(r, s, size);

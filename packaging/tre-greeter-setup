@@ -1,0 +1,129 @@
+#!/bin/sh
+# Bật / tắt màn hình đăng nhập TRE (greetd + tre-greeter) thay cho màn hình đăng nhập đang dùng
+# (Plasma Login, SDDM, GDM…). Có hiệu lực từ lần khởi động máy sau.
+#
+#   sudo tre-greeter-setup            bật
+#   sudo tre-greeter-setup --undo     trả lại màn hình đăng nhập cũ và cấu hình greetd cũ
+#   tre-greeter-setup --status        đang dùng màn hình đăng nhập nào
+#
+# Khi bật: ghi /etc/greetd/config.toml và /etc/pam.d/greetd (bản cũ giữ ở *.tre-backup; PAM thêm mở
+# ví KWallet / GNOME Keyring bằng mật khẩu đăng nhập như Plasma Login), tạo /var/lib/tre-greeter (nhớ
+# người dùng, phiên lần trước; log), tắt màn hình đăng nhập cũ, bật greetd.
+
+set -eu
+
+state=/var/lib/tre-greeter
+config=/etc/greetd/config.toml
+pam=/etc/pam.d/greetd
+previous_file="$state/previous-display-manager"
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'tre-greeter-setup: %s\n' "$*" >&2; exit 1; }
+
+# Dịch vụ màn hình đăng nhập đang bật (plasmalogin.service, sddm.service…), rỗng nếu không có.
+current_dm() {
+    link=$(readlink /etc/systemd/system/display-manager.service 2>/dev/null || true)
+    [ -n "$link" ] && basename "$link"
+}
+
+status() {
+    dm=$(current_dm || true)
+    say "Màn hình đăng nhập đang bật: ${dm:-không có}"
+    if [ "$dm" = greetd.service ] && grep -q '/usr/lib/tre/greeter-session' "$config" 2>/dev/null; then
+        say "greetd đang chạy màn hình đăng nhập TRE."
+    fi
+    [ -f "$previous_file" ] && say "Màn hình đăng nhập cũ (để --undo): $(cat "$previous_file")"
+    return 0
+}
+
+need_root() {
+    [ "$(id -u)" -eq 0 ] || die "cần chạy bằng sudo"
+}
+
+enable() {
+    need_root
+    command -v greetd >/dev/null || die "chưa cài greetd: sudo pacman -S greetd"
+    command -v agreety >/dev/null || die "chưa có agreety (gói greetd-agreety)"
+    getent passwd greeter >/dev/null || die "chưa có tài khoản greeter (cài lại gói greetd)"
+    [ -x /usr/bin/tre-greeter ] && [ -x /usr/lib/tre/greeter-session ] || die "thiếu tre-greeter (cài lại gói tre-desktop)"
+
+    install -d -o greeter -g greeter -m 0750 "$state"
+
+    dm=$(current_dm || true)
+    if [ -n "$dm" ] && [ "$dm" != greetd.service ]; then
+        printf '%s\n' "$dm" >"$previous_file"
+    fi
+
+    [ -e "$config.tre-backup" ] || cp -p "$config" "$config.tre-backup"
+    cat >"$config" <<'CONF'
+# Viết bởi tre-greeter-setup: màn hình đăng nhập TRE. Bản trước giữ ở config.toml.tre-backup;
+# trả lại: sudo tre-greeter-setup --undo
+[terminal]
+vt = 1
+
+[general]
+# Phiên mở qua shell đăng nhập của người dùng (/usr/lib/tre/login-shell đọc profile), như Plasma
+# Login, SDDM; greetd không đọc thêm lần nữa.
+source_profile = false
+
+[default_session]
+command = "/usr/lib/tre/greeter-session"
+user = "greeter"
+CONF
+
+    [ -e "$pam.tre-backup" ] || cp -p "$pam" "$pam.tre-backup"
+    cat >"$pam" <<'PAM'
+#%PAM-1.0
+# Viết bởi tre-greeter-setup (bản trước: greetd.tre-backup). Như cấu hình gốc của greetd, thêm mở ví
+# KWallet / GNOME Keyring bằng mật khẩu đăng nhập như Plasma Login, SDDM (dòng "-": bỏ qua nếu máy
+# không có module đó).
+
+auth       required     pam_securetty.so
+auth       requisite    pam_nologin.so
+auth       include      system-local-login
+-auth      optional     pam_gnome_keyring.so
+-auth      optional     pam_kwallet5.so
+
+account    include      system-local-login
+
+password   include      system-local-login
+-password  optional     pam_gnome_keyring.so use_authtok
+
+session    include      system-local-login
+-session   optional     pam_gnome_keyring.so auto_start
+-session   optional     pam_kwallet5.so auto_start
+PAM
+
+    if [ -n "$dm" ] && [ "$dm" != greetd.service ]; then
+        systemctl disable "$dm"
+    fi
+    systemctl enable greetd.service
+    say "Đã bật màn hình đăng nhập TRE. Khởi động lại máy để dùng."
+    say "Trả lại màn hình đăng nhập cũ: sudo tre-greeter-setup --undo"
+}
+
+undo() {
+    need_root
+    [ -e "$config.tre-backup" ] && mv -f "$config.tre-backup" "$config"
+    [ -e "$pam.tre-backup" ] && mv -f "$pam.tre-backup" "$pam"
+    previous=""
+    [ -f "$previous_file" ] && previous=$(cat "$previous_file")
+    if [ "$(current_dm || true)" = greetd.service ]; then
+        systemctl disable greetd.service
+    fi
+    if [ -n "$previous" ]; then
+        systemctl enable "$previous"
+        rm -f "$previous_file"
+        say "Đã trả lại $previous. Khởi động lại máy để dùng."
+    else
+        say "Không biết màn hình đăng nhập cũ: bật lại bằng tay, ví dụ sudo systemctl enable plasmalogin.service"
+    fi
+}
+
+case "${1:-}" in
+    "") enable ;;
+    --undo) undo ;;
+    --status) status ;;
+    -h | --help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) die "không hiểu tham số: $1 (xem --help)" ;;
+esac

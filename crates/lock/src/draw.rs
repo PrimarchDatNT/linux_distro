@@ -57,21 +57,6 @@ impl Fonts {
     }
 }
 
-/// Đồng hồ lớn. Font đơn cách cho dấu ":" rộng bằng một chữ số nên trông thưa; khép ô của nó lại
-/// còn khoảng một nửa cho hai bên cân (font tỉ lệ như Google Sans thì giữ nguyên).
-fn draw_clock(p: &mut Painter, r: &mut Renderer, time: &str, size: f32, cx: f32, baseline: f32, mono: bool) {
-    let Some((hh, mm)) = time.split_once(':') else {
-        p.centered_at(r, time, size, cx, baseline, FG);
-        return;
-    };
-    let (hh_w, colon_w, mm_w) = (p.measure(r, hh, size), p.measure(r, ":", size), p.measure(r, mm, size));
-    let cell = if mono { colon_w * 0.55 } else { colon_w };
-    let x = cx - (hh_w + cell + mm_w) / 2.0;
-    p.text(r, hh, size, x, baseline, FG);
-    p.text(r, ":", size, x + hh_w - (colon_w - cell) / 2.0, baseline, FG);
-    p.text(r, mm, size, x + hh_w + cell, baseline, FG);
-}
-
 /// Vẽ màn khoá rộng `width` × cao `height` pixel logic ở tỉ lệ `scale`.
 pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) -> Canvas {
     let w_px = (width as f32 * scale).round() as u32;
@@ -85,7 +70,7 @@ pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) ->
     // Khối giữa cao chừng 270 px, đặt lệch lên trên một chút cho cân mắt.
     let top = (h / 2.0 - 165.0).max(24.0);
     let clock_base = top + 64.0;
-    draw_clock(&mut p, light, v.time, 88.0, cx, clock_base, *mono);
+    p.clock(light, v.time, 88.0, cx, clock_base, *mono, FG);
     let date_base = clock_base + 36.0;
     p.centered_at(regular, v.date, 15.0, cx, date_base, MUTED);
 

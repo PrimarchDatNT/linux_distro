@@ -51,6 +51,8 @@ crates/
     app/         `Bar`: nối tất cả trên Wayland; xử lý bấm, phím; `wayland.rs` là phần sctk
   lock/        Màn hình khoá (`tre-lock`): client ext-session-lock, kiểm tra mật khẩu qua PAM,
                tự vẽ bằng ui-kit. Không dùng `ipc`: chạy được trên mọi compositor có ext-session-lock.
+  greeter/     Màn hình đăng nhập (`tre-greeter`) cho greetd: client layer-shell trong `tre --greeter`,
+               đăng nhập qua giao thức IPC của greetd, tự vẽ bằng ui-kit giống màn khoá.
   font-lab/    Công cụ xuất ảnh so sánh các kiểu render với tiếng Việt.
 ```
 
@@ -103,6 +105,32 @@ và chọn phiên TRE. Cũng có thể thử phiên thật từ TTY: `Ctrl+Alt+F
 **Thử khoá màn hình an toàn:** chạy `tre-lock --check` trong terminal, gõ mật khẩu. Ra
 "Correct password" thì màn khoá chắc chắn mở được. Sau đó thử khoá trong bản chạy lồng (`Alt+L`): có
 kẹt thì chỉ cần đóng cửa sổ đó.
+
+**Màn hình đăng nhập TRE (tuỳ chọn).** Thay Plasma Login, SDDM… bằng màn hình đăng nhập của TRE,
+chạy trên greetd: hiện sau vài giây kể cả trên ổ cứng quay (Plasma Login mất khoảng 30 giây vì phải
+nạp KWin, Plasma, PipeWire), giao diện giống màn khoá.
+
+```sh
+sudo pacman -S greetd
+sudo tre-greeter-setup            # bật; khởi động lại máy để dùng
+sudo tre-greeter-setup --undo     # trả lại màn hình đăng nhập cũ
+tre-greeter-setup --status
+```
+
+`tre-greeter-setup` ghi `/etc/greetd/config.toml` và `/etc/pam.d/greetd` (bản cũ giữ ở
+`*.tre-backup`; PAM thêm mở ví KWallet / GNOME Keyring bằng mật khẩu đăng nhập như Plasma Login), tạo
+`/var/lib/tre-greeter` (nhớ người dùng và phiên lần trước, bộ đệm font và shader, `greeter.log`), tắt
+màn hình đăng nhập cũ, bật greetd. greetd chạy `/usr/lib/tre/greeter-session` bằng tài khoản
+`greeter`: script mở `tre --greeter /usr/bin/tre-greeter` (compositor không thanh bar, không app tự
+khởi động, phím tắt không chạy trừ đổi TTY và phím âm lượng / độ sáng; màn hình đăng nhập thoát thì
+compositor thoát theo). Màn hình đăng nhập cho chọn người dùng (`↑`/`↓` hoặc hai mũi tên cạnh tên,
+khi máy có nhiều tài khoản), phiên (`F3` hoặc nút góc dưới bên trái: mọi phiên Wayland trong
+`wayland-sessions`, TRE đứng đầu), tắt máy và khởi động lại (góc dưới bên phải, bấm hai lần). Phiên
+mở qua shell đăng nhập của người dùng (`/usr/lib/tre/login-shell` đọc `/etc/profile`, `~/.profile`,
+`~/.zprofile`…) như Plasma Login, SDDM. Compositor hay màn hình đăng nhập không chạy được thì script
+chuyển sang `agreety` (màn đăng nhập chữ của greetd), để lúc nào cũng đăng nhập được; xem lỗi ở
+`/var/lib/tre-greeter/greeter.log`. Xem trước không cần greetd: `tre-greeter --preview dn.png`,
+`tre-greeter --list` (người dùng, phiên sẽ hiện).
 
 **Máy có ananicy-cpp (CachyOS):** gói cài thêm `/etc/ananicy.d/tre.rules`. Màn hình đăng
 nhập bị ananicy xếp loại "Launcher" (nice 16) và compositor do nó mở thừa kế nice 16: máy hơi bận là
