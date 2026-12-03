@@ -8,8 +8,9 @@
 //! dạng, mỗi lần một ít (không làm nghẽn vòng lặp chính khi trả lời).
 //!
 //! "Lỡ nhịp": khi compositor đang vẽ liên tục (bắt đầu vẽ trong vòng một chu kỳ sau lần hiện
-//! trước), hai khung liên tiếp cách nhau quá 1,5 chu kỳ làm mới. Lúc máy rảnh, khung cách xa là
-//! bình thường (chỉ vẽ khi có thay đổi), không tính. Giật nặng (lỡ từ 2 nhịp) ghi một dòng vào
+//! trước, và còn ít nhất `LATE_START` tới vblank kế tiếp), hai khung liên tiếp cách nhau quá 1,5 chu
+//! kỳ làm mới. Lúc máy rảnh, khung cách xa là bình thường (chỉ vẽ khi có thay đổi), không tính; thay
+//! đổi tới sát vblank (app gửi khung muộn) thì không khung nào kịp, cũng không tính. Giật nặng (lỡ từ 2 nhịp) ghi một dòng vào
 //! session.log, tối đa một dòng mỗi 5 giây.
 //!
 //! Phần đầu (ghi, tính) không phụ thuộc Smithay, có test. Phần cuối là lệnh `--stats`.
@@ -32,6 +33,9 @@ const PRESENT_WAIT: Duration = Duration::from_secs(1);
 const HITCHES: usize = 20;
 /// Ghi giật nặng vào log tối đa một lần mỗi chừng này.
 const HITCH_LOG_EVERY: Duration = Duration::from_secs(5);
+/// Bắt đầu vẽ khi chỉ còn ít hơn chừng này tới vblank kế tiếp thì không khung nào kịp (GPU vẽ và
+/// đưa khung lên cần ~1,5–2 ms): thay đổi tới quá muộn, không tính là compositor lỡ nhịp.
+const LATE_START: Duration = Duration::from_millis(2);
 
 #[derive(Clone, Copy, Debug)]
 struct Frame {
@@ -164,7 +168,7 @@ impl FrameStats {
             slot
         };
         self.next = (slot + 1) % CAPACITY;
-        let continuous = prev_vblank.is_some_and(|v| r.started.saturating_duration_since(v) < r.refresh);
+        let continuous = prev_vblank.is_some_and(|v| r.started.saturating_duration_since(v) + LATE_START < r.refresh);
         r.queued.then_some(Pending { slot, seq: self.seq, queued_at: r.done, continuous })
     }
 
@@ -412,6 +416,23 @@ mod tests {
         assert_eq!(r.outputs[0].missed, 0);
         assert_eq!(r.outputs[0].empty, 1);
         assert!(r.hitches.is_empty());
+    }
+
+    #[test]
+    fn changes_arriving_right_before_vblank_are_not_misses() {
+        let t0 = Instant::now();
+        let mut st = FrameStats::new(t0);
+        let vblank = Some(t0);
+        // Thay đổi tới 9 ms sau vblank (ở 100 Hz, còn 1 ms): không thể kịp, hiện ở vblank sau nữa.
+        let p = frame(&mut st, t0, 9, 0, true, vblank).unwrap();
+        let late = t0 + Duration::from_millis(20);
+        st.presented(p, late, vblank);
+        // Còn 3 ms mà vẫn trễ: compositor lỡ nhịp.
+        let p = frame(&mut st, t0, 27, 1, true, Some(late)).unwrap();
+        st.presented(p, t0 + Duration::from_millis(40), Some(late));
+        let r = st.report(t0 + Duration::from_millis(50), 10, 0, |_| None);
+        assert_eq!(r.outputs[0].missed, 1, "chỉ khung thứ hai");
+        assert_eq!(r.hitches.len(), 1);
     }
 
     #[test]

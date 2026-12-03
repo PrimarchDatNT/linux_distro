@@ -133,7 +133,7 @@ pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) ->
     y += SUMMARY_H;
 
     // Khoảng cách giữa hai khung.
-    title(&mut p, fonts, "Frame interval", &[("on time", ACCENT), ("missed vblank", RED), ("after idle", DIM)], y);
+    title(&mut p, fonts, "Frame interval", &[("on time", ACCENT), ("missed vblank", RED), ("idle or late", DIM)], y);
     y += TITLE_H;
     let top = y;
     interval_chart(&mut p, fonts, &cols, plot, refresh, y, INTERVAL_H, x1);
@@ -454,7 +454,7 @@ pub fn frame_details(tl: &Timeline, fr: &ipc::TraceFrame, end: f64) -> String {
     match fr.interval_ms {
         Some(iv) if fr.missed > 0 => s += &format!(" · interval {iv:.1} ms (missed {})", fr.missed),
         Some(iv) => s += &format!(" · interval {iv:.1} ms"),
-        None => s += " · after idle",
+        None => s += " · after idle or a late change (not counted)",
     }
     s += &format!(" · render {:.2} ms", fr.render_ms);
     if let Some(l) = fr.latency_ms {

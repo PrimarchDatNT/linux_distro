@@ -36,6 +36,7 @@ use smithay::reexports::drm::control::Device as _;
 use smithay::reexports::drm::control::crtc;
 use smithay::reexports::input::Libinput;
 use smithay::reexports::rustix::fs::OFlags;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Clock, DeviceFd, Monotonic};
 use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState};
 use smithay::wayland::presentation::PresentationState;
@@ -93,6 +94,15 @@ impl Backend for Udev {
 
     fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
         self.renderer.import_dmabuf(dmabuf, None).is_ok()
+    }
+
+    /// Smithay giữ ảnh đã nhập tới lần commit sau, nên lúc dựng cảnh không phải nhập lại.
+    fn import_surface(&mut self, surface: &WlSurface) {
+        if !self.session.is_active() {
+            return;
+        }
+        // Lỗi (ảnh hỏng) thì Smithay tự ghi log; lúc dựng cảnh sẽ thử nhập lại như trước.
+        let _ = smithay::backend::renderer::utils::import_surface_tree(&mut self.renderer, surface);
     }
 
     fn change_vt(&mut self, vt: i32) {

@@ -188,13 +188,23 @@ tre --stats --json       # dữ liệu thô
 ```
 
 Thấy giật thì chạy ngay: số liệu của lúc giật vẫn còn. Giật nặng (lỡ từ 2 nhịp khi đang vẽ liên tục)
-còn được ghi một dòng vào session.log (tối đa một dòng mỗi 5 giây).
+còn được ghi một dòng vào session.log (tối đa một dòng mỗi 5 giây). "Lỡ nhịp" chỉ tính khi compositor
+còn thời gian: thay đổi tới khi chỉ còn dưới 2 ms tới lần làm mới kế tiếp (app gửi khung muộn) thì
+không khung nào kịp, không tính.
+
+**Nhịp vẽ.** Còn thay đổi chưa vẽ lúc màn hình vừa làm mới thì compositor đợi một lúc rồi mới vẽ
+khung kế tiếp (để app kịp gửi khung mới), nhưng luôn chừa ít nhất 6 ms trước lần làm mới sau, nhiều
+hơn nếu gần đây có lần dựng cảnh lâu (lần dựng lâu nhất cộng 3 ms, giảm một nửa mỗi giây): 60 Hz đợi
+10 ms như trước, 100 Hz đợi 4 ms, 144 Hz gần như vẽ ngay. App vẽ bằng CPU (Konsole và app Qt Widgets,
+app GTK3) gửi ảnh trong bộ nhớ thường: compositor chép ảnh lên GPU ngay lúc app gửi (nếu cửa sổ
+đang hiện), không phải lúc dựng cảnh sát giờ làm mới.
 
 **TRE Performance** (`tre-perf`, trong menu ứng dụng): xem số liệu đó dạng biểu đồ, theo thời gian thật.
 
 - *Frame interval*: mỗi khung là một cột phủ đúng khoảng thời gian từ khung trước tới nó, cao bằng
   khoảng cách đó; xanh là đúng nhịp, đỏ là lỡ nhịp (khối đỏ rộng, cao gấp đôi), vạch xám thấp là khung
-  vẽ sau lúc rảnh (máy chỉ vẽ khi có thay đổi, không tính là giật). Vạch ngang ở 1 và 2 chu kỳ màn hình.
+  vẽ sau lúc rảnh hoặc thay đổi tới quá muộn (máy chỉ vẽ khi có thay đổi, không tính là giật). Vạch
+  ngang ở 1 và 2 chu kỳ màn hình.
 - *Render and present*: CPU dựng cảnh (cột xanh dương) và từ lúc đưa khung lên tới lúc màn hình hiện
   (chấm vàng). *Frames per second*: số khung mỗi giây.
 - *Apps drawing*: mỗi app (cửa sổ) một dòng, mỗi lần app vẽ (commit) một vạch, thẳng hàng với biểu đồ

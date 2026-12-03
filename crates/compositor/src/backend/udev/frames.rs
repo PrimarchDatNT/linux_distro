@@ -48,6 +48,8 @@ pub(super) struct Screen {
     /// Lần màn hình hiện khung gần nhất, và khung đang chờ hiện (số liệu, `domain::stats`).
     last_vblank: Option<Instant>,
     pending_stat: Option<crate::domain::stats::Pending>,
+    /// Thời gian dựng cảnh gần đây: quyết định đợi bao lâu sau vblank rồi mới vẽ khung kế tiếp.
+    pacing: crate::domain::pacing::Pacing,
 }
 
 impl Screen {
@@ -63,6 +65,7 @@ impl Screen {
             scheduled: None,
             last_vblank: None,
             pending_stat: None,
+            pacing: Default::default(),
         }
     }
 
@@ -139,8 +142,9 @@ impl Udev {
     }
 }
 
-/// Màn hình đã hiện khung hình vừa đưa lên. Còn thay đổi chưa vẽ thì hẹn vẽ sau ~60% chu kỳ
-/// làm mới (như anvil), để app kịp vẽ xong; không thì nghỉ tới khi có thay đổi.
+/// Màn hình đã hiện khung hình vừa đưa lên. Còn thay đổi chưa vẽ thì hẹn vẽ sau một lúc, để app
+/// kịp vẽ xong mà vẫn chừa đủ thời gian dựng cảnh trước vblank kế tiếp (`domain::pacing`: 60 Hz đợi
+/// 10 ms, 100 Hz đợi 4 ms, ít hơn nếu gần đây dựng cảnh lâu); không thì nghỉ tới khi có thay đổi.
 ///
 /// Báo các app có hình trong khung vừa hiện: hiện lúc nào (theo đồng hồ của màn hình), chu kỳ làm
 /// mới bao nhiêu (presentation-time). Chromium, Electron (Brave, Slack…) dựa vào đó để vẽ đúng
@@ -170,7 +174,7 @@ pub(super) fn frame_finish(state: &mut Comp, crtc: crtc::Handle, metadata: Optio
         Ok(_) => {}
         Err(e) => eprintln!("Lỗi sau khi hiện khung hình: {e:?}"),
     }
-    let next = screen.dirty.then(|| screen.frame_time().mul_f64(0.6));
+    let next = screen.dirty.then(|| screen.pacing.delay(screen.frame_time(), now));
     let shown_locked = std::mem::take(&mut screen.lock_frame_pending).then(|| screen.output.clone());
     if let Some(output) = shown_locked {
         state.lock_frame_shown(&output);
@@ -267,6 +271,9 @@ pub(super) fn render_screen(state: &mut Comp, crtc: crtc::Handle) {
         cursor_plane: planes.1,
         elements: element_count,
     };
+    if queued {
+        screen.pacing.record(rendered.done.saturating_duration_since(started), rendered.done);
+    }
     screen.pending_stat = state.stats.rendered(&output.name(), rendered, screen.last_vblank);
 
     state.send_frames(&output);

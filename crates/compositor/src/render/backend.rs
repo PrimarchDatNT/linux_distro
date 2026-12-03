@@ -5,6 +5,7 @@ use std::any::Any;
 
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::output::{Mode, Output};
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 
 use crate::domain::config::ModeInfo;
 use crate::render::cursor::PointerLook;
@@ -19,6 +20,10 @@ pub trait Backend: Any {
     fn capture(&mut self, output: &Output, scene: &Scene<'_>, pointer: Option<&PointerLook<'_>>) -> Result<(i32, i32, Vec<u8>), String>;
     /// App gửi ảnh nằm sẵn trên GPU (dmabuf): nhập được vào bộ vẽ không.
     fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool;
+    /// App đang hiện trên màn hình vừa gửi khung mới (`surface` là bề mặt gốc): nhập ảnh của nó vào
+    /// bộ vẽ ngay (app vẽ bằng CPU như Konsole: chép ảnh lên GPU), thay vì lúc dựng cảnh sát vblank.
+    /// Backend tự vẽ liên tục (winit) thì bỏ qua.
+    fn import_surface(&mut self, _surface: &WlSurface) {}
     /// Ctrl+Alt+F1…F12: sang TTY khác (chỉ khi chạy trên phần cứng).
     fn change_vt(&mut self, vt: i32);
     /// Đổi được màu màn hình (bảng gamma của card) cho Night Light không.

@@ -15,6 +15,8 @@ use smithay::{
     delegate_compositor, delegate_shm,
 };
 
+use smithay::desktop::{WindowSurfaceType, layer_map_for_output};
+
 use crate::state::surface::root_surface;
 use crate::state::{ClientState, Comp};
 
@@ -32,16 +34,32 @@ impl CompositorHandler for Comp {
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
         if !is_sync_subsurface(surface) {
-            if let Some(id) = self.desks.id_of(&root_surface(surface)) {
+            let root = root_surface(surface);
+            if let Some(id) = self.desks.id_of(&root) {
                 self.stats.commit(id);
                 if let Some(w) = self.desks.window(id) {
                     w.on_commit();
                 }
                 self.reposition(id);
             }
+            if self.shown_on_screen(&root) {
+                self.backend.import_surface(&root);
+            }
         }
         self.handle_xdg_commit(surface);
         self.handle_layer_commit(surface);
+    }
+}
+
+impl Comp {
+    /// Bề mặt gốc `root` đang hiện trên màn hình: cửa sổ ở desktop đang xem (cửa sổ desktop khác bị
+    /// gỡ khỏi `space`), thanh bar / lớp của một màn hình, hay menu bật lên. Chỉ những bề mặt này mới
+    /// được nhập ảnh ngay lúc commit; app ẩn có vẽ cũng không tốn công chép ảnh.
+    fn shown_on_screen(&self, root: &WlSurface) -> bool {
+        let window = self.space.elements().any(|w| w.toplevel().is_some_and(|t| t.wl_surface() == root));
+        window
+            || self.popups.find_popup(root).is_some()
+            || self.space.outputs().any(|o| layer_map_for_output(o).layer_for_surface(root, WindowSurfaceType::TOPLEVEL).is_some())
     }
 }
 
