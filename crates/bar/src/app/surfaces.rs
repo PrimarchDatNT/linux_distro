@@ -232,6 +232,15 @@ impl Bar {
         self.draw();
     }
 
+    /// Danh sách app đọc xong ở luồng nền (lúc bar vừa mở): tên và biểu tượng cho tab. Tab đã vẽ
+    /// trước đó (chưa biết tên biểu tượng của app) thì tìm lại biểu tượng.
+    pub(super) fn apps_loaded(&mut self, all: &[App]) {
+        self.app_names = apps::name_map(all);
+        self.app_icon_names = apps::icon_map(all);
+        self.tab_icons.clear();
+        self.draw();
+    }
+
     /// Mở menu ứng dụng: đọc lại danh sách app (app vừa cài cũng có), đóng trung tâm điều khiển.
     pub(super) fn open_launcher(&mut self) {
         if self.launcher.is_some() {

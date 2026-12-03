@@ -18,6 +18,10 @@ use cli::{Args, BarChoice};
 #[cfg(target_os = "linux")]
 const CLIENT_BUFFER_MAX: usize = 4 * 1024 * 1024;
 
+/// Chờ thanh bar vẽ khung đầu tiên tối đa bấy lâu rồi mở các app tự khởi động (bar không lên được).
+#[cfg(target_os = "linux")]
+const AUTOSTART_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 #[cfg(target_os = "linux")]
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     use std::path::PathBuf;
@@ -126,7 +130,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     crate::services::tray_watcher::start();
     // Thanh bar sập thì tự mở lại; chương trình con nào thoát thì dọn (xem services/process.rs).
     let mut bar = bar.map(crate::services::process::Bar::start);
-    if bar.is_none() {
+    let has_bar = bar.is_some();
+    if !has_bar {
         eprintln!("Không mở thanh bar (không tìm thấy tre-bar, hoặc có --no-bar).");
     }
     {
@@ -147,7 +152,21 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         // Dịch vụ D-Bus cho Spectacle (chụp màn hình). Mở sau mọi lần đặt biến môi trường ở trên:
         // zbus chạy thêm luồng, mà đặt biến môi trường chỉ an toàn khi còn một luồng.
         crate::services::screenshot::start(&event_loop.handle());
-        session::autostart(&mut *data.state.launcher);
+        // App tự khởi động mở sau khi thanh bar vẽ khung đầu tiên (`handle_layer_commit`), để không
+        // giành đĩa với nó; thanh bar không lên thì chờ tối đa AUTOSTART_WAIT.
+        data.state.pending_autostart = Some(session::autostart);
+        if has_bar {
+            use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+            let timer = event_loop.handle().insert_source(Timer::from_duration(AUTOSTART_WAIT), |_, _, data| {
+                data.state.run_pending_autostart("Thanh bar chưa hiện");
+                TimeoutAction::Drop
+            });
+            if timer.is_err() {
+                data.state.run_pending_autostart("Không hẹn được giờ chờ thanh bar");
+            }
+        } else {
+            data.state.run_pending_autostart("Không có thanh bar");
+        }
         // Tự khoá khi không dùng máy (chạy lồng thì để desktop bên ngoài lo việc này).
         if lock_after > 0 {
             use smithay::reexports::calloop::timer::{TimeoutAction, Timer};

@@ -11,6 +11,7 @@ use smithay::wayland::shell::wlr_layer::{
 };
 use smithay::delegate_layer_shell;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::wayland::compositor::with_states;
 
 use crate::state::Comp;
@@ -78,16 +79,21 @@ impl Comp {
                 .map(|d| d.lock().expect("khoá dữ liệu layer").initial_configure_sent)
                 .unwrap_or(true)
         });
-        let changed = {
+        let (changed, is_bar) = {
             let mut map = layer_map_for_output(&output);
             let changed = map.arrange();
+            let layer = map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL);
             if !initial_sent {
-                if let Some(layer) = map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL) {
+                if let Some(layer) = layer {
                     layer.layer_surface().send_configure();
                 }
             }
-            changed
+            (changed, layer.is_some_and(|l| l.namespace() == "bar"))
         };
+        // Thanh bar vừa có khung đầu tiên: tới lượt các app tự khởi động.
+        if is_bar && self.pending_autostart.is_some() && with_renderer_surface_state(surface, |s| s.buffer().is_some()).unwrap_or(false) {
+            self.run_pending_autostart("Thanh bar hiện");
+        }
         if changed {
             self.arrange();
         } else {

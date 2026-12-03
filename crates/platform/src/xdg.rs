@@ -69,6 +69,20 @@ pub fn state_home_from(get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf
     home_dir(&get, "XDG_STATE_HOME", ".local/state")
 }
 
+/// `$XDG_CACHE_HOME`, hoặc `~/.cache`.
+pub fn cache_home() -> Option<PathBuf> {
+    cache_home_from(env)
+}
+
+pub fn cache_home_from(get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    home_dir(&get, "XDG_CACHE_HOME", ".cache")
+}
+
+/// Thư mục bộ đệm của distro: `~/.cache/tre` (xoá được, tự tạo lại).
+pub fn app_cache_dir() -> Option<PathBuf> {
+    cache_home().map(|c| c.join(APP_DIR))
+}
+
 /// Thư mục cấu hình của distro: `~/.config/tre`.
 pub fn app_config_dir() -> Option<PathBuf> {
     config_home().map(|c| app_dir_in(&c))

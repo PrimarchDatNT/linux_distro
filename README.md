@@ -153,7 +153,9 @@ Thấy giật thì chạy ngay: số liệu của lúc giật vẫn còn. Giật
 còn được ghi một dòng vào session.log (tối đa một dòng mỗi 5 giây).
 
 Log của phiên nằm ở `~/.local/state/tre/session.log` (lần trước: `session.log.old`).
-Tự khởi động app:
+Tự khởi động app (mở sau khi thanh bar vẽ khung đầu tiên, hoặc sau 10 giây nếu thanh bar chưa lên: vừa
+vào phiên, đĩa còn nguội, fcitx5, cổng KDE, KDE Connect mở cùng lúc thì giành ổ cứng với thanh bar, như
+KDE mở app sau khi panel đã lên; session.log ghi thanh bar hiện sau bao nhiêu giây):
 - Theo chuẩn freedesktop: các mục trong `~/.config/autostart` và `/etc/xdg/autostart`, như khay cập
   nhật của CachyOS hay KDE Connect. Mục dành riêng cho desktop khác (`OnlyShowIn=KDE`…) thì bỏ qua;
   tắt một mục bằng file cùng tên có `Hidden=true` trong `~/.config/autostart`.
@@ -601,7 +603,10 @@ Chọn font theo thứ tự:
 1. Font chung đã chọn trong KDE: dòng `font=` nhóm `[General]` của `kdeglobals`. File font tìm bằng
    `fc-match` như app Qt, GTK. Chữ thường đúng độ đậm đã chọn (Medium thì 500), chữ đậm 700. Cỡ chữ vẫn
    theo thiết kế của từng giao diện. Đổi font trong KDE thì màn khoá nhận ngay lần khoá sau, thanh bar
-   và thanh tiêu đề nhận ở lần vào phiên sau.
+   và thanh tiêu đề nhận ở lần vào phiên sau. Kết quả `fc-match` được nhớ trong `~/.cache/tre/fonts`
+   (lúc vừa vào phiên, đĩa còn nguội, một lần `fc-match` mất hơn một giây trên ổ cứng quay); cài / gỡ
+   font hay đổi luật trong `~/.config/fontconfig` thì thời điểm sửa của bộ đệm, cấu hình fontconfig đổi
+   và các font được tìm lại.
 2. Chưa chọn (hoặc máy không có font đó): Google Sans, đậm hơn một chút (`UI_WEIGHT_BOOST`).
 3. Không có Google Sans: RobotoMono Nerd Font Propo, không có nữa thì một font đơn cách thường gặp.
 

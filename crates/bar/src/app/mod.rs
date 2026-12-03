@@ -60,7 +60,7 @@ use ui_kit::wl::{NoEvents, OnScale};
 
 use crate::link::{self, CompositorLink, FromCompositor};
 use crate::services::system::{self, Backend};
-use crate::model::apps::{self, App};
+use crate::model::apps::App;
 use crate::services::apps as app_files;
 use crate::ui::bar::{Fonts, HEIGHT, Hit, Region};
 use crate::services::icons::IconFinder;
@@ -188,7 +188,7 @@ struct Bar {
     icon_finder: Option<IconFinder>,
     /// Phần lẻ của lần cuộn bàn di chuột trên menu.
     menu_scroll: f64,
-    /// Tên app theo mã, cho tab cửa sổ (đọc lúc bar mở và mỗi lần mở menu ứng dụng).
+    /// Tên app theo mã, cho tab cửa sổ (đọc ở luồng nền lúc bar mở, và mỗi lần mở menu ứng dụng).
     app_names: HashMap<String, String>,
     /// Tên biểu tượng (`Icon=` trong file .desktop) theo mã app, cho tab cửa sổ.
     app_icon_names: HashMap<String, String>,
@@ -256,7 +256,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (clip_tx, clip_channel) = channel::channel();
     let clip = clipboard::Clip::new(&globals, &qh, clip_tx);
 
-    let all_apps = app_files::load_all();
+    // Danh sách app (tên và biểu tượng cho tab) đọc ở luồng nền: lúc vừa vào phiên, đĩa còn nguội,
+    // đọc hai trăm file .desktop mất vài giây trên ổ cứng quay, mà khung đầu tiên của thanh bar không
+    // cần tới (vào phiên chưa có cửa sổ nào).
+    let (apps_tx, apps_channel) = channel::channel();
+    std::thread::spawn(move || {
+        let _ = apps_tx.send(app_files::load_all());
+    });
     let mut bar = Bar {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
@@ -305,8 +311,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         app_icons: HashMap::new(),
         icon_finder: None,
         menu_scroll: 0.0,
-        app_names: apps::name_map(&all_apps),
-        app_icon_names: apps::icon_map(&all_apps),
+        app_names: HashMap::new(),
+        app_icon_names: HashMap::new(),
         tab_icons: HashMap::new(),
         tab_icon_px: 0,
         tab_icon_finder: None,
@@ -376,6 +382,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .insert_source(devices_channel, |event, _, bar| {
             if let channel::Event::Msg(launch) = event {
                 bar.run_command(launch.command, launch.app_ids);
+            }
+        })
+        .map_err(|e| e.error)?;
+    event_loop
+        .handle()
+        .insert_source(apps_channel, |event, _, bar| {
+            if let channel::Event::Msg(all) = event {
+                bar.apps_loaded(&all);
             }
         })
         .map_err(|e| e.error)?;

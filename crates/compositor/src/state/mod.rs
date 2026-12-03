@@ -165,6 +165,10 @@ pub struct Comp {
     pub clients_gone: Arc<AtomicBool>,
     /// Tiến trình xwayland-satellite (cửa sổ của app X11 tới qua kết nối của nó).
     pub xwayland_pid: Option<u32>,
+    /// App tự khởi động đang chờ thanh bar vẽ khung đầu tiên (xem `run_pending_autostart`).
+    pub pending_autostart: Option<fn(&mut dyn ProcessLauncher)>,
+    /// Lúc compositor bắt đầu chạy (ghi vào log thanh bar hiện sau bao lâu).
+    pub started: std::time::Instant,
     /// Chế độ hiển thị vừa đổi bằng `tre --output`, đang chờ xác nhận (`state::displays`).
     pub output_change: Option<crate::state::displays::PendingChange>,
 }
@@ -268,6 +272,18 @@ impl Comp {
             output_change: None,
             clients_gone: Arc::new(AtomicBool::new(false)),
             xwayland_pid: None,
+            pending_autostart: None,
+            started: std::time::Instant::now(),
+        }
+    }
+
+    /// Chạy các app tự khởi động đang chờ (một lần): khi thanh bar vẽ khung đầu tiên, hoặc hết giờ chờ.
+    /// Vừa vào phiên, đĩa còn nguội: fcitx5, cổng KDE, KDE Connect… mở cùng lúc với thanh bar thì
+    /// giành nhau đọc ổ cứng, thanh bar hiện chậm vài giây (KDE cũng mở app sau khi panel đã lên).
+    pub fn run_pending_autostart(&mut self, why: &str) {
+        if let Some(autostart) = self.pending_autostart.take() {
+            eprintln!("{why} sau {:.1} giây: mở các app tự khởi động.", self.started.elapsed().as_secs_f32());
+            autostart(&mut *self.launcher);
         }
     }
 
