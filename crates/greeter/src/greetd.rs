@@ -114,7 +114,11 @@ const MAX_ROUNDS: usize = 16;
 
 /// Đăng nhập qua `conn`: `Ok(Ok(()))` là greetd đã nhận lệnh mở phiên (màn hình đăng nhập cần thoát
 /// ngay). Không thành thì phiên dở dang được huỷ, đăng nhập lại được trên cùng kết nối.
-pub fn login<S: Read + Write>(conn: &mut S, login: &Login) -> io::Result<Result<(), Failure>> {
+///
+/// `on_note` nhận ngay từng lời PAM nói trong lúc đăng nhập ("Place your finger on the fingerprint
+/// reader"…), để màn hình hiện ra: lúc PAM chờ (máy quét vân tay chờ tới khoảng 30 giây mỗi lần) greetd
+/// giữ phiên, không huỷ được, nên ít nhất người dùng biết đang chờ gì.
+pub fn login<S: Read + Write>(conn: &mut S, login: &Login, on_note: &mut dyn FnMut(&str)) -> io::Result<Result<(), Failure>> {
     send(conn, &Request::CreateSession { username: login.user })?;
     let mut answered = false;
     let mut notes: Vec<String> = Vec::new();
@@ -147,6 +151,7 @@ pub fn login<S: Read + Write>(conn: &mut S, login: &Login) -> io::Result<Result<
                 AuthMessageType::Info | AuthMessageType::Error => {
                     let text = auth_message.trim();
                     if !text.is_empty() {
+                        on_note(text);
                         notes.push(text.to_string());
                     }
                     send(conn, &Request::PostAuthMessageResponse { response: None })?;
@@ -255,7 +260,7 @@ mod tests {
 
     fn try_login(conn: &mut UnixStream) -> Result<(), Failure> {
         let (cmd, env) = (vec!["tre-session".to_string()], vec!["XDG_SESSION_TYPE=wayland".to_string()]);
-        login(conn, &Login { user: "datnt", password: "bí \"mật\"", cmd: &cmd, env: &env }).unwrap()
+        login(conn, &Login { user: "datnt", password: "bí \"mật\"", cmd: &cmd, env: &env }, &mut |_| {}).unwrap()
     }
 
     #[test]
@@ -313,7 +318,20 @@ mod tests {
         let start = r#"{"type":"start_session","cmd":["sh","-c","'a; b'"],"env":[]}"#;
         let (mut conn, server) = fake_greetd(vec![(CREATE, OK), (start, OK)]);
         let cmd = vec!["sh".to_string(), "-c".to_string(), "a; b".to_string()];
-        assert_eq!(login(&mut conn, &Login { user: "datnt", password: "", cmd: &cmd, env: &[] }).unwrap(), Ok(()));
+        assert_eq!(login(&mut conn, &Login { user: "datnt", password: "", cmd: &cmd, env: &[] }, &mut |_| {}).unwrap(), Ok(()));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn pam_notes_are_passed_on_while_logging_in() {
+        let finger = r#"{"type":"auth_message","auth_message_type":"info","auth_message":"Place your finger on the fingerprint reader"}"#;
+        let ack = r#"{"type":"post_auth_message_response","response":null}"#;
+        let (mut conn, server) = fake_greetd(vec![(CREATE, finger), (ack, OK), (START, OK)]);
+        let (cmd, env) = (vec!["tre-session".to_string()], vec!["XDG_SESSION_TYPE=wayland".to_string()]);
+        let mut seen = Vec::new();
+        let r = login(&mut conn, &Login { user: "datnt", password: "", cmd: &cmd, env: &env }, &mut |t| seen.push(t.to_string()));
+        assert_eq!(r.unwrap(), Ok(()));
+        assert_eq!(seen, ["Place your finger on the fingerprint reader"]);
         server.join().unwrap();
     }
 

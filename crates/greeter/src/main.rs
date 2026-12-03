@@ -8,7 +8,7 @@
 //! ```sh
 //! tre-greeter                          # chạy thật (cần GREETD_SOCK và một compositor Wayland)
 //! tre-greeter --list                   # người dùng và phiên mà màn hình sẽ cho chọn
-//! tre-greeter --preview dn.png [--width 1366] [--height 768] [--scale 1] [--state idle|typing|checking|wrong|problem|confirm] [--many]
+//! tre-greeter --preview dn.png [--width 1366] [--height 768] [--scale 1] [--state idle|typing|checking|finger|empty|wrong|problem|confirm] [--many]
 //! ```
 
 // Ngoài Linux chỉ có bản xem trước: phần dùng cho bản chạy thật không được gọi tới.
@@ -25,6 +25,11 @@ mod users;
 /// Script chạy lệnh của phiên qua shell đăng nhập của người dùng (đọc /etc/profile, ~/.profile,
 /// ~/.zprofile…) như các màn hình đăng nhập khác (gói cài kèm, `packaging/tre-login-shell`).
 pub const LOGIN_SHELL: &str = "/usr/lib/tre/login-shell";
+
+/// Enter lần đầu khi chưa gõ mật khẩu: chỉ hiện câu này. Enter lần nữa mới đăng nhập với mật khẩu rỗng
+/// (tài khoản không mật khẩu, máy quét vân tay), vì nếu tài khoản có mật khẩu thì pam_faillock tính đó
+/// là một lần sai.
+pub const EMPTY_PASSWORD_HINT: &str = "Press Enter again to log in without a password";
 
 /// File trong `XDG_RUNTIME_DIR` báo đã đăng nhập xong (xem `packaging/tre-greeter-session`).
 pub const DONE_FILE: &str = "tre-greeter.done";
@@ -63,12 +68,14 @@ fn preview(path: &str, width: u32, height: u32, scale: f32, state: &str, many: b
     let (status, typed, confirm) = match state {
         "idle" => (draw::Status::Idle, 0, None),
         "typing" => (draw::Status::Typing, 9, None),
-        "checking" => (draw::Status::Checking, 9, None),
+        "checking" => (draw::Status::Checking(None), 9, None),
+        "finger" => (draw::Status::Checking(Some("Place your finger on the fingerprint reader".into())), 0, None),
+        "empty" => (draw::Status::Hint(crate::EMPTY_PASSWORD_HINT.into()), 0, None),
         "wrong" => (draw::Status::Wrong { attempts: 2, message: None }, 0, None),
         "problem" => (draw::Status::Problem("Could not start the session: tre-session not found".into()), 0, None),
         "confirm" => (draw::Status::Idle, 0, Some(draw::Power::ShutDown)),
         other => {
-            eprintln!("--state cần idle, typing, checking, wrong, problem hoặc confirm, nhận được {other}");
+            eprintln!("--state cần idle, typing, checking, finger, empty, wrong, problem hoặc confirm, nhận được {other}");
             std::process::exit(2);
         }
     };

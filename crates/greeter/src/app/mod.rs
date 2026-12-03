@@ -70,6 +70,8 @@ struct Job {
 
 /// Việc chạy nền đã xong.
 enum Done {
+    /// PAM nói gì đó trong lúc đăng nhập (máy quét vân tay…): hiện lên, vẫn đang đăng nhập.
+    Note(String),
     Login(Result<(), Failure>),
     /// Mất kết nối với greetd: không đăng nhập tiếp được.
     Broken(String),
@@ -100,6 +102,8 @@ struct Greeter {
     sessions: Vec<Session>,
     session: usize,
     password: Secret,
+    /// Đã bấm Enter một lần khi chưa gõ mật khẩu (đang hiện `EMPTY_PASSWORD_HINT`).
+    empty_enter: bool,
     status: Status,
     attempts: u32,
     caps_lock: bool,
@@ -126,7 +130,9 @@ fn spawn_worker(mut conn: UnixStream, done: Sender<Done>) -> mpsc::Sender<Job> {
         }
         for mut job in rx {
             let login = greetd::Login { user: &job.user, password: &job.password, cmd: &job.cmd, env: &job.env };
-            let result = greetd::login(&mut conn, &login);
+            let result = greetd::login(&mut conn, &login, &mut |text| {
+                let _ = done.send(Done::Note(text.to_string()));
+            });
             // Xoá trắng mật khẩu ngay sau khi gửi.
             platform::secret::wipe_string(&mut job.password);
             let msg = match result {
@@ -228,6 +234,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         sessions,
         session,
         password: Secret::new(),
+        empty_enter: false,
         status: Status::Idle,
         attempts: 0,
         caps_lock: false,
@@ -399,6 +406,7 @@ impl Greeter {
         } else {
             return;
         }
+        self.empty_enter = false;
         self.draw_all();
     }
 
@@ -407,6 +415,7 @@ impl Greeter {
             return;
         }
         let confirm = self.confirm.take();
+        self.empty_enter = false;
         match hit {
             Some(Hit::PrevUser) => self.step_user(-1),
             Some(Hit::NextUser) => self.step_user(1),
@@ -433,12 +442,17 @@ impl Greeter {
         }
     }
 
-    /// Enter: gửi người dùng, mật khẩu, phiên cho luồng nói chuyện với greetd. Mật khẩu rỗng thì thôi
-    /// (một lần sai cũng bị pam_faillock tính).
+    /// Enter: gửi người dùng, mật khẩu, phiên cho luồng nói chuyện với greetd. Chưa gõ mật khẩu thì
+    /// lần đầu chỉ hỏi lại (`EMPTY_PASSWORD_HINT`): tài khoản có mật khẩu thì một lần gửi rỗng cũng bị
+    /// pam_faillock tính là sai; Enter lần nữa mới gửi (tài khoản không mật khẩu, máy quét vân tay).
     fn submit(&mut self) {
-        if self.password.is_empty() {
+        if self.password.is_empty() && !self.empty_enter {
+            self.empty_enter = true;
+            self.status = Status::Hint(crate::EMPTY_PASSWORD_HINT.into());
+            self.draw_all();
             return;
         }
+        self.empty_enter = false;
         let session = &self.sessions[self.session];
         let job = Job {
             user: self.users[self.user].login.clone(),
@@ -446,18 +460,28 @@ impl Greeter {
             cmd: crate::session_command(session, std::path::Path::new(crate::LOGIN_SHELL).is_file()),
             env: session.env(),
         };
-        if self.jobs.send(job).is_err() {
+        if let Err(mpsc::SendError(mut job)) = self.jobs.send(job) {
+            // Luồng đã dừng nên không ai xoá trắng mật khẩu nữa.
+            platform::secret::wipe_string(&mut job.password);
             self.finished(Done::Broken("luồng greetd đã dừng".into()));
             return;
         }
         self.busy = true;
-        self.status = Status::Checking;
+        self.status = Status::Checking(None);
         self.draw_all();
     }
 
     fn finished(&mut self, done: Done) {
-        self.busy = false;
+        if !matches!(done, Done::Note(_)) {
+            self.busy = false;
+        }
         match done {
+            Done::Note(text) => {
+                if !(self.busy && matches!(self.status, Status::Checking(_))) {
+                    return;
+                }
+                self.status = Status::Checking(Some(text));
+            }
             Done::Login(Ok(())) => {
                 eprintln!("Đăng nhập {} vào phiên {}.", self.users[self.user].login, self.sessions[self.session].id);
                 Memory { user: Some(self.users[self.user].login.clone()), session: Some(self.sessions[self.session].id.clone()) }.save();

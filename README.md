@@ -134,7 +134,12 @@ khi máy có nhiều tài khoản), phiên (`F3` hoặc nút góc dưới bên t
 mở qua shell đăng nhập của người dùng (`/usr/lib/tre/login-shell` đọc `/etc/profile`, `~/.profile`,
 `~/.zprofile`…; với fish lấy thêm biến môi trường `config.fish` đặt) như Plasma Login, SDDM. Compositor hay màn hình đăng nhập không chạy được thì script
 chuyển sang `agreety` (màn đăng nhập chữ của greetd), để lúc nào cũng đăng nhập được; xem lỗi ở
-`/var/lib/tre-greeter/greeter.log`. Xem trước không cần greetd: `tre-greeter --preview dn.png`,
+`/var/lib/tre-greeter/greeter.log`. Tài khoản không có mật khẩu hay đăng nhập bằng vân tay: bấm Enter
+hai lần khi ô mật khẩu trống (lần đầu chỉ hỏi lại, vì với tài khoản có mật khẩu một lần gửi rỗng cũng bị
+tính là sai); lời PAM nói trong lúc chờ ("Place your finger…") hiện dưới ô mật khẩu. Người dùng lấy từ
+`/etc/passwd` (chưa có ô gõ tên cho tài khoản LDAP, systemd-homed). Gỡ gói `tre-desktop` khi màn hình
+đăng nhập TRE đang bật thì gói tự chạy `tre-greeter-setup --undo` trước. Xem trước không cần greetd:
+`tre-greeter --preview dn.png [--state idle|typing|checking|finger|empty|wrong|problem|confirm]`,
 `tre-greeter --list` (người dùng, phiên sẽ hiện).
 
 **Máy có ananicy-cpp (CachyOS):** gói cài thêm `/etc/ananicy.d/tre.rules`. Màn hình đăng

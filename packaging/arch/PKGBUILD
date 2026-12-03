@@ -3,7 +3,7 @@
 # Sau khi cài: đăng xuất, chọn phiên "TRE" ở màn hình đăng nhập.
 
 pkgname=tre-desktop
-pkgver=0.26.1
+pkgver=0.26.2
 pkgrel=1
 pkgdesc="TRE: desktop viết bằng Rust, compositor Wayland tự viết, ba desktop, thanh bar, màn khoá, màn hình đăng nhập"
 arch=('x86_64' 'aarch64')
@@ -57,6 +57,8 @@ sha256sums=('d0a87d835a944b8b40d0e82a5651bb59ab97b936a2aeed5946eb57e7b2a3a90a'
             '2b75ef20f13d83a7514aee452c4782c20cdc9ff2dee17600f44d37a06d4fb958'
             'be3b73fa4fc10727c1c2c21dc11bd8d91a36012ce3aa9436eda4c2020021f4d1')
 backup=('etc/pam.d/tre-lock')
+# Gỡ gói lúc màn hình đăng nhập TRE đang bật: trả lại màn hình đăng nhập cũ (tre-greeter-setup --undo).
+install=tre-desktop.install
 
 _root() { cd "$startdir/../.."; }
 

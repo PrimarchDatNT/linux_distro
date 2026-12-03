@@ -26,8 +26,11 @@ pub enum Status {
     /// Chưa gõ gì.
     Idle,
     Typing,
-    /// Đang đăng nhập (khi sai, PAM cố ý chờ vài giây).
-    Checking,
+    /// Đang đăng nhập (khi sai, PAM cố ý chờ vài giây), kèm lời PAM nói trong lúc đó nếu có (máy
+    /// quét vân tay: "Place your finger on the fingerprint reader").
+    Checking(Option<String>),
+    /// Gợi ý, chưa làm gì ("Press Enter again to log in without a password").
+    Hint(String),
     /// Sai mật khẩu, lần thứ `attempts`, kèm lời PAM nếu có.
     Wrong { attempts: u32, message: Option<String> },
     /// Lỗi khác (greetd, mở phiên, tắt máy…).
@@ -109,7 +112,9 @@ pub fn hint(many_users: bool, many_sessions: bool) -> String {
 /// Dòng trạng thái dưới ô mật khẩu và màu của nó.
 fn status_line(status: &Status) -> Option<(String, textrender::Rgb)> {
     match status {
-        Status::Checking => Some(("Logging in…".into(), MUTED)),
+        Status::Checking(None) => Some(("Logging in…".into(), MUTED)),
+        Status::Checking(Some(text)) => Some((text.clone(), MUTED)),
+        Status::Hint(text) => Some((text.clone(), MUTED)),
         Status::Wrong { attempts, message } => {
             let text = message.clone().unwrap_or_else(|| "Wrong password".into());
             Some((if *attempts > 1 { format!("{text} · attempt {attempts}") } else { text }, RED))
@@ -169,7 +174,7 @@ pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) ->
     p.round_rect(fx, fy, FIELD_W, FIELD_H, 10.0, RAISE);
     let icon_base = p.mid(regular, 14.0, fy + FIELD_H / 2.0);
     p.text(regular, lucide::LOCK, 14.0, fx + 16.0, icon_base, DIM);
-    let checking = matches!(v.status, Status::Checking);
+    let checking = matches!(v.status, Status::Checking(_));
     if v.typed == 0 && !checking {
         let base = p.mid(regular, 13.0, fy + FIELD_H / 2.0);
         p.centered_at(regular, "Password", 13.0, cx, base, DIM);
@@ -185,9 +190,9 @@ pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) ->
     }
     // Vạch dưới ô: xanh khi đang gõ, đỏ khi sai, xám khi đang đăng nhập.
     let line = match v.status {
-        Status::Idle => None,
+        Status::Idle | Status::Hint(_) => None,
         Status::Typing => Some(ACCENT),
-        Status::Checking | Status::Note(_) => Some(DIM),
+        Status::Checking(_) | Status::Note(_) => Some(DIM),
         Status::Wrong { .. } | Status::Problem(_) => Some(RED),
     };
     if let Some(color) = line {
@@ -275,5 +280,8 @@ mod tests {
         assert_eq!(status_line(&Status::Wrong { attempts: 3, message: None }).unwrap().0, "Wrong password · attempt 3");
         let locked = Status::Wrong { attempts: 4, message: Some("The account is locked".into()) };
         assert_eq!(status_line(&locked).unwrap().0, "The account is locked · attempt 4");
+        assert_eq!(status_line(&Status::Checking(None)).unwrap().0, "Logging in…");
+        let finger = Status::Checking(Some("Place your finger on the fingerprint reader".into()));
+        assert_eq!(status_line(&finger).unwrap().0, "Place your finger on the fingerprint reader");
     }
 }

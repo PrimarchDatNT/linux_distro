@@ -19,6 +19,10 @@ pub fn wipe_string(s: &mut String) {
 /// và xoá trắng mỗi khi bỏ đi.
 pub struct Secret(String);
 
+/// Số byte tối đa của mật khẩu (khoảng 85 chữ tiếng Việt có dấu): gõ thêm thì bỏ, để chuỗi không bao
+/// giờ phải chuyển sang vùng nhớ lớn hơn.
+pub const SECRET_CAPACITY: usize = 256;
+
 impl Default for Secret {
     fn default() -> Self {
         Self::new()
@@ -27,7 +31,7 @@ impl Default for Secret {
 
 impl Secret {
     pub fn new() -> Self {
-        Self(String::with_capacity(256))
+        Self(String::with_capacity(SECRET_CAPACITY))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -38,8 +42,11 @@ impl Secret {
         self.0.chars().count()
     }
 
+    /// Thêm chữ vừa gõ; quá `SECRET_CAPACITY` byte thì bỏ (không chuyển chỗ chuỗi).
     pub fn push_str(&mut self, s: &str) {
-        self.0.push_str(s);
+        if self.0.len() + s.len() <= SECRET_CAPACITY {
+            self.0.push_str(s);
+        }
     }
 
     /// Bỏ ký tự cuối, xoá trắng các byte của nó.
@@ -63,7 +70,7 @@ impl Secret {
 
     /// Lấy mật khẩu ra (để kiểm tra), để lại một chuỗi rỗng.
     pub fn take(&mut self) -> String {
-        std::mem::replace(&mut self.0, String::with_capacity(256))
+        std::mem::replace(&mut self.0, String::with_capacity(SECRET_CAPACITY))
     }
 }
 
@@ -89,5 +96,17 @@ mod tests {
         let mut t = String::from("abc");
         wipe_string(&mut t);
         assert!(t.is_empty());
+    }
+
+    #[test]
+    fn secret_never_moves_to_a_bigger_buffer() {
+        let mut s = Secret::new();
+        let start = s.0.as_ptr();
+        for _ in 0..SECRET_CAPACITY {
+            s.push_str("ệ");
+        }
+        assert!(s.0.len() <= SECRET_CAPACITY, "dài quá chỗ đã cấp");
+        assert_eq!(s.0.as_ptr(), start, "chuỗi không được chuyển chỗ");
+        assert_eq!(s.chars(), SECRET_CAPACITY / "ệ".len());
     }
 }

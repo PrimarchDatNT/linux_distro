@@ -90,9 +90,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut state = Comp::new(&mut event_loop, display, mod_key, config, lock_command, launcher);
     state.greeter = !normal;
 
-    let ipc_path = crate::services::ipc_server::init(&mut event_loop, &mut state)?;
-    // An toàn: lúc này chương trình mới chạy một luồng. Mọi app mở từ đây đều thấy các biến này.
-    unsafe { std::env::set_var(ipc::ENV, &ipc_path) };
+    // Màn hình đăng nhập không mở socket IPC: không ai cần, và lệnh `quit` qua đó làm compositor thoát
+    // mã 0, mà greeter-session coi mã 0 là đã đăng nhập (không chuyển sang màn đăng nhập chữ).
+    let ipc_path = if normal { Some(crate::services::ipc_server::init(&mut event_loop, &mut state)?) } else { None };
+    // An toàn: lúc này chương trình mới chạy một luồng. Mọi app mở từ đây đều thấy biến này (màn hình
+    // đăng nhập: không thấy socket của compositor nào khác, kể cả khi chạy lồng trong một phiên TRE).
+    match &ipc_path {
+        Some(path) => unsafe { std::env::set_var(ipc::ENV, path) },
+        None => unsafe { std::env::remove_var(ipc::ENV) },
+    }
 
     let mut data = LoopData { state, display_handle };
     if hardware {
@@ -221,9 +227,22 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         let _ = data.display_handle.flush_clients();
     })?;
-    let _ = std::fs::remove_file(&ipc_path);
-    if let Some(code) = greeter_exit.get() {
-        eprintln!("Màn hình đăng nhập đã thoát (mã {code}).");
+    if let Some(path) = &ipc_path {
+        let _ = std::fs::remove_file(path);
+    }
+    if greeter.is_some() {
+        // Compositor dừng vì lý do khác (mất màn hình, lỗi…) trước khi màn hình đăng nhập thoát: báo
+        // lỗi, để greeter-session chuyển sang màn đăng nhập chữ.
+        let code = match greeter_exit.get() {
+            Some(code) => {
+                eprintln!("Màn hình đăng nhập đã thoát (mã {code}).");
+                code
+            }
+            None => {
+                eprintln!("Compositor dừng trước khi màn hình đăng nhập thoát.");
+                1
+            }
+        };
         // Trả màn hình, bàn phím cho phiên sắp mở trước khi thoát.
         drop(data);
         drop(event_loop);

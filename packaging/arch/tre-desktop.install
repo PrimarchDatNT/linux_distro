@@ -1,0 +1,8 @@
+# Màn hình đăng nhập TRE đang bật (greetd chạy /usr/lib/tre/greeter-session): gỡ gói thì greetd mất
+# chương trình đó và máy không còn màn hình đăng nhập, nên trả lại màn hình đăng nhập cũ trước.
+pre_remove() {
+    if grep -qs '/usr/lib/tre/greeter-session' /etc/greetd/config.toml && [ -x /usr/bin/tre-greeter-setup ]; then
+        /usr/bin/tre-greeter-setup --undo ||
+            echo "tre-desktop: tre-greeter-setup --undo lỗi; xem /etc/greetd/config.toml trước khi khởi động lại máy." >&2
+    fi
+}
