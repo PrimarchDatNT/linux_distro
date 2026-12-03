@@ -202,7 +202,9 @@ màn hình, như trả lời frame callback) thì không vẽ lại: trước đ
 (video 24 khung/giây thành 48 lần/giây). Compositor báo cho từng app định dạng ảnh nào màn hình hiện
 thẳng được (linux-dmabuf feedback, khi phần tử của app được hoặc suýt được đưa thẳng lên màn hình):
 video, game toàn màn hình đổi sang định dạng đó và lên thẳng màn hình (direct scanout), không qua bước
-dựng cảnh.
+dựng cảnh. App gửi buffer GPU mà GPU chưa vẽ xong thì compositor chưa nhận khung đó, chờ vẽ xong
+mới nhận (như anvil, niri): app vẽ chậm chỉ làm khung của chính nó hiện trễ một nhịp, con trỏ và cửa sổ
+khác vẫn đúng nhịp.
 
 **TRE Performance** (`tre-perf`, trong menu ứng dụng): xem số liệu đó dạng biểu đồ, theo thời gian thật.
 

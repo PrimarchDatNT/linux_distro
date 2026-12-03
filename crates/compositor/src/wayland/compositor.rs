@@ -5,11 +5,14 @@
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::delegate_viewporter;
 use smithay::reexports::wayland_server::protocol::{wl_buffer, wl_surface::WlSurface};
-use smithay::reexports::wayland_server::Client;
+use smithay::reexports::wayland_server::{Client, Resource};
 use smithay::wayland::buffer::BufferHandler;
+use smithay::reexports::calloop::Interest;
 use smithay::wayland::compositor::{
-    CompositorClientState, CompositorHandler, CompositorState, is_sync_subsurface,
+    BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes, add_blocker,
+    add_pre_commit_hook, is_sync_subsurface, with_states,
 };
+use smithay::wayland::dmabuf::get_dmabuf;
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::{
     delegate_compositor, delegate_shm,
@@ -29,6 +32,32 @@ impl CompositorHandler for Comp {
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
         &client.get_data::<ClientState>().expect("client có dữ liệu").compositor_state
+    }
+
+    /// App gửi buffer GPU (dmabuf) mà GPU chưa vẽ xong: chưa nhận lần commit đó, chờ vẽ xong (như anvil,
+    /// niri). Không có chốt này thì compositor dựng cảnh hay đưa thẳng buffer lên màn hình phải chờ GPU
+    /// của app; app vẽ chậm (mpv toàn màn hình) là cả màn hình lỡ nhịp, con trỏ và cửa sổ khác cũng
+    /// đứng theo. Có chốt thì màn hình giữ khung cũ của app thêm một nhịp, phần còn lại vẫn đúng nhịp.
+    fn new_surface(&mut self, surface: &WlSurface) {
+        add_pre_commit_hook::<Self, _>(surface, |state, _dh, surface| {
+            let dmabuf = with_states(surface, |data| {
+                data.cached_state.get::<SurfaceAttributes>().pending().buffer.as_ref().and_then(|b| match b {
+                    BufferAssignment::NewBuffer(buffer) => get_dmabuf(buffer).cloned().ok(),
+                    _ => None,
+                })
+            });
+            let Some(dmabuf) = dmabuf else { return };
+            let Ok((blocker, source)) = dmabuf.generate_blocker(Interest::READ) else { return };
+            let Some(client) = surface.client() else { return };
+            let ready = state.loop_handle.insert_source(source, move |_, _, data| {
+                let dh = data.display_handle.clone();
+                data.state.client_compositor_state(&client).blocker_cleared(&mut data.state, &dh);
+                Ok(())
+            });
+            if ready.is_ok() {
+                add_blocker(surface, blocker);
+            }
+        });
     }
 
     fn commit(&mut self, surface: &WlSurface) {
