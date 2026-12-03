@@ -606,7 +606,8 @@ Chọn font theo thứ tự:
    và thanh tiêu đề nhận ở lần vào phiên sau. Kết quả `fc-match` được nhớ trong `~/.cache/tre/fonts`
    (lúc vừa vào phiên, đĩa còn nguội, một lần `fc-match` mất hơn một giây trên ổ cứng quay); cài / gỡ
    font hay đổi luật trong `~/.config/fontconfig` thì thời điểm sửa của bộ đệm, cấu hình fontconfig đổi
-   và các font được tìm lại.
+   và các font được tìm lại. Chép tay font thẳng vào `~/.local/share/fonts` (hoặc `~/.fonts`) cũng vậy;
+   chép vào thư mục con trong đó thì chạy `fc-cache` (hoặc xoá `~/.cache/tre/fonts`).
 2. Chưa chọn (hoặc máy không có font đó): Google Sans, đậm hơn một chút (`UI_WEIGHT_BOOST`).
 3. Không có Google Sans: RobotoMono Nerd Font Propo, không có nữa thì một font đơn cách thường gặp.
 

@@ -72,11 +72,19 @@ fn run_fc_match(key: &str, family: &str) -> Option<Option<(PathBuf, u32)>> {
 const CACHE_FILE: &str = "fonts";
 
 /// Dấu thay đổi của fontconfig: thời điểm sửa của các thư mục bộ đệm (cài / gỡ font thì `fc-cache`
-/// ghi lại ở đó) và của cấu hình (luật chọn font). Khác dấu đã lưu thì kết quả cũ không dùng nữa.
+/// ghi lại ở đó), của thư mục font riêng của người dùng (chép tay font vào mà chưa chạy `fc-cache`)
+/// và của cấu hình (luật chọn font). Khác dấu đã lưu thì kết quả cũ không dùng nữa.
 fn fontconfig_stamp() -> String {
     let mut paths = vec![PathBuf::from("/var/cache/fontconfig"), PathBuf::from("/etc/fonts/conf.d"), PathBuf::from("/etc/fonts/local.conf")];
     if let Some(cache) = platform::xdg::cache_home() {
         paths.push(cache.join("fontconfig"));
+    }
+    // Chỉ thư mục gốc: chép font vào thư mục con thì thời điểm sửa ở đây không đổi.
+    if let Some(data) = platform::xdg::data_home() {
+        paths.push(data.join("fonts"));
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+        paths.push(PathBuf::from(home).join(".fonts"));
     }
     if let Some(config) = platform::xdg::config_home() {
         paths.extend([config.join("fontconfig"), config.join("fontconfig/fonts.conf"), config.join("fontconfig/conf.d")]);
