@@ -8,7 +8,10 @@ use smithay::backend::drm::compositor::{FrameFlags, PrimaryPlaneElement};
 use smithay::backend::drm::output::DrmOutput;
 use smithay::backend::drm::{DrmDeviceFd, DrmEventMetadata, DrmEventTime};
 use smithay::backend::session::Session;
-use smithay::backend::renderer::element::{RenderElementStates, default_primary_scanout_output_compare};
+use smithay::backend::allocator::format::FormatSet;
+use smithay::backend::renderer::element::utils::select_dmabuf_feedback;
+use smithay::backend::renderer::element::{Element, Id, RenderElementStates, default_primary_scanout_output_compare};
+use smithay::backend::renderer::utils::CommitCounter;
 use smithay::desktop::utils::{
     OutputPresentationFeedback, surface_presentation_feedback_flags_from_states, surface_primary_scanout_output,
     update_surface_primary_scanout_output,
@@ -18,11 +21,13 @@ use smithay::output::Output;
 use smithay::reexports::calloop::RegistrationToken;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::drm::control::{Mode as DrmMode, crtc};
+use smithay::reexports::wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Clock, Monotonic};
+use smithay::utils::{Buffer as BufferCoords, Clock, Monotonic, Physical, Rectangle, Scale, Transform};
 use smithay::wayland::compositor::SurfaceData;
+use smithay::wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder};
 use smithay::wayland::presentation::Refresh;
 
 use super::{Allocator, Exporter, Feedback, Udev, udev_of};
@@ -50,9 +55,92 @@ pub(super) struct Screen {
     pending_stat: Option<crate::domain::stats::Pending>,
     /// Thời gian dựng cảnh gần đây: quyết định đợi bao lâu sau vblank rồi mới vẽ khung kế tiếp.
     pacing: crate::domain::pacing::Pacing,
+    /// Cảnh của khung đang hiện (hay sắp hiện): cảnh mới y hệt thì không vẽ lại (`render_screen`).
+    shown: Option<Vec<ElementKey>>,
+    /// Định dạng ảnh báo cho app trên màn hình này (linux-dmabuf feedback), `None` nếu không dựng được.
+    pub(super) feedback: Option<ScreenFeedback>,
+}
+
+/// Những gì quyết định hình của một phần tử trong cảnh: cùng hết (và cùng thứ tự) với khung đang hiện
+/// thì vẽ lại cũng ra y hệt. Như cách Smithay tính vùng thay đổi: app gửi khung mới thì `commit` tăng.
+#[derive(Debug, PartialEq)]
+struct ElementKey {
+    id: Id,
+    commit: CommitCounter,
+    geometry: Rectangle<i32, Physical>,
+    src: Rectangle<f64, BufferCoords>,
+    transform: Transform,
+    alpha: u32,
+}
+
+fn scene_keys(elements: &[OutputElement], scale: Scale<f64>) -> Vec<ElementKey> {
+    elements
+        .iter()
+        .map(|e| ElementKey {
+            id: e.id().clone(),
+            commit: e.current_commit(),
+            geometry: e.geometry(scale),
+            src: e.src(),
+            transform: e.transform(),
+            alpha: e.alpha().to_bits(),
+        })
+        .collect()
+}
+
+/// Định dạng ảnh báo cho app có hình trên một màn hình (linux-dmabuf v4, theo từng bề mặt): thường
+/// thì chỉ cần GPU đọc được (`render`); khi phần tử của app được đưa thẳng lên màn hình, hay đã thử mà
+/// định dạng không hợp (`select_dmabuf_feedback`), thì báo thêm các định dạng màn hình hiện thẳng được
+/// (`scanout`, ưu tiên trước). App như mpv, trình duyệt khi toàn màn hình đổi sang định dạng đó, và
+/// khung hình của nó lên thẳng màn hình, compositor không phải dựng cảnh (direct scanout).
+pub(super) struct ScreenFeedback {
+    render: DmabufFeedback,
+    scanout: DmabufFeedback,
+}
+
+impl ScreenFeedback {
+    /// `render_node`: GPU dựng cảnh; `render_formats`: định dạng nó đọc được.
+    pub(super) fn new(
+        drm: &DrmOutput<Allocator, Exporter, Feedback, DrmDeviceFd>,
+        render_node: libc::dev_t,
+        render_formats: &FormatSet,
+    ) -> Option<Self> {
+        let (card, planes) = drm.with_compositor(|c| (c.surface().device_fd().dev_id().ok(), c.surface().planes().clone()));
+        // Chỉ các định dạng vừa hiện thẳng được (mặt phẳng chính, mặt phẳng phủ), vừa dựng cảnh được
+        // (lỡ không đưa thẳng lên được thì compositor vẫn vẽ được ảnh đó).
+        let scanout: FormatSet = planes
+            .primary
+            .iter()
+            .chain(planes.overlay.iter())
+            .flat_map(|p| p.formats.iter().copied())
+            .filter(|f| render_formats.contains(f))
+            .collect();
+        let base = DmabufFeedbackBuilder::new(render_node, render_formats.iter().copied());
+        let render = base.clone().build().ok()?;
+        let scanout = base.add_preference_tranche(card?, Some(TrancheFlags::Scanout), scanout).build().ok()?;
+        Some(Self { render, scanout })
+    }
+}
+
+/// Báo định dạng ảnh cho các app có hình trên màn hình `output` sau một lần vẽ (`states`: phần tử nào
+/// đã được đưa thẳng lên màn hình, phần tử nào thử mà không được). Smithay chỉ gửi khi khác lần trước.
+fn send_dmabuf_feedback(space: &Space<Window>, output: &Output, states: &RenderElementStates, feedback: &ScreenFeedback) {
+    let select = |surface: &WlSurface, _: &SurfaceData| select_dmabuf_feedback(surface, states, &feedback.render, &feedback.scanout);
+    for window in space.elements() {
+        if space.outputs_for_element(window).contains(output) {
+            window.send_dmabuf_feedback(output, surface_primary_scanout_output, select);
+        }
+    }
+    for layer in layer_map_for_output(output).layers() {
+        layer.send_dmabuf_feedback(output, surface_primary_scanout_output, select);
+    }
 }
 
 impl Screen {
+    /// Khung đang hiện có thể không còn như đã nhớ (đổi chế độ, quay lại từ TTY khác): lần tới vẽ lại.
+    pub(super) fn forget_shown(&mut self) {
+        self.shown = None;
+    }
+
     pub(super) fn new(output: Output, global: GlobalId, drm: DrmOutput<Allocator, Exporter, Feedback, DrmDeviceFd>, modes: Vec<DrmMode>) -> Self {
         Self {
             output,
@@ -66,6 +154,8 @@ impl Screen {
             last_vblank: None,
             pending_stat: None,
             pacing: Default::default(),
+            shown: None,
+            feedback: None,
         }
     }
 
@@ -229,35 +319,54 @@ pub(super) fn render_screen(state: &mut Comp, crtc: crtc::Handle) {
     let mut shown_locked = false;
     let (mut queued, mut planes) = (false, (false, false));
     let element_count = elements.len();
+    // Cảnh y hệt khung đang hiện (app chỉ gửi tin không đổi gì trên màn hình, như trả lời frame
+    // callback): không vẽ. Smithay thì vẫn vẽ lại vào bộ đệm còn lại của màn hình (khung trước nữa) và
+    // đưa lên, nên mỗi khung video từng bị đưa lên hai lần.
+    let keys = scene_keys(&elements, output.current_scale().fractional_scale().into());
+    let unchanged = screen.shown.as_ref() == Some(&keys);
+    // Đưa thẳng ảnh của app lên mặt phẳng chính kể cả khi định dạng khác bộ đệm của màn hình (như niri).
+    let flags = FrameFlags::DEFAULT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY;
     // Không đưa được khung lên (khung không đổi gì, hoặc lỗi): chờ một chu kỳ rồi mới vẽ tiếp.
-    let wait = match screen.drm.render_frame(renderer, &elements, CLEAR, FrameFlags::DEFAULT) {
-        Ok(result) if !result.is_empty => {
-            planes = (matches!(result.primary_element, PrimaryPlaneElement::Element(_)), result.cursor_element.is_some());
-            let feedback = presentation_feedback(&state.space, &output, &result.states);
-            match screen.drm.queue_frame(Some(feedback)) {
-            Ok(()) => {
-                queued = true;
-                screen.frame_pending = true;
-                // Khung che kín chỉ tính là đã hiện khi màn hình làm mới xong (frame_finish).
-                screen.lock_frame_pending = locking;
-                false
+    let wait = if unchanged {
+        shown_locked = locking;
+        true
+    } else {
+        match screen.drm.render_frame(renderer, &elements, CLEAR, flags) {
+            Ok(result) if !result.is_empty => {
+                planes = (matches!(result.primary_element, PrimaryPlaneElement::Element(_)), result.cursor_element.is_some());
+                if let Some(fb) = &screen.feedback {
+                    send_dmabuf_feedback(&state.space, &output, &result.states, fb);
+                }
+                let feedback = presentation_feedback(&state.space, &output, &result.states);
+                match screen.drm.queue_frame(Some(feedback)) {
+                    Ok(()) => {
+                        queued = true;
+                        screen.frame_pending = true;
+                        screen.shown = Some(keys);
+                        // Khung che kín chỉ tính là đã hiện khi màn hình làm mới xong (frame_finish).
+                        screen.lock_frame_pending = locking;
+                        false
+                    }
+                    Err(e) => {
+                        eprintln!("Không đưa được khung hình lên màn hình: {e:?}");
+                        screen.dirty = true;
+                        screen.shown = None;
+                        true
+                    }
+                }
             }
-            Err(e) => {
-                eprintln!("Không đưa được khung hình lên màn hình: {e:?}");
-                screen.dirty = true;
+            Ok(_) => {
+                // Không có gì đổi so với khung đang hiện: nếu đang khoá thì màn hình đã che kín.
+                shown_locked = locking;
+                screen.shown = Some(keys);
                 true
             }
+            Err(e) => {
+                eprintln!("Lỗi khi vẽ: {e:?}");
+                screen.dirty = true;
+                screen.shown = None;
+                true
             }
-        }
-        Ok(_) => {
-            // Không có gì đổi so với khung đang hiện: nếu đang khoá thì màn hình đã che kín.
-            shown_locked = locking;
-            true
-        }
-        Err(e) => {
-            eprintln!("Lỗi khi vẽ: {e:?}");
-            screen.dirty = true;
-            true
         }
     };
 

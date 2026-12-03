@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use smithay::backend::drm::output::DrmOutputRenderElements;
+use smithay::backend::renderer::ImportDma;
 use smithay::output::{Mode as WlMode, Output, PhysicalProperties};
 use smithay::reexports::drm::Device as _;
 use smithay::reexports::drm::control::Device as ControlDevice;
@@ -12,7 +13,7 @@ use smithay::reexports::drm::control::{ModeFlags, ModeTypeFlags, connector, crtc
 use smithay::utils::Transform;
 use smithay_drm_extras::drm_scanner::DrmScanEvent;
 
-use super::frames::Screen;
+use super::frames::{Screen, ScreenFeedback};
 use super::udev_of;
 use crate::domain::config::{ModeChoice, ModeInfo, guess_scale, pick_mode};
 use crate::domain::displays::{self, Identity, Known};
@@ -144,7 +145,12 @@ fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc:
         hz(&wl_mode),
         rates.join(" / ")
     );
-    udev.screens.insert(crtc, Screen::new(output, global, drm, modes.to_vec()));
+    let mut screen = Screen::new(output, global, drm, modes.to_vec());
+    screen.feedback = ScreenFeedback::new(&screen.drm, udev.render_node.dev_id(), &udev.renderer.dmabuf_formats());
+    if screen.feedback.is_none() {
+        eprintln!("Màn hình {name}: không dựng được dmabuf feedback, video toàn màn hình vẫn qua bước dựng cảnh.");
+    }
+    udev.screens.insert(crtc, screen);
     // Night Light đang bật: màn hình mới cũng ngả vàng (bảng gamma mặc định của card là màu gốc).
     udev.reapply_gamma(crtc);
     udev.schedule_render(crtc, Duration::ZERO);

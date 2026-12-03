@@ -197,7 +197,12 @@ khung kế tiếp (để app kịp gửi khung mới), nhưng luôn chừa ít n
 hơn nếu gần đây có lần dựng cảnh lâu (lần dựng lâu nhất cộng 3 ms, giảm một nửa mỗi giây): 60 Hz đợi
 10 ms như trước, 100 Hz đợi 4 ms, 144 Hz gần như vẽ ngay. App vẽ bằng CPU (Konsole và app Qt Widgets,
 app GTK3) gửi ảnh trong bộ nhớ thường: compositor chép ảnh lên GPU ngay lúc app gửi (nếu cửa sổ
-đang hiện), không phải lúc dựng cảnh sát giờ làm mới.
+đang hiện), không phải lúc dựng cảnh sát giờ làm mới. Cảnh y hệt khung đang hiện (app chỉ gửi tin không đổi gì trên
+màn hình, như trả lời frame callback) thì không vẽ lại: trước đây mỗi khung video bị đưa lên hai lần
+(video 24 khung/giây thành 48 lần/giây). Compositor báo cho từng app định dạng ảnh nào màn hình hiện
+thẳng được (linux-dmabuf feedback, khi phần tử của app được hoặc suýt được đưa thẳng lên màn hình):
+video, game toàn màn hình đổi sang định dạng đó và lên thẳng màn hình (direct scanout), không qua bước
+dựng cảnh.
 
 **TRE Performance** (`tre-perf`, trong menu ứng dụng): xem số liệu đó dạng biểu đồ, theo thời gian thật.
 

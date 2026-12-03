@@ -68,6 +68,8 @@ pub struct Udev {
     cursor_buffers: HashMap<(CursorShape, u32), MemoryRenderBuffer>,
     /// Để hẹn giờ vẽ (vẽ ngay, sau vblank, sau một chu kỳ làm mới).
     loop_handle: LoopHandle<'static, LoopData>,
+    /// GPU dựng cảnh: ghi vào buffer của app (`import_dmabuf`), báo cho app trong linux-dmabuf feedback.
+    render_node: DrmNode,
     /// Night Light: hệ số nhân cho đỏ, xanh lá, xanh dương đang đặt lên bảng gamma của mọi màn hình.
     whitepoint: [f64; 3],
     /// Đã báo lỗi đặt bảng gamma (chỉ báo một lần).
@@ -92,8 +94,16 @@ impl Backend for Udev {
         self.capture_output(output, scene, pointer)
     }
 
+    /// Nhập được thì ghi GPU dựng cảnh vào buffer (như niri): Smithay chỉ đưa thẳng buffer của app lên
+    /// màn hình (direct scanout, mặt phẳng phủ) khi buffer có GPU trùng với GPU của bộ xuất khung, mà
+    /// lúc app gửi buffer nó không tự ghi. Thiếu bước này thì không buffer nào của app được thử đưa
+    /// thẳng lên, và app cũng không bao giờ được báo định dạng hiện thẳng được.
     fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
-        self.renderer.import_dmabuf(dmabuf, None).is_ok()
+        let ok = self.renderer.import_dmabuf(dmabuf, None).is_ok();
+        if ok && dmabuf.node().is_none() {
+            dmabuf.set_node(self.render_node);
+        }
+        ok
     }
 
     /// Smithay giữ ảnh đã nhập tới lần commit sau, nên lúc dựng cảnh không phải nhập lại.
@@ -142,6 +152,7 @@ impl Backend for Udev {
             .use_mode(mode, renderer, &DrmOutputRenderElements::<GlesRenderer, OutputElement>::default())
             .map_err(|e| format!("card không dựng được {}×{} @ {:.2} Hz: {e}", wl.size.w, wl.size.h, wl.refresh as f64 / 1000.0))?;
         output.change_current_state(Some(wl), None, None, None);
+        screen.forget_shown();
         // Đặt lại chế độ có thể trả bảng gamma về mặc định: đặt lại màu Night Light.
         self.reapply_gamma(crtc);
         self.mark_all_dirty();
@@ -312,7 +323,10 @@ pub fn init_udev(event_loop: &mut EventLoop<'static, LoopData>, data: &mut LoopD
                     if let Err(e) = u.manager.activate(false) {
                         eprintln!("Không khôi phục được màn hình: {e}");
                     }
-                    u.screens.values_mut().for_each(|s| s.frame_pending = false);
+                    u.screens.values_mut().for_each(|s| {
+                        s.frame_pending = false;
+                        s.forget_shown();
+                    });
                 }
                 // Phiên khác (KDE…) có thể đã đổi bảng gamma: đặt lại màu Night Light của phiên này.
                 data.state.night_reapply();
@@ -343,6 +357,7 @@ pub fn init_udev(event_loop: &mut EventLoop<'static, LoopData>, data: &mut LoopD
         cursor: Cursor::load(),
         cursor_buffers: HashMap::new(),
         loop_handle: event_loop.handle(),
+        render_node,
         whitepoint: [1.0; 3],
         gamma_error: false,
     });
