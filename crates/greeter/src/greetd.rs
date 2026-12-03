@@ -92,9 +92,21 @@ pub enum Failure {
 pub struct Login<'a> {
     pub user: &'a str,
     pub password: &'a str,
-    /// Lệnh và biến môi trường của phiên sẽ mở.
+    /// Lệnh (từng tham số, chưa đặt trong dấu nháy) và biến môi trường của phiên sẽ mở.
     pub cmd: &'a [String],
     pub env: &'a [String],
+}
+
+/// Đặt một tham số trong dấu nháy shell. greetd không chạy thẳng `cmd` mà nối các phần bằng dấu cách
+/// rồi chạy `/bin/sh -c "exec …"`, nên tham số có dấu cách, dấu nháy, `$`… phải được đặt trong nháy
+/// để shell tách lại đúng như cũ. Chữ thường (tên lệnh, đường dẫn) giữ nguyên cho dễ đọc trong log.
+pub fn shell_quote(arg: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_-./=:,+@%".contains(c);
+    if !arg.is_empty() && arg.chars().all(plain) {
+        arg.to_string()
+    } else {
+        format!("'{}'", arg.replace('\'', r"'\''"))
+    }
 }
 
 /// Số câu hỏi / thông báo tối đa của PAM trong một lần đăng nhập (chặn vòng lặp vô tận).
@@ -146,7 +158,8 @@ pub fn login<S: Read + Write>(conn: &mut S, login: &Login) -> io::Result<Result<
         cancel(conn)?;
         return Ok(Err(Failure::Other("PAM hỏi quá nhiều lần".into())));
     }
-    send(conn, &Request::StartSession { cmd: login.cmd, env: login.env })?;
+    let cmd: Vec<String> = login.cmd.iter().map(|a| shell_quote(a)).collect();
+    send(conn, &Request::StartSession { cmd: &cmd, env: login.env })?;
     match recv(conn)? {
         Response::Success => Ok(Ok(())),
         Response::Error { description, .. } => {
@@ -160,8 +173,10 @@ pub fn login<S: Read + Write>(conn: &mut S, login: &Login) -> io::Result<Result<
     }
 }
 
-/// Huỷ phiên đang làm dở; greetd trả lời gì cũng được.
-fn cancel<S: Read + Write>(conn: &mut S) -> io::Result<()> {
+/// Huỷ phiên đang làm dở; greetd trả lời gì cũng được. Gọi cả lúc vừa kết nối: greetd không tự huỷ
+/// phiên của màn hình đăng nhập trước nếu nó sập giữa lúc đăng nhập, và khi đó `create_session` đầu
+/// tiên bị từ chối ("a session is already being configured").
+pub fn cancel<S: Read + Write>(conn: &mut S) -> io::Result<()> {
     send(conn, &Request::CancelSession)?;
     recv(conn).map(|_| ())
 }
@@ -276,6 +291,37 @@ mod tests {
         let fail = r#"{"type":"error","error_type":"error","description":"could not start"}"#;
         let (mut conn, server) = fake_greetd(vec![(CREATE, ASK), (ANSWER, OK), (START, fail), (CANCEL, OK)]);
         assert_eq!(try_login(&mut conn), Err(Failure::Other("could not start".into())));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn session_command_survives_greetds_shell() {
+        assert_eq!(shell_quote("/usr/lib/tre/login-shell"), "/usr/lib/tre/login-shell");
+        assert_eq!(shell_quote("a b"), "'a b'");
+        assert_eq!(shell_quote("it's"), r"'it'\''s'");
+        assert_eq!(shell_quote(""), "''");
+        // Chạy đúng như greetd: nối bằng dấu cách, `sh -c "exec …"`; mỗi tham số phải ra nguyên vẹn.
+        let args = ["printf", "<%s>\n", "a b", "it's", "$HOME", "\"x\"", "a;b", "", "*"];
+        let quoted: Vec<String> = args.iter().map(|a| shell_quote(a)).collect();
+        let out = std::process::Command::new("/bin/sh").arg("-c").arg(format!("exec {}", quoted.join(" "))).output().unwrap();
+        let expected: String = args[2..].iter().map(|a| format!("<{a}>\n")).collect();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+    }
+
+    #[test]
+    fn quoted_session_command_is_sent() {
+        let start = r#"{"type":"start_session","cmd":["sh","-c","'a; b'"],"env":[]}"#;
+        let (mut conn, server) = fake_greetd(vec![(CREATE, OK), (start, OK)]);
+        let cmd = vec!["sh".to_string(), "-c".to_string(), "a; b".to_string()];
+        assert_eq!(login(&mut conn, &Login { user: "datnt", password: "", cmd: &cmd, env: &[] }).unwrap(), Ok(()));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn leftover_session_is_cancelled_on_connect() {
+        let (mut conn, server) = fake_greetd(vec![(CANCEL, OK), (CREATE, ASK), (ANSWER, OK), (START, OK)]);
+        cancel(&mut conn).unwrap();
+        assert_eq!(try_login(&mut conn), Ok(()));
         server.join().unwrap();
     }
 

@@ -10,8 +10,23 @@ case "${SHELL##*/}" in
         # Shell đăng nhập đọc profile của nó rồi chạy đúng lệnh này, giữ nguyên từng tham số.
         exec "$SHELL" --login -c 'exec "$@"' tre-login-shell "$@"
         ;;
+    fish)
+        # Như Plasma Login, SDDM: đọc profile kiểu sh, rồi lấy thêm biến môi trường fish đặt lúc đăng
+        # nhập (config.fish, conf.d: PATH…): nhờ fish đăng nhập chạy `sh -c 'export -p'` ghi ra tệp,
+        # rồi đọc lại tệp đó. fish treo (config đợi gì đó) thì bỏ sau 15 giây, vẫn mở phiên.
+        [ -f /etc/profile ] && . /etc/profile
+        [ -f "$HOME/.profile" ] && . "$HOME/.profile"
+        user_shell=$SHELL
+        if env_file=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/tre-login-env.XXXXXX"); then
+            timeout 15 "$SHELL" --login -c "/bin/sh -c 'export -p' > $env_file" </dev/null >/dev/null 2>&1
+            . "$env_file"
+            rm -f "$env_file"
+        fi
+        export SHELL="$user_shell"
+        exec "$@"
+        ;;
     *)
-        # sh, dash, fish… : đọc profile kiểu sh.
+        # sh, dash… : đọc profile kiểu sh.
         [ -f /etc/profile ] && . /etc/profile
         [ -f "$HOME/.profile" ] && . "$HOME/.profile"
         exec "$@"

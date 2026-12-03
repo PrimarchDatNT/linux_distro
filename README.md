@@ -122,15 +122,17 @@ tre-greeter-setup --status
 
 `tre-greeter-setup` ghi `/etc/greetd/config.toml` và `/etc/pam.d/greetd` (bản cũ giữ ở
 `*.tre-backup`; PAM thêm mở ví KWallet / GNOME Keyring bằng mật khẩu đăng nhập như Plasma Login), tạo
-`/var/lib/tre-greeter` (nhớ người dùng và phiên lần trước, bộ đệm font và shader, `greeter.log`), tắt
-màn hình đăng nhập cũ, bật greetd. greetd chạy `/usr/lib/tre/greeter-session` bằng tài khoản
+`/var/lib/tre-greeter` (nhớ người dùng và phiên lần trước, bộ đệm font và shader, `greeter.log`), nhớ
+màn hình đăng nhập đang dùng ở `/etc/greetd/tre-previous-display-manager` (chỉ root ghi được), tắt nó,
+bật greetd. `--undo` trả lại đúng cái đó; trước đó đã dùng greetd (tuigreet…) thì giữ greetd với cấu
+hình cũ; không biết cái cũ thì cũng giữ greetd, để máy không bị bỏ lại không có màn hình đăng nhập. greetd chạy `/usr/lib/tre/greeter-session` bằng tài khoản
 `greeter`: script mở `tre --greeter /usr/bin/tre-greeter` (compositor không thanh bar, không app tự
 khởi động, phím tắt không chạy trừ đổi TTY và phím âm lượng / độ sáng; màn hình đăng nhập thoát thì
 compositor thoát theo). Màn hình đăng nhập cho chọn người dùng (`↑`/`↓` hoặc hai mũi tên cạnh tên,
 khi máy có nhiều tài khoản), phiên (`F3` hoặc nút góc dưới bên trái: mọi phiên Wayland trong
 `wayland-sessions`, TRE đứng đầu), tắt máy và khởi động lại (góc dưới bên phải, bấm hai lần). Phiên
 mở qua shell đăng nhập của người dùng (`/usr/lib/tre/login-shell` đọc `/etc/profile`, `~/.profile`,
-`~/.zprofile`…) như Plasma Login, SDDM. Compositor hay màn hình đăng nhập không chạy được thì script
+`~/.zprofile`…; với fish lấy thêm biến môi trường `config.fish` đặt) như Plasma Login, SDDM. Compositor hay màn hình đăng nhập không chạy được thì script
 chuyển sang `agreety` (màn đăng nhập chữ của greetd), để lúc nào cũng đăng nhập được; xem lỗi ở
 `/var/lib/tre-greeter/greeter.log`. Xem trước không cần greetd: `tre-greeter --preview dn.png`,
 `tre-greeter --list` (người dùng, phiên sẽ hiện).

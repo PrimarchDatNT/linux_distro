@@ -120,6 +120,10 @@ struct Greeter {
 fn spawn_worker(mut conn: UnixStream, done: Sender<Done>) -> mpsc::Sender<Job> {
     let (tx, rx) = mpsc::channel::<Job>();
     std::thread::spawn(move || {
+        // Phiên dở dang của màn hình đăng nhập trước (sập giữa lúc đăng nhập) chặn lần đăng nhập đầu.
+        if let Err(e) = greetd::cancel(&mut conn) {
+            eprintln!("Không huỷ được phiên cũ của greetd: {e}");
+        }
         for mut job in rx {
             let login = greetd::Login { user: &job.user, password: &job.password, cmd: &job.cmd, env: &job.env };
             let result = greetd::login(&mut conn, &login);
