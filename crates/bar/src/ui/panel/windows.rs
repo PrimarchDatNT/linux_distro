@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use textrender::Renderer;
 use ui_kit::Icon;
-use ui_kit::palette::{ACCENT, DIM, FG, HOVER, MUTED, RAISE, ROW_HOVER, SELECTED};
+use ui_kit::palette::{accent, DIM, FG, HOVER, MUTED, RAISE, ROW_HOVER, SELECTED};
 
 use super::pages::back_title;
 use super::*;
@@ -84,7 +84,7 @@ pub(super) fn windows_page(
             p.text_mid(r, &title, 11.0, tx, cy + 10.0, MUTED);
         }
         if focused {
-            p.round_rect(x + 2.0, cy - 8.0, 3.0, 16.0, 1.5, ACCENT);
+            p.round_rect(x + 2.0, cy - 8.0, 3.0, 16.0, 1.5, accent());
         }
         p.region(x, y + 2.0, w, ROW_H - 4.0, hit);
         y += ROW_H;

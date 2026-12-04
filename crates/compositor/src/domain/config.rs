@@ -11,6 +11,7 @@
 //! mode = auto              # chế độ màn hình; "auto" (mặc định) = độ phân giải ưu tiên, tần số cao nhất
 //! mode.HDMI-A-1 = 2560x1440@75   # riêng một màn hình; "preferred" = đúng chế độ màn hình đề nghị
 //! night-light = 19:00-06:00      # lịch Night Light: "always", "sun" (mặt trời lặn tới mọc) hoặc giờ
+//! accent = 3daee9          # màu nhấn của theme (mã màu, không viết dấu #); đổi được trong trung tâm điều khiển
 //! ```
 //!
 //! Module này không phụ thuộc Smithay nên test chạy được trên mọi máy (`cargo test -p compositor`).
@@ -45,6 +46,8 @@ pub struct Config {
     pub output_mode: HashMap<String, ModeChoice>,
     /// Lịch Night Light (`always`, `sun`, `19:00-06:00`); `None` = theo thiết lập của KDE.
     pub night_light: Option<String>,
+    /// Màu nhấn của theme; `None` = mặc định (xanh lá).
+    pub accent: Option<[u8; 3]>,
 }
 
 impl Default for Config {
@@ -59,6 +62,7 @@ impl Default for Config {
             mode: ModeChoice::Auto,
             output_mode: HashMap::new(),
             night_light: None,
+            accent: None,
         }
     }
 }
@@ -218,6 +222,9 @@ impl Config {
                 _ if key.starts_with("mode.") => mode().map(|m| {
                     c.output_mode.insert(key["mode.".len()..].to_string(), m);
                 }),
+                "accent" => ui_kit::palette::parse_hex(value)
+                    .map(|rgb| c.accent = Some(rgb))
+                    .ok_or_else(|| format!("dòng {}: accent phải là mã màu dạng 3daee9 (không viết dấu #)", n + 1)),
                 _ => Err(format!("dòng {}: không hiểu khoá '{key}'", n + 1)),
             };
             if let Err(w) = result {
@@ -297,9 +304,63 @@ pub fn guess_scale(size_mm: (i32, i32), mode: (i32, i32)) -> f64 {
     scale
 }
 
+/// Nội dung cấu hình `text` sau khi đặt `key = value`: thay dòng đang có của khoá đó (giữ ghi chú
+/// sau dấu `#` trên dòng), không có thì thêm vào cuối. Các dòng khác giữ nguyên.
+pub fn with_value(text: &str, key: &str, value: &str) -> String {
+    let mut done = false;
+    let mut out: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let (body, comment) = line.split_once('#').map_or((line, None), |(b, c)| (b, Some(c)));
+            let is_key = body.split_once('=').is_some_and(|(k, _)| k.trim() == key);
+            if !is_key || done {
+                return line.to_string();
+            }
+            done = true;
+            match comment {
+                Some(c) => format!("{key} = {value}   #{c}"),
+                None => format!("{key} = {value}"),
+            }
+        })
+        .collect();
+    if !done {
+        out.push(format!("{key} = {value}"));
+    }
+    out.join("\n") + "\n"
+}
+
+/// Đặt `key = value` trong `~/.config/tre/config` (tạo file nếu chưa có), ghi qua file tạm rồi đổi
+/// tên để không bao giờ để lại file ghi dở.
+pub fn save_value(key: &str, value: &str) -> std::io::Result<()> {
+    let dir = platform::xdg::app_config_dir().ok_or_else(|| std::io::Error::other("không biết thư mục cấu hình"))?;
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("config");
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let tmp = dir.join("config.tmp");
+    std::fs::write(&tmp, with_value(&text, key, value))?;
+    std::fs::rename(&tmp, &path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accent_is_read_and_written_in_place() {
+        let (c, w) = Config::parse("accent = 3daee9\n");
+        assert_eq!((c.accent, w.len()), (Some([0x3d, 0xae, 0xe9]), 0));
+        let (c, w) = Config::parse("accent = #3daee9\n");
+        assert_eq!(c.accent, None, "dấu # mở đầu ghi chú: giá trị rỗng");
+        assert_eq!(w.len(), 1);
+        let text = "# Cấu hình\nscale = 1.5\naccent = 41c77c   # xanh lá\nterminal = konsole\n";
+        assert_eq!(
+            with_value(text, "accent", "3daee9"),
+            "# Cấu hình\nscale = 1.5\naccent = 3daee9   # xanh lá\nterminal = konsole\n"
+        );
+        assert_eq!(with_value("scale = 2\n", "accent", "e85ca8"), "scale = 2\naccent = e85ca8\n");
+        assert_eq!(with_value("", "accent", "e85ca8"), "accent = e85ca8\n");
+        assert_eq!(with_value("# accent = 000000\n", "accent", "e85ca8"), "# accent = 000000\naccent = e85ca8\n", "dòng ghi chú không tính");
+    }
 
     #[test]
     fn parse_full_file() {

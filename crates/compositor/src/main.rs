@@ -17,6 +17,7 @@
 //! tre --no-bar -c foot     # không mở thanh bar, mở sẵn foot
 //! tre --stats              # số liệu khung hình của phiên đang chạy
 //! tre --output             # màn hình, chế độ hiển thị; đổi: tre --output HDMI-A-1 --mode 3840x2160@30 --scale 2
+//! tre --accent             # màu nhấn của theme và bảng màu; đổi: tre --accent 3daee9 (hay tre --accent blue)
 //! ```
 
 // Tầng (ai được dùng ai: xem README, mục Cấu trúc):

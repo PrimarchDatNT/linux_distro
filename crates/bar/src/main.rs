@@ -7,7 +7,8 @@
 //! ```sh
 //! bar                              # chạy thật (compositor thường tự mở bar)
 //! bar --preview bar.png [--width 1280] [--scale 2] [--desk 3] [--windows 20]   # xuất ảnh xem trước, chạy cả trên macOS
-//! bar --preview-panel bang.png [--page main|wifi|bt|tray|night|clipboard|clipboard-qr|clipboard-edit|display|display-keep|windows|tab-menu] [--scale 2]   # xem trước trung tâm điều khiển
+//! bar --preview-panel bang.png [--page main|wifi|bt|tray|night|clipboard|clipboard-qr|clipboard-edit|display|display-keep|accent|accent-edit|accent-typed|windows|tab-menu] [--scale 2]   # xem trước trung tâm điều khiển
+//! bar --preview… [--accent 3daee9]   # xem trước với màu nhấn khác
 //! bar --preview-osd muc.png [--scale 2]   # xem trước bảng mức âm lượng / độ sáng
 //! bar --preview-launcher menu.png [--scale 2]   # xem trước menu ứng dụng
 //! ```
@@ -103,6 +104,19 @@ fn preview_panel(path: &str, scale: f32, page: &str) {
         "night" => {
             ui.page = ui::panel::Page::NightLight;
             ui.hover = Some(ui::panel::PanelHit::NightTemp);
+        }
+        "accent" => {
+            ui.page = ui::panel::Page::Accent;
+            ui.hover = Some(ui::panel::PanelHit::AccentPreset(2));
+        }
+        "accent-edit" => {
+            ui.page = ui::panel::Page::Accent;
+            ui.accent_input = Some("e85c".into());
+        }
+        "accent-typed" => {
+            ui.page = ui::panel::Page::Accent;
+            ui.accent_input = Some("3daee9".into());
+            ui.hover = Some(ui::panel::PanelHit::AccentField);
         }
         "clipboard" => {
             ui.page = ui::panel::Page::Clipboard;
@@ -255,6 +269,10 @@ fn main() {
             "--scale" => scale = args.next().and_then(|v| v.parse().ok()).expect("--scale cần một số"),
             "--desk" => desk = args.next().and_then(|v| v.parse().ok()).expect("--desk cần 1, 2 hoặc 3"),
             "--windows" => extra_windows = args.next().and_then(|v| v.parse().ok()).expect("--windows cần một số"),
+            // Ảnh xem trước với màu nhấn khác (mặc định: màu mặc định, không đọc cấu hình).
+            "--accent" => ui_kit::palette::set_accent(
+                args.next().as_deref().and_then(ui_kit::palette::parse_hex).expect("--accent cần mã màu, ví dụ 3daee9"),
+            ),
             // In ra file biểu tượng tab dùng cho từng app_id (xem cửa sổ nào lấy hình nào).
             "--icon-for" => {
                 let mut finder = services::icons::IconFinder::for_apps();

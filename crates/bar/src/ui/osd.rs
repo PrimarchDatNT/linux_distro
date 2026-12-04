@@ -5,7 +5,7 @@
 
 use textrender::Canvas;
 use ui_kit::Painter;
-use ui_kit::palette::{ACCENT, FG, MUTED, RED, SURFACE, TRACK, YELLOW};
+use ui_kit::palette::{accent, FG, MUTED, RED, SURFACE, TRACK, YELLOW};
 
 use crate::ui::bar::Fonts;
 use crate::ui::glyphs::{I_MIC, I_MIC_OFF, I_MUSIC, I_MUTED, I_SUN, volume_icon};
@@ -127,7 +127,7 @@ pub fn draw(fonts: &mut Fonts, osd: &Osd, k: f32) -> Canvas {
             let v = level.clamp(0.0, 1.0);
             if v > 0.0 {
                 let w = ((x1 - x0) * v).max(6.0);
-                p.round_rect(x0, cy - 3.0, w, 6.0, 3.0, ACCENT);
+                p.round_rect(x0, cy - 3.0, w, 6.0, 3.0, accent());
             }
             let pct = format!("{}%", (level * 100.0).round() as i32);
             // Quá 100% (khuếch đại): chữ cam, quá 125% chữ đỏ (như KDE).

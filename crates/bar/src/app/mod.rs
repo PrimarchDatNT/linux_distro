@@ -20,6 +20,7 @@
 //! - Lịch sử clipboard (`clipboard.rs`, như Klipper): trình quản lý clipboard qua ext-data-control;
 //!   Super+V (compositor báo qua IPC) mở thẳng trang Clipboard của trung tâm điều khiển.
 
+mod accent;
 mod apps_menu;
 mod clipboard;
 mod controls;
@@ -218,6 +219,8 @@ struct Bar {
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // Màu nhấn người dùng chọn (`accent = …` trong ~/.config/tre/config).
+    ui_kit::palette::load_accent();
     let conn = Connection::connect_to_env()?;
     let (globals, event_queue) = registry_queue_init(&conn)?;
     let qh = event_queue.handle();
@@ -341,8 +344,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     if state.focused != bar.state.focused || state.desk != bar.state.desk {
                         bar.reveal_focused = true;
                     }
+                    // Màu nhấn vừa đổi (ở trang Accent color của bar này hay bar khác): vẽ lại cả.
+                    let accent = ui_kit::palette::parse_hex(&state.accent);
+                    let accent_changed = accent.is_some_and(|c| c != ui_kit::palette::accent());
+                    if let Some(c) = accent {
+                        ui_kit::palette::set_accent(c);
+                    }
                     bar.state = state;
                     bar.draw();
+                    if accent_changed {
+                        bar.redraw_all();
+                    }
                     // Trang Windows đang mở: danh sách cửa sổ đổi theo (đóng, mở cửa sổ).
                     if bar.ui.page == crate::ui::panel::Page::Windows {
                         bar.draw_panel();

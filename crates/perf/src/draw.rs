@@ -8,7 +8,7 @@
 //! tiết của khung dưới con trỏ.
 
 use textrender::{Canvas, Renderer, Rgb};
-use ui_kit::palette::{ACCENT, DIM, FG, HOVER, LINE, MUTED, ON_ACCENT, PAGE, RAISE, RED, SELECTED, SURFACE, YELLOW};
+use ui_kit::palette::{accent, DIM, FG, HOVER, LINE, MUTED, on_accent, PAGE, RAISE, RED, SELECTED, SURFACE, YELLOW};
 use ui_kit::{Painter, Region, fonts, lucide};
 
 use crate::model::{Column, Timeline};
@@ -133,7 +133,7 @@ pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) ->
     y += SUMMARY_H;
 
     // Khoảng cách giữa hai khung.
-    title(&mut p, fonts, "Frame interval", &[("on time", ACCENT), ("missed vblank", RED), ("idle or late", DIM)], y);
+    title(&mut p, fonts, "Frame interval", &[("on time", accent()), ("missed vblank", RED), ("idle or late", DIM)], y);
     y += TITLE_H;
     let top = y;
     interval_chart(&mut p, fonts, &cols, plot, refresh, y, INTERVAL_H, x1);
@@ -187,7 +187,7 @@ pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) ->
 
 fn header(p: &mut Painter, f: &mut Fonts, v: &View, w: f32, regions: &mut Vec<Region<Hit>>) {
     let cy = HEADER_H / 2.0;
-    p.text_mid(&mut f.regular, lucide::ACTIVITY, 18.0, PAD, cy, ACCENT);
+    p.text_mid(&mut f.regular, lucide::ACTIVITY, 18.0, PAD, cy, accent());
     let mut x = PAD + 28.0;
     x += p.text_mid(&mut f.bold, "Performance", 15.0, x, cy, FG) + 20.0;
 
@@ -234,8 +234,8 @@ fn header(p: &mut Painter, f: &mut Fonts, v: &View, w: f32, regions: &mut Vec<Re
         let bx = right - bw;
         let hovered = hit_at(v.pointer, bx, cy - 15.0, bw, 30.0);
         let active = hit == Hit::Pause && v.paused;
-        let bg = if active { ACCENT } else if hovered { HOVER } else { RAISE };
-        let fg = if active { ON_ACCENT } else { FG };
+        let bg = if active { accent() } else if hovered { HOVER } else { RAISE };
+        let fg = if active { on_accent() } else { FG };
         p.round_rect(bx, cy - 15.0, bw, 30.0, 8.0, bg);
         p.text_mid(&mut f.regular, icon, 14.0, bx + 12.0, cy, fg);
         p.text_mid(&mut f.regular, label, 13.0, bx + 34.0, cy, fg);
@@ -329,7 +329,7 @@ fn interval_chart(p: &mut Painter, f: &mut Fonts, cols: &[Column], plot: Plot, r
     for (c, col) in cols.iter().enumerate() {
         match col.interval {
             Some(iv) => {
-                let color = if col.missed > 0 { RED } else { ACCENT };
+                let color = if col.missed > 0 { RED } else { accent() };
                 bar(p, plot, c, iv / max, y, h, color);
                 if iv > max {
                     p.canvas.fill_rect(plot.px0 + c as i32, (y * k).round() as i32, 1, (3.0 * k).round() as u32, RED);
@@ -375,7 +375,7 @@ fn fps_chart(p: &mut Painter, f: &mut Fonts, v: &View, plot: Plot, refresh: f32,
         let (pt, pbase) = ((top * k).round() as i32, ((y + h - 6.0) * k).round() as i32);
         if pb > pa && count > 0 {
             p.canvas.fill_rect(pa, pt, (pb - pa) as u32, (pbase - pt).max(1) as u32, FPS_FILL);
-            p.canvas.fill_rect(pa, pt, (pb - pa) as u32, (2.0 * k).round().max(1.0) as u32, ACCENT);
+            p.canvas.fill_rect(pa, pt, (pb - pa) as u32, (2.0 * k).round().max(1.0) as u32, accent());
         }
         if b - a >= 24.0 && count > 0 {
             let ty = if frac > 0.5 { top + 9.0 } else { top - 8.0 };

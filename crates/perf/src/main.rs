@@ -120,6 +120,7 @@ fn main() {
 /// hoặc lưu JSON (cùng định dạng với nút Save).
 #[cfg(target_os = "linux")]
 fn record(o: &Preview, seconds: f64) {
+    ui_kit::palette::load_accent();
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
     use std::time::{Duration, Instant};

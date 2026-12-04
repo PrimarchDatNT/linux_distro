@@ -188,7 +188,13 @@ impl Comp {
         // của nó (bấm để hiện lại khi đã thu nhỏ).
         let desk = self.desks.desk.number();
         windows.extend(self.desks.popups.list().into_iter().map(|id| info(id, desk)));
-        State { desk: self.desks.desk.number(), windows, focused: self.desks.focused(), night_light: self.night.info() }
+        State {
+            desk: self.desks.desk.number(),
+            windows,
+            focused: self.desks.focused(),
+            night_light: self.night.info(),
+            accent: ui_kit::palette::hex(ui_kit::palette::accent()),
+        }
     }
 
     /// Báo mọi bar: mở/đóng một phần giao diện (menu ứng dụng).
@@ -243,6 +249,10 @@ impl Comp {
             }
             Command::NightTemperature { kelvin } => {
                 self.night_set_temperature(kelvin);
+                return;
+            }
+            Command::SetAccent { color } => {
+                self.set_accent(&color);
                 return;
             }
             // Trả lời ngay ở chỗ đọc lệnh (cần biết ai hỏi), xem `reply_stats`, `reply`.

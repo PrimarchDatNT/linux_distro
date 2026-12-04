@@ -3,7 +3,7 @@
 
 
 use textrender::Renderer;
-use ui_kit::palette::{ACCENT, CONTROL, DIM, FG, FIELD, HOVER, LINE, MUTED, ON_ACCENT, TILE};
+use ui_kit::palette::{accent, CONTROL, DIM, FG, FIELD, HOVER, LINE, MUTED, on_accent, TILE};
 
 use crate::model::system::{BtDevice, Network, System};
 use crate::model::tray::{MenuItem, Toggle, TrayItem};
@@ -35,7 +35,7 @@ pub(super) fn header(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, t
     let (sw, sh) = (40.0, 22.0);
     let sx = WIDTH - PAD - sw;
     let sy = y + 16.0 - sh / 2.0;
-    p.round_rect(sx, sy, sw, sh, sh / 2.0, if on { ACCENT } else { CONTROL });
+    p.round_rect(sx, sy, sw, sh, sh / 2.0, if on { accent() } else { CONTROL });
     let kx = if on { sx + sw - sh + 3.0 } else { sx + 3.0 };
     p.round_rect(kx, sy + 3.0, sh - 6.0, sh - 6.0, (sh - 6.0) / 2.0, FG);
     p.region(sx - 4.0, y, sw + 8.0, 32.0, PanelHit::Switch);
@@ -44,7 +44,7 @@ pub(super) fn header(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, t
         if p.hovered(PanelHit::Scan) {
             p.round_rect(bx, y, 32.0, 32.0, 16.0, HOVER);
         }
-        p.centered(r, scan_icon, 13.0, bx + 16.0, y + 16.0, if scanning { ACCENT } else { MUTED });
+        p.centered(r, scan_icon, 13.0, bx + 16.0, y + 16.0, if scanning { accent() } else { MUTED });
         p.region(bx, y, 32.0, 32.0, PanelHit::Scan);
     }
     y + 32.0 + 10.0
@@ -94,8 +94,8 @@ pub(super) fn tray_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer
         let cy = y + h / 2.0;
         let color = if m.enabled { FG } else { DIM };
         match m.toggle {
-            Toggle::Check(true) => p.centered(r, I_CHECK, 13.0, PAD + 8.0, cy, ACCENT),
-            Toggle::Radio(on) => p.centered(r, if on { lucide::CIRCLE_DOT } else { lucide::CIRCLE }, 13.0, PAD + 8.0, cy, if on { ACCENT } else { DIM }),
+            Toggle::Check(true) => p.centered(r, I_CHECK, 13.0, PAD + 8.0, cy, accent()),
+            Toggle::Radio(on) => p.centered(r, if on { lucide::CIRCLE_DOT } else { lucide::CIRCLE }, 13.0, PAD + 8.0, cy, if on { accent() } else { DIM }),
             _ => {}
         }
         let has_children = !m.children.is_empty();
@@ -148,11 +148,11 @@ pub(super) fn network_row(p: &mut PanelPainter, r: &mut Renderer, b: &mut Render
     if wifi_partial(icon) {
         p.centered(r, I_WIFI, 15.0, PAD + 10.0, cy, CONTROL);
     }
-    p.centered(r, icon, 15.0, PAD + 10.0, cy, if net.active { ACCENT } else { FG });
+    p.centered(r, icon, 15.0, PAD + 10.0, cy, if net.active { accent() } else { FG });
     let mut right = WIDTH - PAD - 2.0;
     if net.active {
         let w = p.measure(r, I_CHECK, 14.0);
-        p.right(r, I_CHECK, 14.0, right, cy, ACCENT);
+        p.right(r, I_CHECK, 14.0, right, cy, accent());
         right -= w + 10.0;
     }
     if net.secure {
@@ -183,10 +183,10 @@ pub(super) fn network_row(p: &mut PanelPainter, r: &mut Renderer, b: &mut Render
         }
         // Con trỏ nhập.
         let caret_x = fx + 12.0 + (*typed).min(((fw - 30.0) / 11.0) as usize) as f32 * 11.0;
-        p.round_rect(caret_x, y + 8.0, 1.5, 18.0, 0.0, ACCENT);
+        p.round_rect(caret_x, y + 8.0, 1.5, 18.0, 0.0, accent());
         let bx = fx + fw + 6.0;
         for (hit, label, bg, fg, x) in [
-            (PanelHit::PasswordConnect, "Connect", ACCENT, ON_ACCENT, bx),
+            (PanelHit::PasswordConnect, "Connect", accent(), on_accent(), bx),
             (PanelHit::PasswordCancel, "Cancel", if p.hovered(PanelHit::PasswordCancel) { HOVER } else { LINE }, FG, bx + bw + 6.0),
         ] {
             p.round_rect(x, y, bw, 34.0, 8.0, bg);
@@ -247,7 +247,7 @@ pub(super) fn night_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Rendere
         return y + 44.0 + PAD;
     }
     let status = night_status(night);
-    p.text_mid(r, &status, 12.0, PAD + 2.0, y + 8.0, if night.active { ACCENT } else { MUTED });
+    p.text_mid(r, &status, 12.0, PAD + 2.0, y + 8.0, if night.active { accent() } else { MUTED });
     y += 24.0;
     let span = (NIGHT_MAX - NIGHT_MIN) as f32;
     let value = (night.temperature.clamp(NIGHT_MIN, NIGHT_MAX) - NIGHT_MIN) as f32 / span;
@@ -292,9 +292,9 @@ pub(super) fn device_row(p: &mut PanelPainter, r: &mut Renderer, b: &mut Rendere
         p.round_rect(PAD - 6.0, y, WIDTH - 2.0 * PAD + 12.0, h, 10.0, TILE);
     }
     let cy = y + h / 2.0;
-    p.centered(r, device_icon(d), 15.0, PAD + 10.0, cy, if d.connected { ACCENT } else { FG });
+    p.centered(r, device_icon(d), 15.0, PAD + 10.0, cy, if d.connected { accent() } else { FG });
     let state = match (d.paired, d.connected) {
-        (_, true) => ("Connected", ACCENT),
+        (_, true) => ("Connected", accent()),
         (true, false) => ("Not connected", DIM),
         (false, false) => ("Pair", MUTED),
     };

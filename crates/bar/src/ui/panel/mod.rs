@@ -7,6 +7,7 @@
 //! - Trang Night Light: công tắc, thanh trượt nhiệt độ màu, lịch.
 //! - Trang Clipboard: lịch sử clipboard (`clipboard.rs`).
 //! - Trang Display: tỉ lệ, tần số quét, độ phân giải của từng màn hình (`display.rs`).
+//! - Trang Accent color: màu nhấn của theme, chọn trong bảng hay tự gõ mã (`accent.rs`).
 //! - Trang Windows: mọi cửa sổ của desktop đang xem, mở bằng bấm phải vào nút ở hai đầu dải tab
 //!   (`windows.rs`).
 //! - Menu của một tab (bấm phải vào tab, bung ngay dưới tab, hẹp hơn bảng): tên, tiêu đề cửa sổ,
@@ -17,6 +18,7 @@
 
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
+mod accent;
 pub mod clipboard;
 mod display;
 mod main_page;
@@ -28,7 +30,7 @@ use std::ops::{Deref, DerefMut};
 
 use chrono::NaiveDate;
 use textrender::{Canvas, Renderer};
-use ui_kit::palette::{ACCENT, LINE, MUTED, RED, SURFACE};
+use ui_kit::palette::{accent, LINE, MUTED, RED, SURFACE};
 use ui_kit::{Painter, Region};
 
 use crate::model::player::Player;
@@ -67,6 +69,7 @@ pub enum Page {
     NightLight,
     Clipboard,
     Display,
+    Accent,
     Windows,
     /// Menu của tab cửa sổ `Ui::tab_menu`.
     TabMenu,
@@ -209,6 +212,13 @@ pub enum PanelHit {
     /// Giữ / quay lại chế độ vừa đổi.
     DisplayKeep,
     DisplayRevert,
+    /// Ô Accent color: mở trang của nó.
+    AccentOpen,
+    /// Một màu trong bảng chọn sẵn (`palette::ACCENT_PRESETS`).
+    AccentPreset(usize),
+    /// Ô gõ mã màu, nút áp dụng mã đang gõ.
+    AccentField,
+    AccentApply,
 }
 
 /// Một vùng bấm được (pixel logic, gốc là góc trên trái của bảng).
@@ -259,6 +269,8 @@ pub struct Ui {
     pub display_confirm: Option<u32>,
     /// Trang Display: lần đổi vừa rồi không được (lời compositor báo).
     pub display_error: Option<String>,
+    /// Trang Accent color: mã màu đang gõ (không có `#`), `None` khi không gõ.
+    pub accent_input: Option<String>,
 }
 
 /// Dữ liệu khác của bảng ngoài trạng thái máy, khay, trình phát nhạc.
@@ -364,6 +376,7 @@ pub fn draw(
         Page::NightLight => pages::night_page(&mut p, regular, bold, extra.night),
         Page::Clipboard => clipboard::clipboard_page(&mut p, regular, bold, extra.clip, extra.clip_available, ui),
         Page::Display => display::display_page(&mut p, regular, bold, extra.outputs, ui),
+        Page::Accent => accent::accent_page(&mut p, regular, bold, ui),
         Page::Windows => windows::windows_page(&mut p, regular, bold, extra.state, extra.names, extra.icons),
         Page::TabMenu => tab_menu::tab_menu(&mut p, regular, bold, extra, ui),
     };
@@ -380,7 +393,7 @@ pub fn draw(
 pub(super) fn status_line(p: &mut PanelPainter, r: &mut Renderer, sys: &System, y: &mut f32) {
     let line = match (&sys.busy, &sys.message) {
         (Some(busy), _) => Some((busy.clone(), MUTED)),
-        (None, Some((text, error))) => Some((text.clone(), if *error { RED } else { ACCENT })),
+        (None, Some((text, error))) => Some((text.clone(), if *error { RED } else { accent() })),
         _ => None,
     };
     if let Some((text, color)) = line {

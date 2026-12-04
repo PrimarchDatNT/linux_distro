@@ -30,6 +30,9 @@ pub struct State {
     /// Night Light (màn hình ngả vàng ban đêm).
     #[serde(default)]
     pub night_light: NightLight,
+    /// Màu nhấn của theme, dạng `#41c77c` (rỗng: compositor cũ chưa báo).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub accent: String,
 }
 
 /// Trạng thái Night Light để bar vẽ ô bật/tắt và trang của nó.
@@ -173,6 +176,9 @@ pub enum Command {
     NightLight { on: bool },
     /// Đổi nhiệt độ màu ban đêm (độ K), ví dụ khi kéo thanh trượt.
     NightTemperature { kelvin: u32 },
+    /// Đổi màu nhấn của theme (`#3daee9`, `3daee9`, `#3ae`): compositor ghi vào cấu hình, vẽ lại
+    /// viền cửa sổ, báo mọi bar qua [`State::accent`].
+    SetAccent { color: String },
     /// Hỏi số liệu hiệu năng (`tre --stats`): compositor trả [`StatsReply`] cho riêng
     /// người hỏi. `seconds`: tính khung hình trong chừng này giây gần nhất; `frames`: kèm chừng
     /// này khung hình chi tiết gần nhất.
@@ -607,6 +613,9 @@ mod tests {
         let n = Command::NightLight { on: true };
         assert_eq!(encode(&n), "{\"cmd\":\"night_light\",\"on\":true}\n");
         assert_eq!(decode::<Command>(&encode(&n)), Some(n));
+        let a = Command::SetAccent { color: "#3daee9".into() };
+        assert_eq!(encode(&a), "{\"cmd\":\"set_accent\",\"color\":\"#3daee9\"}\n");
+        assert_eq!(decode::<Command>(&encode(&a)), Some(a));
         let t = Command::NightTemperature { kelvin: 4200 };
         assert_eq!(decode::<Command>(&encode(&t)), Some(t));
     }

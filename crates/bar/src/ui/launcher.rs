@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use textrender::Canvas;
-use ui_kit::palette::{ACCENT, DIM, FG, FIELD, LINE, MUTED, ROW_HOVER, SELECTED, SURFACE, TRACK};
+use ui_kit::palette::{accent, DIM, FG, FIELD, LINE, MUTED, ROW_HOVER, SELECTED, SURFACE, TRACK};
 use ui_kit::{Icon, Painter};
 
 use crate::model::apps::{App, search};
@@ -96,12 +96,12 @@ pub fn draw(fonts: &mut Fonts, apps: &[App], l: &Launcher, icons: &HashMap<Strin
     p.text_mid(r, I_SEARCH, 15.0, fx + 14.0, cy, MUTED);
     let tx = fx + 44.0;
     if l.query.is_empty() {
-        p.round_rect(tx, cy - 10.0, 2.0, 20.0, 1.0, ACCENT);
+        p.round_rect(tx, cy - 10.0, 2.0, 20.0, 1.0, accent());
         p.text_mid(r, "Search apps…", 15.0, tx + 6.0, cy, DIM);
     } else {
         let shown = p.fit_trimmed(r, &l.query, 15.0, fw - 60.0);
         let w = p.text_mid(r, &shown, 15.0, tx, cy, FG);
-        p.round_rect(tx + w + 2.0, cy - 10.0, 2.0, 20.0, 1.0, ACCENT);
+        p.round_rect(tx + w + 2.0, cy - 10.0, 2.0, 20.0, 1.0, accent());
     }
     // Danh sách.
     if l.results.is_empty() {

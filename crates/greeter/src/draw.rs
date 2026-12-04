@@ -7,7 +7,7 @@
 //! khởi động lại và tắt máy (bấm hai lần mới chạy).
 
 use textrender::{Canvas, Renderer};
-use ui_kit::palette::{ACCENT, FG, HOVER, LOCK_DIM as DIM, MUTED, ON_ACCENT, PAGE, RAISE, RED, YELLOW};
+use ui_kit::palette::{accent, FG, HOVER, LOCK_DIM as DIM, MUTED, on_accent, PAGE, RAISE, RED, YELLOW};
 use ui_kit::{Painter, Region, fonts, lucide};
 
 const FIELD_W: f32 = 300.0;
@@ -147,8 +147,8 @@ pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) ->
 
     // Vòng tròn chữ cái đầu.
     let ay = date_base + 34.0;
-    p.round_rect(cx - AVATAR / 2.0, ay, AVATAR, AVATAR, AVATAR / 2.0, ACCENT);
-    p.centered(regular, &initial(v.name), 28.0, cx, ay + AVATAR / 2.0, ON_ACCENT);
+    p.round_rect(cx - AVATAR / 2.0, ay, AVATAR, AVATAR, AVATAR / 2.0, accent());
+    p.centered(regular, &initial(v.name), 28.0, cx, ay + AVATAR / 2.0, on_accent());
 
     // Tên, hai bên là nút đổi người (máy có nhiều tài khoản).
     let name_cy = ay + AVATAR + 24.0;
@@ -191,7 +191,7 @@ pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) ->
     // Vạch dưới ô: xanh khi đang gõ, đỏ khi sai, xám khi đang đăng nhập.
     let line = match v.status {
         Status::Idle | Status::Hint(_) => None,
-        Status::Typing => Some(ACCENT),
+        Status::Typing => Some(accent()),
         Status::Checking(_) | Status::Note(_) => Some(DIM),
         Status::Wrong { .. } | Status::Problem(_) => Some(RED),
     };

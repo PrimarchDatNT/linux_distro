@@ -4,7 +4,7 @@
 use ipc::{State, WindowInfo};
 
 use textrender::{Canvas, Renderer, Rgb};
-use ui_kit::palette::{ACCENT, CONTROL, DIM, FG, HOVER, LINE, MUTED, ON_ACCENT, PAGE, RAISE, RED};
+use ui_kit::palette::{accent, CONTROL, DIM, FG, HOVER, LINE, MUTED, on_accent, PAGE, RAISE, RED};
 use ui_kit::{Icon, Painter};
 
 use crate::model::system::System;
@@ -215,7 +215,7 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         let icon_w = p.measure(regular, icon, DESK_ICON);
         let w = (icon_w + 2.0 * DESK_PAD).max(PILL_H);
         let (bg, fg) = match (active, hovered) {
-            (true, _) => (Some(ACCENT), ON_ACCENT),
+            (true, _) => (Some(accent()), on_accent()),
             (false, true) => (Some(HOVER), FG),
             (false, false) => (None, MUTED),
         };
@@ -241,7 +241,7 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
     }
     if let Some(bt) = &sys.bluetooth {
         if bt.powered {
-            let color = if bt.connected().next().is_some() { ACCENT } else { FG };
+            let color = if bt.connected().next().is_some() { accent() } else { FG };
             icons.push((I_BT, color, None));
         }
     }
@@ -249,7 +249,7 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         icons.push((volume_icon(a.volume, a.muted), if a.muted { DIM } else { FG }, None));
     }
     if let Some(bat) = sys.battery {
-        let color = if bat.percent <= 15 && !bat.charging { RED } else if bat.charging { ACCENT } else { FG };
+        let color = if bat.percent <= 15 && !bat.charging { RED } else if bat.charging { accent() } else { FG };
         icons.push((battery_icon(bat.percent), color, Some(format!("{}%", bat.percent))));
     }
     let clock_w = p.measure(regular, f.clock, 12.0);
@@ -336,7 +336,7 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
             }
         }
         if item.status == Status::NeedsAttention {
-            p.round_rect(x + slot - 9.0, PILL_Y + 3.0, 5.0, 5.0, 2.5, ACCENT);
+            p.round_rect(x + slot - 9.0, PILL_Y + 3.0, 5.0, 5.0, 2.5, accent());
         }
         regions.push(Region::span(x, x + slot, Hit::Tray(i)));
         tx_end = x;
@@ -386,7 +386,7 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
                 _ => {}
             }
             if on {
-                p.round_rect(x + 6.0, PILL_Y + PILL_H - 2.0, w - 12.0, 2.0, 1.0, ACCENT);
+                p.round_rect(x + 6.0, PILL_Y + PILL_H - 2.0, w - 12.0, 2.0, 1.0, accent());
             }
             tab_icon(&mut p, regular, f, win, name, x + 9.0);
             regions.push(Region::span(x, x + w, Hit::Tab(win.id)));
@@ -413,7 +413,7 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
             _ => {}
         }
         if on {
-            p.round_rect(x + 6.0, PILL_Y + PILL_H - 2.0, w - 12.0, 2.0, 1.0, ACCENT);
+            p.round_rect(x + 6.0, PILL_Y + PILL_H - 2.0, w - 12.0, 2.0, 1.0, accent());
         }
         let mut tx = x + 9.0;
         tab_icon(&mut p, regular, f, win, name, tx);
