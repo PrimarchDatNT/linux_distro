@@ -1,4 +1,4 @@
-//! Trang chính của trung tâm điều khiển: ô Wi-Fi / Bluetooth / Night Light / Clipboard / Display / Accent, thanh trượt
+//! Trang chính của trung tâm điều khiển: ô Wi-Fi / Bluetooth / Night Light / Clipboard / Display, nút Accent, thanh trượt
 //! âm lượng / độ sáng, pin, ô "đang phát", app chạy nền, lịch tháng, nút nguồn.
 
 
@@ -65,12 +65,13 @@ pub(super) fn main_page(
     };
     tile(p, r, b, PAD + tw + 10.0, y, tw, I_CLIP, "Clipboard", &clip_sub, false, extra.clip_available, PanelHit::ClipOpen, PanelHit::ClipOpen);
     y += 58.0 + 10.0;
-    // Display (chế độ, tỉ lệ của màn hình) và Accent color (màu nhấn của theme: vòng tròn tô màu đó).
+    // Display (chế độ, tỉ lệ của màn hình; chữ dài nên gần hết bề rộng) và nút vuông Accent color
+    // (vòng tròn tô màu nhấn đang dùng).
     let display_sub = crate::model::display::summary(extra.outputs);
-    tile(p, r, b, PAD, y, tw, lucide::MONITOR, "Display", &display_sub, false, true, PanelHit::DisplayOpen, PanelHit::DisplayOpen);
-    let accent_sub = ui_kit::palette::accent_name(accent());
-    tile(p, r, b, PAD + tw + 10.0, y, tw, lucide::PALETTE, "Accent", &accent_sub, true, true, PanelHit::AccentOpen, PanelHit::AccentOpen);
-    y += 58.0 + 12.0;
+    let dw = WIDTH - 2.0 * PAD - 10.0 - TILE_H;
+    tile(p, r, b, PAD, y, dw, lucide::MONITOR, "Display", &display_sub, false, true, PanelHit::DisplayOpen, PanelHit::DisplayOpen);
+    accent_button(p, r, WIDTH - PAD - TILE_H, y);
+    y += TILE_H + 12.0;
 
     // Thanh trượt.
     if let Some(a) = sys.audio {
@@ -191,6 +192,21 @@ pub(super) fn tile(
         p.region(x + 6.0, y + 6.0, d + 12.0, h - 12.0, toggle);
         p.region(x, y, w, h, open);
     }
+}
+
+/// Chiều cao một ô (Wi-Fi, Display…).
+const TILE_H: f32 = 58.0;
+
+/// Nút vuông mở trang Accent color: vòng tròn tô màu nhấn đang dùng, biểu tượng bảng màu.
+fn accent_button(p: &mut PanelPainter, r: &mut Renderer, x: f32, y: f32) {
+    let hit = PanelHit::AccentOpen;
+    let bg = if p.hovered(hit) { HOVER } else { TILE };
+    p.round_rect(x, y, TILE_H, TILE_H, 12.0, bg);
+    let d = 34.0;
+    let c = x + TILE_H / 2.0;
+    p.round_rect(c - d / 2.0, y + (TILE_H - d) / 2.0, d, d, d / 2.0, accent());
+    p.centered(r, lucide::PALETTE, 16.0, c, y + TILE_H / 2.0, on_accent());
+    p.region(x, y, TILE_H, TILE_H, hit);
 }
 
 /// Ô "đang phát": ảnh bìa, tên bài, "ca sĩ · app", nút bài trước / phát-dừng / bài sau.

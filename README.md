@@ -320,7 +320,7 @@ terminal. Tìm mờ dùng thư viện nucleo-matcher (cách chấm điểm của
   quét và độ phân giải của từng màn hình ngay lúc đang chạy, như System Settings → Display của KDE
   (xem "Đổi chế độ hiển thị" bên dưới). Độ phân giải lớn hơn hẳn độ phân giải màn hình đề nghị ghi
   "Scaled by display": màn hình nhận rồi tự thu nhỏ, không nét hơn (TV 1080p nhận 4K);
-- ô Accent (vòng tròn tô màu nhấn đang dùng): trang của nó chọn màu nhấn của theme (desktop đang xem,
+- nút Accent cạnh ô Display (vòng tròn tô màu nhấn đang dùng): trang của nó chọn màu nhấn của theme (desktop đang xem,
   công tắc đang bật, thanh trượt, viền cửa sổ đang chọn, vạch chia ô, màn khoá…) trong bảng 10 màu,
   hoặc gõ mã màu vào ô Custom color (gõ chữ số là bắt đầu gõ, Ctrl+V dán mã vừa chép, Enter áp dụng,
   Esc thôi). Đổi là thấy ngay ở mọi phần, TRE nhớ vào file cấu hình (`accent = …`). Chữ, biểu tượng

@@ -74,14 +74,19 @@ pub fn accent() -> Rgb {
     [(v >> 16) as u8, (v >> 8) as u8, v as u8]
 }
 
+/// Chữ trên nền màu nhấn là chữ sáng (`FG`) thay vì chữ tối (`PAGE`): tính một lần lúc đổi màu, vì
+/// `on_accent` được gọi nhiều lần mỗi lần vẽ.
+static ON_ACCENT_LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Đổi màu nhấn của chương trình này (vẽ lại thì thấy).
 pub fn set_accent(c: Rgb) {
+    ON_ACCENT_LIGHT.store(on_color(c) == FG, std::sync::atomic::Ordering::Relaxed);
     ACCENT.store(pack(c), std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Chữ, biểu tượng trên nền màu nhấn: tối trên màu sáng (như xanh lá mặc định), sáng trên màu tối.
 pub fn on_accent() -> Rgb {
-    on_color(accent())
+    if ON_ACCENT_LIGHT.load(std::sync::atomic::Ordering::Relaxed) { FG } else { PAGE }
 }
 
 /// Chữ tối hay sáng đọc rõ hơn trên nền `c` (theo độ sáng cảm nhận, WCAG).
@@ -124,11 +129,15 @@ pub fn accent_name(c: Rgb) -> String {
 }
 
 /// Màu nhấn ghi trong cấu hình TRE (`accent = 41c77c`; dấu `#` mở đầu ghi chú nên không viết `#`).
+/// Có nhiều dòng `accent` thì dòng hợp lệ cuối cùng thắng, như compositor đọc cấu hình.
 pub fn accent_from_config(text: &str) -> Option<Rgb> {
-    text.lines().filter_map(|l| l.split('#').next()).find_map(|l| {
-        let (k, v) = l.split_once('=')?;
-        (k.trim() == "accent").then(|| parse_hex(v)).flatten()
-    })
+    text.lines()
+        .filter_map(|l| l.split('#').next())
+        .filter_map(|l| {
+            let (k, v) = l.split_once('=')?;
+            (k.trim() == "accent").then(|| parse_hex(v)).flatten()
+        })
+        .last()
 }
 
 /// Đặt màu nhấn theo `~/.config/tre/config` (lúc chương trình mở). Không có thì giữ mặc định.
@@ -189,13 +198,17 @@ mod tests {
         assert_eq!(accent_from_config(text), Some([0x3d, 0xae, 0xe9]));
         assert_eq!(accent_from_config("accent = xyz\n"), None);
         assert_eq!(accent_from_config("terminal = konsole\n"), None);
+        assert_eq!(accent_from_config("accent = 111111\naccent = 222222\naccent = sai\n"), Some([0x22; 3]), "dòng hợp lệ cuối thắng");
     }
 
     #[test]
     fn accent_can_change_at_runtime() {
         let before = accent();
+        assert_eq!(on_accent(), on_color(before));
         set_accent([1, 2, 3]);
-        assert_eq!(accent(), [1, 2, 3]);
+        assert_eq!((accent(), on_accent()), ([1, 2, 3], FG));
+        set_accent(ACCENT_DEFAULT);
+        assert_eq!(on_accent(), PAGE);
         set_accent(before);
     }
 }
