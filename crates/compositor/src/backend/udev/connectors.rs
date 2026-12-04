@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use smithay::backend::drm::output::DrmOutputRenderElements;
 use smithay::backend::renderer::ImportDma;
-use smithay::output::{Mode as WlMode, Output, PhysicalProperties};
+use smithay::output::{Mode as WlMode, Output, PhysicalProperties, Subpixel};
 use smithay::reexports::drm::Device as _;
 use smithay::reexports::drm::control::Device as ControlDevice;
 use smithay::reexports::drm::control::{ModeFlags, ModeTypeFlags, connector, crtc};
@@ -17,9 +17,33 @@ use super::frames::{Screen, ScreenFeedback};
 use super::udev_of;
 use crate::domain::config::{ModeChoice, ModeInfo, guess_scale, pick_mode};
 use crate::domain::displays::{self, Identity, Known};
+use crate::domain::text_aa::{self, Subpixels};
 use crate::domain::{kde_outputs, tv};
 use crate::render::elements::OutputElement;
 use crate::state::Comp;
+
+/// Màn hình đầu tiên dựng được quyết định cách khử răng cưa chữ của TRE (biến `TRE_TEXT_AA`, xem
+/// [`text_aa`]), trừ khi người dùng đã tự đặt biến này. Compositor (thanh tiêu đề) và chương trình
+/// nó mở sau đó (thanh bar, màn khoá) cùng đọc biến.
+fn pick_text_antialiasing(subpixel: Subpixel, name: &str) {
+    static DECIDED: std::sync::Once = std::sync::Once::new();
+    DECIDED.call_once(|| {
+        if std::env::var_os(textrender::AA_ENV).is_some() {
+            return;
+        }
+        let layout = match subpixel {
+            Subpixel::HorizontalRgb => Subpixels::HorizontalRgb,
+            Subpixel::HorizontalBgr => Subpixels::HorizontalBgr,
+            Subpixel::VerticalRgb | Subpixel::VerticalBgr => Subpixels::Vertical,
+            _ => Subpixels::Unknown,
+        };
+        if let Some(value) = text_aa::env_value(layout) {
+            eprintln!("Màn hình {name} xếp điểm con {subpixel:?}: chữ của TRE dùng {}={value}.", textrender::AA_ENV);
+            // Như DISPLAY (app/session.rs): đặt trước khi mở thanh bar để nó thừa hưởng.
+            unsafe { std::env::set_var(textrender::AA_ENV, value) };
+        }
+    });
+}
 
 /// Dò lại các cổng màn hình: dựng màn hình mới cắm vào, bỏ màn hình đã rút.
 pub fn scan_connectors(state: &mut Comp) {
@@ -69,11 +93,13 @@ fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc:
     }
     let wl_mode = WlMode::from(modes[attempts[0]]);
     let (phys_w, phys_h) = connector.size().unwrap_or((0, 0));
+    let subpixel: Subpixel = connector.subpixel().into();
+    pick_text_antialiasing(subpixel, &name);
     let output = Output::new(
         name.clone(),
         PhysicalProperties {
             size: (phys_w as i32, phys_h as i32).into(),
-            subpixel: connector.subpixel().into(),
+            subpixel,
             make: edid.as_deref().and_then(displays::maker).unwrap_or_else(|| "Unknown".into()),
             model: Some(identity.label.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| "Unknown".into()),
         },

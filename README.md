@@ -21,7 +21,8 @@ crates/
   layout/      Thư viện thuần Rust: Desktop 1 (Tabs), cây chia ô Desktop 2 (TileTree), cửa sổ tự do
                Desktop 3 (Floating), Alt+Tab (Switcher). Không phụ thuộc giao diện hay compositor, có test.
   textrender/  Bộ render chữ: ghép chữ HarfRust → dựng nét + hinting Skrifa → tô điểm ảnh zeno (xám
-               hoặc điểm con RGB) → trộn màu sRGB hoặc tuyến tính, có làm đậm nét.
+               hoặc điểm con RGB) → trộn màu sRGB, tuyến tính hoặc kiểu DirectWrite. Mặc định giống
+               hệt terminal của Zed (có test so từng điểm ảnh với ảnh chụp Zed).
   platform/    Phần dùng chung không dính giao diện: thư mục XDG, đọc file `.desktop` / `kdeglobals`,
                tìm chương trình trong PATH, giờ và ngày, giữ mật khẩu và xoá trắng khi bỏ.
   ui-kit/      Bộ phận giao diện dùng chung: bảng màu (một tên cho mỗi màu), `Painter` vẽ chữ và hình
@@ -658,7 +659,7 @@ chụp màn hình): xem [tools/README.md](tools/README.md).
 ## Bộ render chữ
 
 `font-lab` xuất cho mỗi font ba ảnh: nền tối, nền sáng, và một từ phóng to 8 lần để soi từng
-điểm ảnh. Mỗi ảnh so sánh 6 kiểu render:
+điểm ảnh. Mỗi ảnh so sánh 8 kiểu render:
 
 | Kiểu | Hinting | Khử răng cưa | Vị trí | Trộn màu | Làm đậm |
 |---|---|---|---|---|---|
@@ -666,15 +667,42 @@ chụp màn hình): xem [tools/README.md](tools/README.md).
 | 2. Kiểu Linux mặc định | đầy đủ | xám | làm tròn | sRGB | không |
 | 3. Kiểu Windows (ClearType) | đầy đủ | điểm con RGB | làm tròn | sRGB | không |
 | 4. Kiểu macOS | không | xám | lẻ 1/4 px | tuyến tính | 0.1 px |
-| 5. Đề xuất, xám | nhẹ | xám | lẻ 1/4 px | tuyến tính | 0.08 px |
-| 6. Đề xuất, điểm con RGB | nhẹ | điểm con RGB | lẻ 1/4 px | tuyến tính | không |
+| 5. Kiểu cũ của distro (tới 0.26) | nhẹ | xám | lẻ 1/4 px | tuyến tính | 0.08 px |
+| 6. Điểm con RGB, trộn tuyến tính | nhẹ | điểm con RGB | lẻ 1/4 px | tuyến tính | không |
+| 7. Như terminal Zed (mặc định) | của font, cho LCD | điểm con RGB | lẻ 1/4 px | DirectWrite | không |
+| 8. Như Zed, xám | của font | xám | lẻ 1/4 px | DirectWrite | không |
 
 Xem ảnh ở tỉ lệ 100% (Cmd+0 trong Preview); phóng to thu nhỏ sẽ làm mất khác biệt. Mọi thiết lập
 nằm trong `textrender::Settings`, chỉnh rồi chạy lại `font-lab` để so sánh.
 
-**Kiểu mặc định của distro là kiểu 5** (`Settings::RECOMMENDED`): thanh bar, trung tâm điều
-khiển, menu ứng dụng, màn khoá và thanh tiêu đề do compositor vẽ đều dùng thiết lập này (qua
-`ui_kit::fonts`). Mỗi đoạn chữ được vẽ ở độ phân giải thật của màn hình (có tính tỉ lệ HiDPI).
+**Kiểu mặc định của distro là kiểu 7** (`Settings::RECOMMENDED` = `Settings::ZED_LCD`): thanh bar,
+trung tâm điều khiển, menu ứng dụng, màn khoá, màn đăng nhập và thanh tiêu đề do compositor vẽ đều dùng
+thiết lập này (qua `ui_kit::fonts`). Mỗi đoạn chữ được vẽ ở độ phân giải thật của màn hình (có tính tỉ
+lệ HiDPI), nên điểm con không bị co giãn làm nhoè.
+
+Kiểu 7 làm đúng như terminal của Zed trên Linux (đọc mã nguồn Zed 1.31, `gpui_wgpu`). Zed cũng dựng
+nét bằng Skrifa (qua swash) và tô bằng zeno, nên dùng cùng tham số thì ra cùng điểm ảnh:
+
+- Hinting: chỉ dẫn trong font (font không có thì bộ hinting tự động), nhắm màn LCD ngang, giữ nguyên
+  khoảng tiến của chữ.
+- Điểm con RGB: mỗi kênh R, G, B là độ phủ của nét dịch +0,3 / 0 / −0,3 px. Ảnh mỗi chữ chỉ rộng bằng
+  khung nét (như zeno tự tính), nên mép nét trùng lưới điểm ảnh không có viền màu, chữ sắc.
+- Vị trí lẻ 1/4 px theo chiều ngang, chiều dọc làm tròn.
+- Trộn màu kiểu DirectWrite (chép từ Windows Terminal): trộn trên giá trị sRGB, độ phủ chỉnh theo gamma
+  1.8 và độ sáng màu chữ; chữ tối được tăng tương phản 0.5. Chữ sáng trên nền tối nhờ vậy đầy đặn.
+
+`crates/textrender/tests/zed_parity.rs` so với một đoạn ảnh chụp thật terminal Zed trên lapHP: lệch tối
+đa 2/255 mỗi kênh (Zed trộn bằng số thực trên GPU), kiểu cũ lệch tới 111/255.
+
+Đổi kiểu khi cần, bằng biến môi trường của phiên: `export` trong `~/.zprofile` (hoặc `~/.profile`; màn
+đăng nhập TRE mở phiên qua shell đăng nhập), hoặc đặt trước lệnh `tre` khi chạy lồng:
+
+- `TRE_TEXT_AA=rgb` (mặc định), `bgr` (màn có điểm con xếp B, G, R), `gray` (khử răng cưa xám như Zed,
+  hợp màn xoay đứng hay TV tự co giãn hình), `classic` (kiểu 5, kiểu cũ). Chưa đặt thì compositor tự chọn
+  theo màn hình đầu tiên: màn báo B, G, R thì `bgr`, điểm con xếp dọc thì `gray`.
+- `TRE_TEXT_GAMMA` (1.0…2.2, mặc định 1.8) và `TRE_TEXT_CONTRAST` (từ 0, mặc định 0.5 với điểm con, 1.0
+  với xám): như `ZED_FONTS_GAMMA`, `ZED_FONTS_SUBPIXEL_ENHANCED_CONTRAST` của Zed.
+
 Chọn font theo thứ tự:
 
 1. Font chung đã chọn trong KDE: dòng `font=` nhóm `[General]` của `kdeglobals`. File font tìm bằng
@@ -708,7 +736,7 @@ không có thì vẫn lấy được từ RobotoMono Nerd Font Propo (font dự 
 
 1. **Compositor tự viết**: xem các mốc ở mục Compositor phía trên.
 2. **Thanh bar**: thông báo (notification).
-3. **Cho app GTK/Qt khớp kiểu chữ.** Giao diện của distro đã dùng kiểu 5; app ngoài vẫn dùng
+3. **Cho app GTK/Qt khớp kiểu chữ.** Giao diện của distro đã dùng kiểu 7 (như Zed); app ngoài vẫn dùng
    FreeType (compositor chép thiết lập chữ của KDE sang gsettings và Xft lúc vào phiên).
 4. **Đóng gói**: repo pacman riêng, ISO dựa trên CachyOS.
 

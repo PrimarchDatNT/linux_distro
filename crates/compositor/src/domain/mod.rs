@@ -11,4 +11,5 @@ pub mod night_light;
 pub mod pacing;
 pub mod shot;
 pub mod stats;
+pub mod text_aa;
 pub mod tv;

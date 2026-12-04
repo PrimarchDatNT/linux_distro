@@ -18,7 +18,7 @@ struct Preset {
     settings: Settings,
 }
 
-const PRESETS: [Preset; 6] = [
+const PRESETS: [Preset; 8] = [
     Preset {
         name: "1. Thô",
         desc: "không hinting · làm tròn vị trí · trộn sRGB",
@@ -68,13 +68,12 @@ const PRESETS: [Preset; 6] = [
         },
     },
     Preset {
-        name: "5. Đề xuất, khử răng cưa xám",
+        name: "5. Kiểu cũ của distro (tới 0.26)",
         desc: "hinting nhẹ · vị trí lẻ · trộn tuyến tính · làm đậm 0.08 px · tương phản 1.15",
-        // Kiểu mặc định của distro: thanh bar, màn khoá, thanh tiêu đề đều dùng thiết lập này.
-        settings: Settings::RECOMMENDED,
+        settings: Settings::CLASSIC,
     },
     Preset {
-        name: "6. Đề xuất, điểm con RGB",
+        name: "6. Điểm con RGB, trộn tuyến tính",
         desc: "hinting nhẹ · điểm con RGB · vị trí lẻ · trộn tuyến tính · tương phản 1.1",
         settings: Settings {
             hinting: Hinting::Light,
@@ -84,6 +83,17 @@ const PRESETS: [Preset; 6] = [
             blend: Blend::Linear,
             contrast: 1.1,
         },
+    },
+    Preset {
+        name: "7. Như terminal Zed (mặc định)",
+        desc: "hinting của font cho LCD · điểm con RGB · vị trí lẻ 1/4 px · trộn DirectWrite gamma 1.8, tương phản 0.5",
+        // Kiểu mặc định của distro: thanh bar, màn khoá, thanh tiêu đề đều dùng thiết lập này.
+        settings: Settings::RECOMMENDED,
+    },
+    Preset {
+        name: "8. Như Zed, khử răng cưa xám",
+        desc: "như 7 nhưng khử răng cưa xám (TRE_TEXT_AA=gray) · tương phản 1.0",
+        settings: Settings::ZED_GRAY,
     },
 ];
 
