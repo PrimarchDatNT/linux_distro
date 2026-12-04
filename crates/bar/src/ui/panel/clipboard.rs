@@ -7,7 +7,7 @@
 //! - sửa chữ của một mục (Enter lưu, Shift+Enter xuống dòng, Esc huỷ).
 
 use textrender::Renderer;
-use ui_kit::palette::{ACCENT, DIM, FG, FIELD, HOVER, LINE, MUTED, ON_ACCENT, RED, ROW_HOVER, SELECTED, TILE, TRACK, YELLOW};
+use ui_kit::palette::{accent, DIM, FG, FIELD, HOVER, LINE, MUTED, on_accent, RED, ROW_HOVER, SELECTED, TILE, TRACK, YELLOW};
 
 use crate::model::clipboard::{Content, History};
 use crate::model::editor::{self, Editor, line_of};
@@ -98,11 +98,11 @@ fn list_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, clip: &Hi
     let tx = fx + 32.0;
     if ui.clip_query.is_empty() {
         p.text_mid(r, "Type to search", 13.0, tx, cy, DIM);
-        p.round_rect(tx - 2.0, cy - 9.0, 1.5, 18.0, 0.0, ACCENT);
+        p.round_rect(tx - 2.0, cy - 9.0, 1.5, 18.0, 0.0, accent());
     } else {
         let shown = p.fit_trimmed(r, &ui.clip_query, 13.0, fw - 50.0);
         let w = p.text_mid(r, &shown, 13.0, tx, cy, FG);
-        p.round_rect(tx + w + 1.0, cy - 9.0, 1.5, 18.0, 0.0, ACCENT);
+        p.round_rect(tx + w + 1.0, cy - 9.0, 1.5, 18.0, 0.0, accent());
     }
     y += fh + 8.0;
 
@@ -112,7 +112,7 @@ fn list_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, clip: &Hi
         for (label, on, hit) in [("All", !ui.clip_starred, PanelHit::ClipShowAll), ("Starred", ui.clip_starred, PanelHit::ClipShowStarred)] {
             let w = p.measure(r, label, 12.0) + 24.0;
             let (bg, fg) = match (on, p.hovered(hit)) {
-                (true, _) => (ACCENT, ON_ACCENT),
+                (true, _) => (accent(), on_accent()),
                 (false, true) => (HOVER, FG),
                 (false, false) => (TRACK, FG),
             };
@@ -149,7 +149,7 @@ fn list_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, clip: &Hi
         }
     }
     let hint = ui.clip_note.as_deref().unwrap_or("Enter to copy  ·  Delete to remove  ·  Esc to close");
-    p.centered(r, hint, 11.0, WIDTH / 2.0, y + 14.0, if ui.clip_note.is_some() { ACCENT } else { DIM });
+    p.centered(r, hint, 11.0, WIDTH / 2.0, y + 14.0, if ui.clip_note.is_some() { accent() } else { DIM });
     y + 26.0 + PAD - 6.0
 }
 
@@ -208,7 +208,7 @@ fn row_view(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, y: f32, i:
     } else {
         let mut mx = right - 6.0;
         if i == 0 {
-            p.right(r, I_CHECK, 13.0, mx, cy, ACCENT);
+            p.right(r, I_CHECK, 13.0, mx, cy, accent());
             mx -= p.measure(r, I_CHECK, 13.0) + 8.0;
         }
         if entry.starred {
@@ -278,7 +278,7 @@ fn qr_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, clip: &Hist
     p.region(bx, y, w, 30.0, PanelHit::ClipQrCopy);
     y += 38.0;
     if let Some(note) = &ui.clip_note {
-        p.centered(r, note, 11.0, WIDTH / 2.0, y + 6.0, ACCENT);
+        p.centered(r, note, 11.0, WIDTH / 2.0, y + 6.0, accent());
         y += 18.0;
     }
     y + PAD
@@ -299,7 +299,7 @@ fn edit_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, ed: &Edit
         p.text_mid(r, &ed.text[s..e], EDIT_SIZE, tx, cy, FG);
         if row == current {
             let cx = tx + p.measure(r, &ed.text[s..ed.cursor.clamp(s, e)], EDIT_SIZE);
-            p.round_rect(cx, cy - 8.0, 1.5, 16.0, 0.0, ACCENT);
+            p.round_rect(cx, cy - 8.0, 1.5, 16.0, 0.0, accent());
         }
     }
     y += field_h + 8.0;
@@ -312,8 +312,8 @@ fn edit_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, ed: &Edit
     p.round_rect(cancel_x, y, bw, 30.0, 8.0, cancel_bg);
     p.centered(b, "Cancel", 12.0, cancel_x + bw / 2.0, y + 15.0, FG);
     p.region(cancel_x, y, bw, 30.0, PanelHit::ClipEditCancel);
-    p.round_rect(save_x, y, bw, 30.0, 8.0, ACCENT);
-    p.centered(b, "Save", 12.0, save_x + bw / 2.0, y + 15.0, ON_ACCENT);
+    p.round_rect(save_x, y, bw, 30.0, 8.0, accent());
+    p.centered(b, "Save", 12.0, save_x + bw / 2.0, y + 15.0, on_accent());
     p.region(save_x, y, bw, 30.0, PanelHit::ClipEditSave);
     y + 30.0 + PAD
 }

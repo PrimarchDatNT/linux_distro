@@ -167,6 +167,7 @@ impl Bar {
             | PanelHit::DisplayResolution(..)
             | PanelHit::DisplayKeep
             | PanelHit::DisplayRevert => self.display_click(hit),
+            PanelHit::AccentOpen | PanelHit::AccentPreset(_) | PanelHit::AccentField | PanelHit::AccentApply => self.accent_click(hit),
             PanelHit::ClipOpen => self.open_clipboard_page(),
             PanelHit::ClipItem(i) => {
                 // Đóng bảng sau khi chọn: không vẽ lại.
@@ -272,12 +273,12 @@ impl Bar {
                     self.backend.send(Action::SetBluetooth(!on));
                 }
                 Page::NightLight => self.toggle_night(),
-                Page::Main | Page::Tray | Page::Clipboard | Page::Display | Page::Windows | Page::TabMenu => {}
+                Page::Main | Page::Tray | Page::Clipboard | Page::Display | Page::Accent | Page::Windows | Page::TabMenu => {}
             },
             PanelHit::Scan => match self.ui.page {
                 Page::Wifi => self.backend.send(Action::ScanWifi),
                 Page::Bluetooth => self.backend.send(Action::ScanBluetooth),
-                Page::Main | Page::Tray | Page::NightLight | Page::Clipboard | Page::Display | Page::Windows | Page::TabMenu => {}
+                Page::Main | Page::Tray | Page::NightLight | Page::Clipboard | Page::Display | Page::Accent | Page::Windows | Page::TabMenu => {}
             },
             PanelHit::Network(i) => {
                 let Some(net) = sys.wifi.as_ref().and_then(|w| w.networks.get(i)).cloned() else { return };
@@ -312,6 +313,9 @@ impl Bar {
     pub(super) fn back(&mut self) {
         if self.ui.page == Page::Clipboard && self.ui.clip_view != panel::ClipView::List {
             self.clip_back_to_list();
+        } else if self.ui.page == Page::Accent && self.ui.accent_input.is_some() {
+            // Thôi gõ mã màu, vẫn ở trang chọn màu.
+            self.ui.accent_input = None;
         } else if self.ui.password.is_some() {
             self.ui.password = None;
             wipe_string(&mut self.password);
@@ -365,6 +369,10 @@ impl Bar {
             if self.panel.is_some() {
                 self.draw_panel();
             }
+            return;
+        }
+        if self.ui.page == Page::Accent && self.accent_key(event) {
+            self.draw_panel();
             return;
         }
         if k == Keysym::Escape {

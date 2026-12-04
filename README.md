@@ -320,6 +320,11 @@ terminal. Tìm mờ dùng thư viện nucleo-matcher (cách chấm điểm của
   quét và độ phân giải của từng màn hình ngay lúc đang chạy, như System Settings → Display của KDE
   (xem "Đổi chế độ hiển thị" bên dưới). Độ phân giải lớn hơn hẳn độ phân giải màn hình đề nghị ghi
   "Scaled by display": màn hình nhận rồi tự thu nhỏ, không nét hơn (TV 1080p nhận 4K);
+- ô Accent (vòng tròn tô màu nhấn đang dùng): trang của nó chọn màu nhấn của theme (desktop đang xem,
+  công tắc đang bật, thanh trượt, viền cửa sổ đang chọn, vạch chia ô, màn khoá…) trong bảng 10 màu,
+  hoặc gõ mã màu vào ô Custom color (gõ chữ số là bắt đầu gõ, Ctrl+V dán mã vừa chép, Enter áp dụng,
+  Esc thôi). Đổi là thấy ngay ở mọi phần, TRE nhớ vào file cấu hình (`accent = …`). Chữ, biểu tượng
+  trên nền màu nhấn tự chọn tối hay sáng cho dễ đọc;
 - thanh trượt âm lượng (bấm biểu tượng loa để tắt tiếng) và độ sáng màn hình; tình trạng pin;
 - ô "đang phát" khi có trình phát nhạc mở: ảnh bìa, tên bài, ca sĩ · app, nút bài trước / phát-dừng /
   bài sau (trình phát nào thì xem mục Phím phát nhạc bên dưới);
@@ -444,6 +449,16 @@ mode.HDMI-A-1 = 2560x1440@75   # riêng một màn hình: độ phân giải, t�
 night-light = 19:00-06:00      # lịch Night Light: "always" (luôn bật), "sun" (mặt trời lặn tới mọc, cần
                                # vị trí trong Night Light của KDE) hoặc giờ; mặc định theo KDE
 clipboard-history = 50         # số mục lịch sử clipboard giữ (1 tới 2048, mặc định 20; mục ghim không tính)
+accent = 3daee9                # màu nhấn của theme (mã màu, không viết dấu # vì # mở đầu ghi chú);
+                               # mặc định 41c77c (xanh lá). Trang Accent của trung tâm điều khiển ghi dòng này
+```
+
+**Màu nhấn** đổi được lúc đang chạy: trang Accent trong trung tâm điều khiển, hoặc từ terminal:
+
+```sh
+tre --accent             # màu đang dùng và bảng màu chọn sẵn
+tre --accent blue        # chọn theo tên trong bảng
+tre --accent 3daee9      # hay mã màu bất kỳ (#3daee9, #3ae cũng được)
 ```
 
 **Đổi chế độ hiển thị, tỉ lệ lúc đang chạy** (như System Settings → Display của KDE, không cần

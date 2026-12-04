@@ -80,15 +80,16 @@ pub const FILE: &str = "\u{e0c0}";
 // Theo dõi hiệu năng (tre-perf).
 pub const SAVE: &str = "\u{e14d}";
 pub const ACTIVITY: &str = "\u{e038}";
+pub const PALETTE: &str = "\u{e1dd}";
 
 /// Mọi biểu tượng ở trên (để kiểm tra font có đủ).
-pub const ALL: [&str; 60] = [
+pub const ALL: [&str; 61] = [
     WIFI, WIFI_HIGH, WIFI_LOW, WIFI_ZERO, WIFI_OFF, BLUETOOTH, VOLUME_2, VOLUME_1, VOLUME, VOLUME_X, MIC,
     MIC_OFF, MUSIC, SUN, MOON_STAR, MONITOR, PLUS, BATTERY_FULL, BATTERY_MEDIUM, BATTERY_LOW, BATTERY, ZAP, PLAY, PAUSE,
     SQUARE, SKIP_BACK, SKIP_FORWARD, REWIND, FAST_FORWARD, LOCK, LOG_OUT, MOON, ROTATE_CW, POWER, USER,
     APP_WINDOW, COLUMNS_2, COPY, MINUS, X, HEADPHONES, KEYBOARD, MOUSE, GAMEPAD_2, SMARTPHONE, LAPTOP,
     SEARCH, CLIPBOARD, CHECK, CHEVRON_LEFT, CHEVRON_RIGHT, REFRESH_CW, CIRCLE, CIRCLE_DOT, STAR, QR_CODE, PENCIL,
-    FILE, SAVE, ACTIVITY,
+    FILE, SAVE, ACTIVITY, PALETTE,
 ];
 
 #[cfg(test)]

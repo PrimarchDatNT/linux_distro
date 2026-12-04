@@ -91,6 +91,8 @@ pub struct Perf {
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // Màu nhấn người dùng chọn (`accent = …` trong ~/.config/tre/config).
+    ui_kit::palette::load_accent();
     let conn = Connection::connect_to_env()?;
     let (globals, event_queue) = registry_queue_init(&conn)?;
     let qh = event_queue.handle();

@@ -1,10 +1,10 @@
-//! Trang chính của trung tâm điều khiển: ô Wi-Fi / Bluetooth / Night Light / Clipboard / Display, thanh trượt
+//! Trang chính của trung tâm điều khiển: ô Wi-Fi / Bluetooth / Night Light / Clipboard / Display / Accent, thanh trượt
 //! âm lượng / độ sáng, pin, ô "đang phát", app chạy nền, lịch tháng, nút nguồn.
 
 
 use chrono::{Datelike, NaiveDate};
 use textrender::Renderer;
-use ui_kit::palette::{ACCENT, CONTROL, DIM, FG, HOVER, MUTED, ON_ACCENT, RED, TILE, TRACK};
+use ui_kit::palette::{accent, CONTROL, DIM, FG, HOVER, MUTED, on_accent, RED, TILE, TRACK};
 
 use crate::model::player::{Playback, Player};
 use crate::model::system::System;
@@ -65,9 +65,11 @@ pub(super) fn main_page(
     };
     tile(p, r, b, PAD + tw + 10.0, y, tw, I_CLIP, "Clipboard", &clip_sub, false, extra.clip_available, PanelHit::ClipOpen, PanelHit::ClipOpen);
     y += 58.0 + 10.0;
-    // Display: chế độ, tỉ lệ của màn hình.
+    // Display (chế độ, tỉ lệ của màn hình) và Accent color (màu nhấn của theme: vòng tròn tô màu đó).
     let display_sub = crate::model::display::summary(extra.outputs);
-    tile(p, r, b, PAD, y, WIDTH - 2.0 * PAD, lucide::MONITOR, "Display", &display_sub, false, true, PanelHit::DisplayOpen, PanelHit::DisplayOpen);
+    tile(p, r, b, PAD, y, tw, lucide::MONITOR, "Display", &display_sub, false, true, PanelHit::DisplayOpen, PanelHit::DisplayOpen);
+    let accent_sub = ui_kit::palette::accent_name(accent());
+    tile(p, r, b, PAD + tw + 10.0, y, tw, lucide::PALETTE, "Accent", &accent_sub, true, true, PanelHit::AccentOpen, PanelHit::AccentOpen);
     y += 58.0 + 12.0;
 
     // Thanh trượt.
@@ -88,7 +90,7 @@ pub(super) fn main_page(
         let mut x = PAD + 2.0 + icon_w + 10.0;
         if bat.charging {
             let base = p.mid(r, 12.0, cy);
-            x += p.text(r, I_BOLT, 13.0, x, base, ACCENT) + 6.0;
+            x += p.text(r, I_BOLT, 13.0, x, base, accent()) + 6.0;
         }
         let text = if bat.full {
             "Fully charged".to_string()
@@ -168,10 +170,10 @@ pub(super) fn tile(
     p.round_rect(x, y, w, h, 12.0, bg);
     let d = 34.0;
     let (cx, cy) = (x + 12.0 + d / 2.0, y + h / 2.0);
-    let circle = if on { ACCENT } else if p.hovered(toggle) { CONTROL } else { TRACK };
+    let circle = if on { accent() } else if p.hovered(toggle) { CONTROL } else { TRACK };
     p.round_rect(cx - d / 2.0, cy - d / 2.0, d, d, d / 2.0, circle);
     let icon_color = match (on, available) {
-        (true, _) => ON_ACCENT,
+        (true, _) => on_accent(),
         (false, true) => FG,
         (false, false) => DIM,
     };
@@ -215,7 +217,7 @@ pub(super) fn media_card(p: &mut PanelPainter, r: &mut Renderer, b: &mut Rendere
     let button = |p: &mut PanelPainter, r: &mut Renderer, bx: f32, icon: &str, enabled: bool, main: bool, hit: PanelHit| {
         let hover = enabled && p.hovered(hit);
         let (bg, fg) = match (main, enabled) {
-            (true, true) => (Some(ACCENT), ON_ACCENT),
+            (true, true) => (Some(accent()), on_accent()),
             (true, false) => (Some(TRACK), DIM),
             (false, true) => (hover.then_some(HOVER), FG),
             (false, false) => (None, DIM),
@@ -268,7 +270,7 @@ pub(super) fn slider_labeled(p: &mut PanelPainter, r: &mut Renderer, y: f32, ico
     let (x0, x1) = (PAD + 34.0, WIDTH - PAD - 46.0);
     let len = x1 - x0;
     p.round_rect(x0, cy - 3.0, len, 6.0, 3.0, TRACK);
-    let fill = if muted { DIM } else { ACCENT };
+    let fill = if muted { DIM } else { accent() };
     let v = value.clamp(0.0, 1.0);
     if v > 0.0 {
         p.round_rect(x0, cy - 3.0, (len * v).max(6.0), 6.0, 3.0, fill);
@@ -283,7 +285,7 @@ pub(super) fn calendar(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer,
     let (year, month) = shifted_month(today, ui.month);
     let title = format!("{} {year}", platform::time::MONTHS[month as usize - 1]);
     let tw = p.measure(b, &title, 13.0);
-    let title_color = if p.hovered(PanelHit::MonthToday) { ACCENT } else { FG };
+    let title_color = if p.hovered(PanelHit::MonthToday) { accent() } else { FG };
     let base = p.mid(b, 13.0, y + 14.0);
     p.text(b, &title, 13.0, PAD + 2.0, base, title_color);
     if ui.month != 0 {
@@ -309,10 +311,10 @@ pub(super) fn calendar(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer,
         let cy = y + ch * (row as f32 + 0.5);
         let is_today = *date == today;
         if is_today {
-            p.round_rect(cx - 13.0, cy - 13.0, 26.0, 26.0, 13.0, ACCENT);
+            p.round_rect(cx - 13.0, cy - 13.0, 26.0, 26.0, 13.0, accent());
         }
         let color = match (is_today, *inside) {
-            (true, _) => ON_ACCENT,
+            (true, _) => on_accent(),
             (false, true) => FG,
             (false, false) => DIM,
         };
@@ -342,7 +344,7 @@ pub(super) fn tray_section(p: &mut PanelPainter, r: &mut Renderer, y: f32, tray:
         let base = p.mid(r, 12.0, cy + ch / 2.0);
         p.text(r, &name, 12.0, x + 36.0, base, if item.status == Status::Passive { MUTED } else { FG });
         if item.status == Status::NeedsAttention {
-            p.round_rect(x + cw - 14.0, cy + ch / 2.0 - 3.0, 6.0, 6.0, 3.0, ACCENT);
+            p.round_rect(x + cw - 14.0, cy + ch / 2.0 - 3.0, 6.0, 6.0, 3.0, accent());
         }
         p.region(x, cy, cw, ch, hit);
     }

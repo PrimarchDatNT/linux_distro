@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Trạng thái của compositor và việc đặt cửa sổ lên màn hình.
 
+pub mod accent;
 pub mod arrange;
 pub mod decor;
 pub mod desks;
@@ -68,7 +69,10 @@ pub struct DividerRef {
 }
 
 /// Màu vạch trên khe khi rê chuột hoặc đang kéo (xanh lá #41C77C của theme).
-const ACCENT: [f32; 4] = ui_kit::palette::rgba(ui_kit::palette::ACCENT, 1.0);
+/// Màu nhấn đang dùng, dạng màu của bộ vẽ GPU (người dùng đổi được lúc đang chạy).
+fn accent() -> [f32; 4] {
+    ui_kit::palette::rgba(ui_kit::palette::accent(), 1.0)
+}
 /// Vạch chừa ra chừng này ở mỗi đầu khe.
 const LINE_INSET: f32 = 28.0;
 
@@ -261,7 +265,7 @@ impl Comp {
             arrange_queued: false,
             decor: DecorUi::default(),
             deco_cache: DecoCache::default(),
-            divider_line: SolidColorBuffer::new((3, 3), ACCENT),
+            divider_line: SolidColorBuffer::new((3, 3), accent()),
             cursor_status: CursorImageStatus::default_named(),
             backend: Box::new(NoBackend),
             dmabuf: None,
@@ -346,7 +350,7 @@ impl Comp {
         if w < 1.0 || h < 1.0 {
             return Vec::new();
         }
-        self.divider_line.update((w.round() as i32, h.round() as i32), ACCENT);
+        self.divider_line.update((w.round() as i32, h.round() as i32), accent());
         // Toạ độ trong màn hình, đổi ra pixel thật theo tỉ lệ của màn hình desktop.
         let scale = self.main_output().map_or(1.0, |o| o.current_scale().fractional_scale());
         let loc = Point::<f64, Logical>::from(((x - out.loc.x as f32) as f64, (y - out.loc.y as f32) as f64))

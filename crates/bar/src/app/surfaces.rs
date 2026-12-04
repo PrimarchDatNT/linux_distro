@@ -67,11 +67,16 @@ impl Bar {
     pub(super) fn scale_changed(&mut self, _: &WpFractionalScaleV1, scale: f32) {
         if scale != self.scale {
             self.scale = scale;
-            self.draw();
-            self.draw_panel();
-            self.draw_osd();
-            self.draw_launcher();
+            self.redraw_all();
         }
+    }
+
+    /// Vẽ lại mọi bề mặt đang mở (đổi tỉ lệ, đổi màu nhấn).
+    pub(super) fn redraw_all(&mut self) {
+        self.draw();
+        self.draw_panel();
+        self.draw_osd();
+        self.draw_launcher();
     }
 
     pub(super) fn draw(&mut self) {

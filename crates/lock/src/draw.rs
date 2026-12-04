@@ -7,7 +7,7 @@
 use textrender::{Canvas, Renderer};
 use ui_kit::Painter;
 use ui_kit::fonts;
-use ui_kit::palette::{ACCENT, FG, LOCK_DIM as DIM, MUTED, PAGE, RAISE, RED, YELLOW};
+use ui_kit::palette::{accent, FG, LOCK_DIM as DIM, MUTED, PAGE, RAISE, RED, YELLOW};
 
 const ICON_LOCK: &str = ui_kit::lucide::LOCK;
 const ICON_USER: &str = ui_kit::lucide::USER;
@@ -105,7 +105,7 @@ pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) ->
     // Vạch dưới ô: xanh khi đang gõ, đỏ khi sai, xám khi đang kiểm tra.
     let line = match v.status {
         Status::Idle => None,
-        Status::Typing => Some(ACCENT),
+        Status::Typing => Some(accent()),
         Status::Checking => Some(DIM),
         Status::Wrong { .. } => Some(RED),
     };

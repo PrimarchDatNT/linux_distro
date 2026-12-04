@@ -3,7 +3,7 @@
 //! quay lại khi hết giờ).
 
 use textrender::Renderer;
-use ui_kit::palette::{ACCENT, DIM, FG, HOVER, LINE, MUTED, ON_ACCENT, RED, TILE, TRACK};
+use ui_kit::palette::{accent, DIM, FG, HOVER, LINE, MUTED, on_accent, RED, TILE, TRACK};
 
 use crate::model::display::{self, MAX_SCALE, MIN_SCALE};
 
@@ -52,8 +52,8 @@ fn confirm_box(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, y: f32,
     p.round_rect(revert_x, by, bw, 30.0, 8.0, revert_bg);
     p.centered(b, "Revert", 12.0, revert_x + bw / 2.0, by + 15.0, FG);
     p.region(revert_x, by, bw, 30.0, PanelHit::DisplayRevert);
-    p.round_rect(keep_x, by, bw, 30.0, 8.0, ACCENT);
-    p.centered(b, "Keep", 12.0, keep_x + bw / 2.0, by + 15.0, ON_ACCENT);
+    p.round_rect(keep_x, by, bw, 30.0, 8.0, accent());
+    p.centered(b, "Keep", 12.0, keep_x + bw / 2.0, by + 15.0, on_accent());
     p.region(keep_x, by, bw, 30.0, PanelHit::DisplayKeep);
     y + h + 12.0
 }
@@ -112,7 +112,7 @@ fn output_section(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, y: f
         let current = display::is_current_rate(o, mhz);
         let hit = PanelHit::DisplayRate(i, mhz);
         let (bg, fg) = match (current, !waiting && p.hovered(hit)) {
-            (true, _) => (ACCENT, ON_ACCENT),
+            (true, _) => (accent(), on_accent()),
             (false, true) => (HOVER, FG),
             (false, false) => (TRACK, FG),
         };
@@ -136,11 +136,11 @@ fn output_section(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, y: f
         let cy = y + ROW_H / 2.0;
         let font: &mut Renderer = if res.current { &mut *b } else { &mut *r };
         let text = format!("{} × {}", res.width, res.height);
-        p.text_mid(font, &text, 13.0, PAD + 4.0, cy, if res.current { ACCENT } else { FG });
+        p.text_mid(font, &text, 13.0, PAD + 4.0, cy, if res.current { accent() } else { FG });
         let mut right = WIDTH - PAD - 2.0;
         if res.current {
             let w = p.measure(r, I_CHECK, 14.0);
-            p.right(r, I_CHECK, 14.0, right, cy, ACCENT);
+            p.right(r, I_CHECK, 14.0, right, cy, accent());
             right -= w + 10.0;
         }
         // Tần số cao nhất ở độ phân giải này, kèm: chế độ màn hình đề nghị, hay lớn hơn tấm nền

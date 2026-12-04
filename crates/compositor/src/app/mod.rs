@@ -1,6 +1,8 @@
 //! Dựng compositor và nối các tầng lại: đọc tham số, dựng `Comp`, chọn backend, mở thanh bar, chạy
 //! các chương trình của phiên, rồi chạy vòng sự kiện.
 
+#[cfg(target_os = "linux")]
+mod accent_cli;
 pub mod cli;
 pub mod output_cli;
 #[cfg(not(target_os = "linux"))]
@@ -29,6 +31,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("--stats") {
         let rest: Vec<String> = std::env::args().skip(2).collect();
         return stats_cli::cli(&rest);
+    }
+    // `tre --accent [màu]`: xem / đổi màu nhấn của theme (accent_cli.rs).
+    if std::env::args().nth(1).as_deref() == Some("--accent") {
+        let rest: Vec<String> = std::env::args().skip(2).collect();
+        if let Err(e) = accent_cli::cli(&rest) {
+            eprintln!("tre --accent: {e}");
+            std::process::exit(1);
+        }
+        return Ok(());
     }
     // `tre --output …`: xem / đổi chế độ hiển thị, tỉ lệ của phiên đang chạy (output_cli.rs).
     if std::env::args().nth(1).as_deref() == Some("--output") {
@@ -71,6 +82,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let config = crate::domain::config::Config::load();
+    // Màu nhấn trong cấu hình: viền cửa sổ, vạch chia ô (bar tự đọc của nó).
+    ui_kit::palette::set_accent(config.accent.unwrap_or(ui_kit::palette::ACCENT_DEFAULT));
     // Màn hình đăng nhập không khoá màn hình (chưa ai đăng nhập).
     let lock_command = match &config.lock_command {
         _ if !normal => None,

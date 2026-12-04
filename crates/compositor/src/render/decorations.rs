@@ -19,12 +19,11 @@ use crate::ui::titlebar::{self, Fonts, Spec};
 /// Một cửa sổ cần vẽ thanh tiêu đề: mã, cửa sổ, khung (pixel logic trên cả màn hình), trạng thái.
 pub type DecoSpec = (WinId, Window, Rectangle32, Spec);
 
-const BORDER_FOCUSED: [f32; 4] = rgba(palette::ACCENT, 1.0);
 const BORDER: [f32; 4] = rgba(palette::LINE, 1.0);
 
-/// Màu xanh của theme với độ trong suốt `a` (màu đã nhân sẵn với độ trong suốt, như bộ vẽ cần).
-const fn accent(a: f32) -> [f32; 4] {
-    rgba(palette::ACCENT, a)
+/// Màu nhấn với độ trong suốt `a` (màu đã nhân sẵn với độ trong suốt, như bộ vẽ cần).
+fn accent(a: f32) -> [f32; 4] {
+    rgba(palette::accent(), a)
 }
 
 /// Viền khung xem trước dày chừng này pixel.
@@ -139,7 +138,7 @@ impl DecoCache {
                 entry.title = Some((buffer, size));
                 entry.spec = Some(key);
             }
-            let color = if focused { BORDER_FOCUSED } else { BORDER };
+            let color = if focused { accent(1.0) } else { BORDER };
             let rects = entry.border_rects();
             for (buffer, rect) in entry.borders.iter_mut().zip(rects) {
                 buffer.update(rect.size, color);
