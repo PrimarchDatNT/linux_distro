@@ -746,6 +746,10 @@ không có thì vẫn lấy được từ RobotoMono Nerd Font Propo (font dự 
 2. Ô đang chọn quá nhỏ (ô mới dưới 300×200) thì chia ô lớn nhất.
 3. Không còn ô nào đủ lớn thì cửa sổ mới thành tab trong ô đang chọn.
 4. Đóng cửa sổ thì ô bên cạnh nở ra lấp chỗ, tỉ lệ đã kéo ở các ô khác giữ nguyên.
+5. `Super+mũi tên` sang ô sát cạnh theo hướng đó (có cạnh chung với ô đang chọn), như i3/sway.
+   Nhiều ô cùng sát cạnh (ô rộng nằm trên hai ô hẹp) thì về ô vừa ở gần đây nhất (lên rồi xuống là về
+   đúng chỗ cũ), chưa ở ô nào thì lấy ô nằm giữa. Cửa sổ thành tab trong một ô: chọn bằng `Alt+Tab`
+   hay tab trên thanh bar.
 
 ## Việc tiếp theo
 
