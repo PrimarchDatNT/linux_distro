@@ -61,6 +61,10 @@ use crate::state::desks::{Desk, Desks, tile_area};
 use crate::services::ipc_server::Ipc;
 use crate::state::lock::{Lock, LockCommand};
 
+/// Mở các app tự khởi động (`app::session::autostart`): thiết lập chữ của phiên, Xwayland có mở theo
+/// nhu cầu không.
+pub type Autostart = fn(&mut dyn ProcessLauncher, Option<&FontSettings>, bool);
+
 /// Một khe kéo được: giữa ô `index` và `index + 1` của nhóm `split`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DividerRef {
@@ -170,11 +174,13 @@ pub struct Comp {
     pub night: crate::state::night::Night,
     /// Có app vừa ngắt kết nối (đặt ở `ClientState::disconnected`, xử lý cuối mỗi vòng sự kiện).
     pub clients_gone: Arc<AtomicBool>,
-    /// Tiến trình xwayland-satellite (cửa sổ của app X11 tới qua kết nối của nó).
+    /// Tiến trình xwayland-satellite đang chạy (cửa sổ của app X11 tới qua kết nối của nó).
     pub xwayland_pid: Option<u32>,
+    /// Socket X11 chờ app X11 đầu tiên rồi mới mở xwayland-satellite (`services::xwayland`).
+    pub xwayland: Option<crate::services::xwayland::Xwayland>,
     /// App tự khởi động đang chờ thanh bar vẽ khung đầu tiên (xem `run_pending_autostart`); nhận
-    /// thiết lập chữ của phiên để chép sang gsettings, Xft.
-    pub pending_autostart: Option<fn(&mut dyn ProcessLauncher, Option<&FontSettings>)>,
+    /// thiết lập chữ của phiên để chép sang gsettings, và Xwayland có mở theo nhu cầu không.
+    pub pending_autostart: Option<Autostart>,
     /// Cách xếp điểm con của màn hình đầu tiên (`backend::udev::connectors`).
     pub screen_subpixels: Option<Subpixels>,
     /// Thiết lập chữ của phiên, quyết định lúc vào phiên (`app::session::apply_text_settings`).
@@ -285,6 +291,7 @@ impl Comp {
             output_change: None,
             clients_gone: Arc::new(AtomicBool::new(false)),
             xwayland_pid: None,
+            xwayland: None,
             pending_autostart: None,
             screen_subpixels: None,
             text_settings: None,
@@ -298,7 +305,7 @@ impl Comp {
     pub fn run_pending_autostart(&mut self, why: &str) {
         if let Some(autostart) = self.pending_autostart.take() {
             eprintln!("{why} sau {:.1} giây: mở các app tự khởi động.", self.started.elapsed().as_secs_f32());
-            autostart(&mut *self.launcher, self.text_settings.as_ref());
+            autostart(&mut *self.launcher, self.text_settings.as_ref(), self.xwayland.is_some());
         }
     }
 

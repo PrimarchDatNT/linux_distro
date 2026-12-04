@@ -133,7 +133,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("Compositor chạy trên WAYLAND_DISPLAY={}", data.state.socket_name.to_string_lossy());
     if normal {
         data.state.night_start();
-        data.state.xwayland_pid = session::start_xwayland_satellite(&mut *data.state.launcher);
+        crate::services::xwayland::start(&mut data.state);
     }
     if hardware && normal {
         // Cho các dịch vụ dbus/systemd (portal, thông báo…) biết phiên Wayland mới.
@@ -175,6 +175,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(bar) = &mut bar {
                 bar.tick(std::time::Instant::now());
             }
+            data.state.xwayland_check();
             data.state.launcher.reap();
             TimeoutAction::ToDuration(every)
         });

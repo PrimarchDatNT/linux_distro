@@ -143,6 +143,13 @@ impl FontSettings {
         )
     }
 
+    /// Lệnh chép tài nguyên Xft vào X server của phiên. Xwayland có thể chưa nhận kết nối ngay: thử
+    /// lại vài lần.
+    pub fn xrdb_command(&self) -> String {
+        let res = self.xft_resources().replace('\n', "\\n");
+        format!("for i in 1 2 3 4 5 6 7 8 9 10; do printf '{res}' | xrdb -merge 2>/dev/null && break; sleep 0.5; done")
+    }
+
     /// Tệp fontconfig ([`FONTCONFIG_FILE`]): cách khử răng cưa, thứ tự điểm con và hinting.
     pub fn fontconfig_conf(&self) -> String {
         let assign = |name: &str, value: String| format!("  <edit mode=\"assign\" name=\"{name}\">{value}</edit>\n");
@@ -187,6 +194,8 @@ mod tests {
         assert!(s.gsettings_command().contains("gsettings set org.gnome.desktop.interface font-antialiasing 'rgba'"));
         assert!(s.xft_resources().contains("Xft.rgba: rgb\n"));
         assert!(s.xft_resources().contains("Xft.hintstyle: hintslight\n"));
+        assert!(s.xrdb_command().contains("printf 'Xft.antialias: 1\\nXft.hinting: 1\\n"));
+        assert!(s.xrdb_command().contains("| xrdb -merge"));
     }
 
     #[test]

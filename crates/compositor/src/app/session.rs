@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
-//! Những gì chạy khi vào phiên: app X11 (xwayland-satellite), app tự khởi động, trình hiện thông
-//! báo, thiết lập chữ chung cho TRE và mọi app.
+//! Những gì chạy khi vào phiên: app tự khởi động, trình hiện thông báo, thiết lập chữ chung cho TRE
+//! và mọi app. App X11 ở `services::xwayland`.
 
 use crate::domain::font_settings::{self, FontSettings, Subpixels};
 use crate::ports::ProcessLauncher;
@@ -11,46 +11,21 @@ pub fn spawn(launcher: &mut dyn ProcessLauncher, cmd: &std::path::Path, args: &[
     }
 }
 
-/// App X11 chạy qua xwayland-satellite (nếu máy có cài), trên một số DISPLAY còn trống. Trả về
-/// tiến trình của nó: mọi cửa sổ X11 tới compositor qua kết nối Wayland của tiến trình này.
-pub fn start_xwayland_satellite(launcher: &mut dyn ProcessLauncher) -> Option<u32> {
-    let Some(bin) = platform::path::find_in_path("xwayland-satellite") else {
-        // Không để app X11 lọt sang X server của desktop bên ngoài (khi chạy lồng).
-        unsafe { std::env::remove_var("DISPLAY") };
-        eprintln!("Không có xwayland-satellite: app X11 sẽ không chạy được.");
-        return None;
-    };
-    let free = |n: &u32| {
-        !std::path::Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
-            && !std::path::Path::new(&format!("/tmp/.X{n}-lock")).exists()
-    };
-    let n = (1..64).find(free).unwrap_or(1);
-    let display = format!(":{n}");
-    match launcher.spawn(std::process::Command::new(&bin).arg(&display)) {
-        Ok(pid) => {
-            // An toàn: chương trình vẫn chỉ có một luồng.
-            unsafe { std::env::set_var("DISPLAY", &display) };
-            Some(pid)
-        }
-        Err(e) => {
-            eprintln!("Không chạy được xwayland-satellite: {e}");
-            None
-        }
-    }
-}
-
 /// App tự khởi động khi vào phiên:
 ///
 /// - theo chuẩn freedesktop (`~/.config/autostart`, `/etc/xdg/autostart`), bỏ mục dành riêng cho
 ///   desktop khác (`OnlyShowIn=KDE`…), ví dụ khay cập nhật của CachyOS, KDE Connect;
 /// - bộ gõ fcitx5 (trừ khi người dùng tắt mục tự khởi động của nó): compositor tự mở, và nếu một
-///   phiên khác của cùng người dùng đang giữ fcitx5 (Plasma ở VT khác) thì bảo bản đó thoát trước;
+///   phiên khác của cùng người dùng đang giữ fcitx5 (Plasma ở VT khác) thì bảo bản đó thoát trước.
+///   Khi Xwayland chỉ mở theo nhu cầu (`x11_on_demand`), fcitx5 mở không kèm `DISPLAY`: thấy `DISPLAY`
+///   là nó nối ngay vào X (cho XIM) và làm Xwayland mở luôn lúc vào phiên. Xwayland mở thì
+///   `services::xwayland` bảo nó nối vào sau;
 /// - trình hiện thông báo mako, nếu máy có (xem `start_notifications`);
 /// - các lệnh trong `~/.config/tre/autostart`, mỗi dòng một lệnh.
 ///
-/// Trước đó, thiết lập chữ của phiên được chép sang gsettings và Xft cho app GTK, Chromium,
-/// Electron, X11 (`sync_text_settings`).
-pub fn autostart(launcher: &mut dyn ProcessLauncher, text: Option<&FontSettings>) {
+/// Trước đó, thiết lập chữ của phiên được chép sang gsettings cho app GTK, Chromium, Electron
+/// (`sync_text_settings`). App X11 nhận thiết lập qua Xft khi Xwayland mở (`services::xwayland`).
+pub fn autostart(launcher: &mut dyn ProcessLauncher, text: Option<&FontSettings>, x11_on_demand: bool) {
     let sh = std::path::Path::new("sh");
     if let Some(settings) = text {
         sync_text_settings(settings, |cmd| spawn(launcher, sh, &["-c", cmd]));
@@ -66,13 +41,19 @@ pub fn autostart(launcher: &mut dyn ProcessLauncher, text: Option<&FontSettings>
         }
     }
     if want_fcitx {
-        spawn(launcher, sh, &["-c", "fcitx5-remote -e >/dev/null 2>&1; sleep 0.5; exec fcitx5 -d -r"]);
+        spawn(launcher, sh, &["-c", &fcitx_command(x11_on_demand)]);
     }
     start_notifications(launcher);
     let text = platform::xdg::app_config_dir().and_then(|d| std::fs::read_to_string(d.join("autostart")).ok());
     for line in text.iter().flat_map(|t| t.lines()).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         spawn(launcher, sh, &["-c", line]);
     }
+}
+
+/// Lệnh mở fcitx5 (xem `autostart`).
+fn fcitx_command(x11_on_demand: bool) -> String {
+    let env = if x11_on_demand { "env -u DISPLAY " } else { "" };
+    format!("fcitx5-remote -e >/dev/null 2>&1; sleep 0.5; exec {env}fcitx5 -d -r")
 }
 
 /// Cấu hình mako kèm theo distro (packaging/mako.conf), dùng khi người dùng chưa có cấu hình riêng.
@@ -140,15 +121,20 @@ fn write_fontconfig(settings: &FontSettings) {
     }
 }
 
-/// Chép thiết lập chữ của phiên sang gsettings và Xft (gọi sau khi xwayland-satellite đã chạy,
-/// `DISPLAY` đã đặt).
+/// Chép thiết lập chữ của phiên sang gsettings.
 fn sync_text_settings(settings: &FontSettings, mut spawn: impl FnMut(&str)) {
     if platform::path::program_exists("gsettings") {
         spawn(&settings.gsettings_command());
     }
-    if platform::path::program_exists("xrdb") && std::env::var_os("DISPLAY").is_some() {
-        // Xwayland có thể chưa sẵn sàng ngay: thử lại vài lần.
-        let res = settings.xft_resources().replace('\n', "\\n");
-        spawn(&format!("for i in 1 2 3 4 5 6 7 8 9 10; do printf '{res}' | xrdb -merge 2>/dev/null && break; sleep 0.5; done"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fcitx_stays_off_x_until_xwayland_runs() {
+        assert_eq!(fcitx_command(false), "fcitx5-remote -e >/dev/null 2>&1; sleep 0.5; exec fcitx5 -d -r");
+        assert!(fcitx_command(true).ends_with("exec env -u DISPLAY fcitx5 -d -r"));
     }
 }

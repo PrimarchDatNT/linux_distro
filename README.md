@@ -255,7 +255,7 @@ Thiết lập đó được chép sang chỗ từng loại app đọc:
 | TRE (thanh bar, thanh tiêu đề, màn khoá) | biến `TRE_TEXT_AA` (mục Chữ ở dưới) |
 | app Qt (konsole, Dolphin), Chromium, Electron, mọi app đọc fontconfig | `~/.config/fontconfig/conf.d/90-tre-text.conf` |
 | app GTK, Chromium, Electron (Brave, Slack, VS Code) | gsettings `org.gnome.desktop.interface` |
-| app X11 (qua xwayland-satellite) | tài nguyên Xft (`xrdb`) |
+| app X11 (qua xwayland-satellite) | tài nguyên Xft (`xrdb`, chép vào lúc Xwayland mở) |
 
 Đổi trong KDE thì có hiệu lực từ lần vào phiên sau. Đừng sửa tay tệp `90-tre-text.conf` (TRE ghi lại
 mỗi lần vào phiên); muốn luật riêng thì thêm vào `~/.config/fontconfig/fonts.conf`, fontconfig đọc tệp
@@ -555,6 +555,13 @@ code của niri.
   Intel HD Graphics 3000 (2011), màn 1366×768.
 - Gõ tiếng Việt qua input-method v2 + virtual-keyboard (fcitx5 cần cả hai) và text-input v3; app
   X11 qua xwayland-satellite; app vẽ bằng GPU qua dmabuf.
+- App X11 mở khi cần, như niri (`services/xwayland.rs`): lúc vào phiên compositor chỉ giữ số DISPLAY
+  và mở sẵn socket X11; app X11 đầu tiên kết nối thì mới mở xwayland-satellite (đưa nó socket đã mở,
+  `-listenfd`), chép tài nguyên Xft vào rồi bảo fcitx5 nối vào X (D-Bus `OpenX11Connection`, để app
+  X11 gõ được qua XIM). fcitx5 vì thế được mở không kèm `DISPLAY`: thấy `DISPLAY` là nó nối vào X ngay
+  và Xwayland lại mở luôn lúc vào phiên. Không dùng app X11 thì không tốn RAM cho Xwayland (đo trên
+  lapHP: xwayland-satellite và Xwayland khoảng 85 MB). xwayland-satellite thoát thì chờ app X11 kế
+  tiếp; bản cũ hơn 0.7 (chưa có `-listenfd`) thì mở ngay lúc vào phiên như trước.
 - presentation-time: báo app khung hình của nó lên màn hình lúc nào và chu kỳ làm mới bao nhiêu, theo
   mốc vblank của phần cứng. Chromium, Electron (Brave, Slack, VS Code…) dựa vào đó để vẽ đúng nhịp
   màn hình; thiếu thì chúng vẽ 60 hình/giây cả trên màn 100 Hz và chuyển động bị giật.
