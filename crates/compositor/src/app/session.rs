@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
 //! Những gì chạy khi vào phiên: app X11 (xwayland-satellite), app tự khởi động, trình hiện thông
-//! báo, thiết lập chữ của KDE cho app không phải Qt.
+//! báo, thiết lập chữ chung cho TRE và mọi app.
 
-use crate::domain::font_settings::FontSettings;
+use crate::domain::font_settings::{self, FontSettings, Subpixels};
 use crate::ports::ProcessLauncher;
 
 pub fn spawn(launcher: &mut dyn ProcessLauncher, cmd: &std::path::Path, args: &[&str]) {
@@ -46,10 +46,15 @@ pub fn start_xwayland_satellite(launcher: &mut dyn ProcessLauncher) -> Option<u3
 /// - bộ gõ fcitx5 (trừ khi người dùng tắt mục tự khởi động của nó): compositor tự mở, và nếu một
 ///   phiên khác của cùng người dùng đang giữ fcitx5 (Plasma ở VT khác) thì bảo bản đó thoát trước;
 /// - trình hiện thông báo mako, nếu máy có (xem `start_notifications`);
-/// - thiết lập chữ của KDE cho app GTK, Chromium, Electron, X11 (`sync_from_kde`);
 /// - các lệnh trong `~/.config/tre/autostart`, mỗi dòng một lệnh.
-pub fn autostart(launcher: &mut dyn ProcessLauncher) {
+///
+/// Trước đó, thiết lập chữ của phiên được chép sang gsettings và Xft cho app GTK, Chromium,
+/// Electron, X11 (`sync_text_settings`).
+pub fn autostart(launcher: &mut dyn ProcessLauncher, text: Option<&FontSettings>) {
     let sh = std::path::Path::new("sh");
+    if let Some(settings) = text {
+        sync_text_settings(settings, |cmd| spawn(launcher, sh, &["-c", cmd]));
+    }
     let mut want_fcitx = platform::path::find_in_path("fcitx5").is_some();
     for (name, entry) in crate::domain::apps::collect(&crate::domain::apps::autostart_dirs()) {
         let run = entry.should_run(platform::desktop_entry::DESKTOP, platform::path::program_exists);
@@ -64,8 +69,6 @@ pub fn autostart(launcher: &mut dyn ProcessLauncher) {
         spawn(launcher, sh, &["-c", "fcitx5-remote -e >/dev/null 2>&1; sleep 0.5; exec fcitx5 -d -r"]);
     }
     start_notifications(launcher);
-    // Chữ của app GTK, Chromium, Electron, X11 vẽ như bên KDE (khử răng cưa điểm con…).
-    sync_from_kde(|cmd| spawn(launcher, sh, &["-c", cmd]));
     let text = platform::xdg::app_config_dir().and_then(|d| std::fs::read_to_string(d.join("autostart")).ok());
     for line in text.iter().flat_map(|t| t.lines()).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         spawn(launcher, sh, &["-c", line]);
@@ -91,11 +94,55 @@ fn start_notifications(launcher: &mut dyn ProcessLauncher) {
     spawn(launcher, std::path::Path::new("mako"), &args);
 }
 
-/// Đồng bộ lúc vào phiên (gọi sau khi xwayland-satellite đã chạy, `DISPLAY` đã đặt).
-pub fn sync_from_kde(mut spawn: impl FnMut(&str)) {
-    let Some(settings) = platform::xdg::kdeglobals().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| FontSettings::from_kdeglobals(&t)) else {
+/// Quyết định thiết lập chữ của phiên (xem `domain::font_settings`): của KDE, KDE chưa đặt thì theo
+/// màn hình `screen`. Gọi một lần lúc vào phiên, khi chương trình còn một luồng và trước khi mở thanh
+/// bar, vì nó đặt biến môi trường cho mọi chương trình mở sau đó:
+///
+/// - `TRE_TEXT_AA` cho chữ của TRE, nếu `tre_text` (cả màn hình đăng nhập);
+/// - còn lại chỉ trong phiên của người dùng (`session`): `FREETYPE_PROPERTIES` (làm dày nét chữ của
+///   app) và tệp fontconfig của TRE. Biến người dùng đã tự đặt thì giữ nguyên.
+pub fn apply_text_settings(screen: Subpixels, tre_text: bool, session: bool) -> FontSettings {
+    let kde = platform::xdg::kdeglobals().and_then(|p| std::fs::read_to_string(p).ok());
+    let settings = FontSettings::effective(kde.as_deref(), screen);
+    eprintln!(
+        "Chữ: khử răng cưa {} {} (theo {}).",
+        settings.antialiasing,
+        settings.rgba_order,
+        if kde.as_deref().and_then(FontSettings::from_kdeglobals).is_some() { "KDE" } else { "màn hình" }
+    );
+    // An toàn: lúc này chương trình mới chạy một luồng (xem app/mod.rs).
+    if tre_text
+        && std::env::var_os(textrender::AA_ENV).is_none()
+        && let Some(value) = settings.text_aa_env()
+    {
+        unsafe { std::env::set_var(textrender::AA_ENV, value) };
+    }
+    if session {
+        if std::env::var_os(font_settings::FREETYPE_ENV).is_none() {
+            unsafe { std::env::set_var(font_settings::FREETYPE_ENV, font_settings::FREETYPE_DEFAULT) };
+        }
+        write_fontconfig(&settings);
+    }
+    settings
+}
+
+/// Ghi tệp fontconfig của TRE (`~/.config/fontconfig/conf.d/90-tre-text.conf`), chỉ khi nội dung đổi:
+/// thời điểm sửa của thư mục cấu hình fontconfig làm bộ đệm font của TRE tìm lại font (`ui_kit::fontconfig`).
+fn write_fontconfig(settings: &FontSettings) {
+    let Some(dir) = platform::xdg::config_home().map(|c| c.join("fontconfig/conf.d")) else { return };
+    let path = dir.join(font_settings::FONTCONFIG_FILE);
+    let content = settings.fontconfig_conf();
+    if std::fs::read_to_string(&path).is_ok_and(|old| old == content) {
         return;
-    };
+    }
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, content)) {
+        eprintln!("Không ghi được {}: {e}", path.display());
+    }
+}
+
+/// Chép thiết lập chữ của phiên sang gsettings và Xft (gọi sau khi xwayland-satellite đã chạy,
+/// `DISPLAY` đã đặt).
+fn sync_text_settings(settings: &FontSettings, mut spawn: impl FnMut(&str)) {
     if platform::path::program_exists("gsettings") {
         spawn(&settings.gsettings_command());
     }

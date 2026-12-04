@@ -122,6 +122,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 std::env::set_var("XDG_CURRENT_DESKTOP", platform::desktop_entry::DESKTOP);
             }
         }
+        // Chữ của TRE và của app khử răng cưa cùng một kiểu: theo KDE, KDE chưa đặt thì theo màn hình
+        // đầu tiên (đã dò ở init_udev). Đặt biến môi trường: trước khi mở thanh bar, khi còn một luồng.
+        let screen = data.state.screen_subpixels.unwrap_or(crate::domain::font_settings::Subpixels::Unknown);
+        data.state.text_settings = Some(session::apply_text_settings(screen, true, normal));
     } else {
         // init_winit tự đặt WAYLAND_DISPLAY sau khi đã kết nối tới desktop bên ngoài.
         crate::backend::winit::init_winit(&mut event_loop, &mut data)?;
@@ -135,7 +139,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         // Cho các dịch vụ dbus/systemd (portal, thông báo…) biết phiên Wayland mới.
         if let Some(bin) = platform::path::find_in_path("dbus-update-activation-environment") {
             // XDG_CONFIG_DIRS (có ~/.config/kdedefaults) và QT_QPA_PLATFORMTHEME: cổng KDE và app mở qua
-            // D-Bus thấy đúng giao diện KDE đang chọn (bộ màu tối, biểu tượng). Biến chưa đặt thì bỏ qua.
+            // D-Bus thấy đúng giao diện KDE đang chọn (bộ màu tối, biểu tượng). FREETYPE_PROPERTIES: chữ
+            // của app mở qua D-Bus cũng được làm dày nét. Biến chưa đặt thì bỏ qua.
             let vars = [
                 "WAYLAND_DISPLAY",
                 "DISPLAY",
@@ -144,6 +149,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "XDG_SESSION_DESKTOP",
                 "XDG_CONFIG_DIRS",
                 "QT_QPA_PLATFORMTHEME",
+                crate::domain::font_settings::FREETYPE_ENV,
                 ipc::ENV,
             ];
             let args: Vec<&str> = std::iter::once("--systemd").chain(vars).collect();

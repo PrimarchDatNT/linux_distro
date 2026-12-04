@@ -54,6 +54,7 @@ use crate::domain::input::{CursorShape, Mod};
 use crate::ports::ProcessLauncher;
 use crate::render::backend::{Backend, NoBackend};
 use crate::domain::config::Config;
+use crate::domain::font_settings::{FontSettings, Subpixels};
 use crate::render::decorations::DecoCache;
 use crate::state::decor::{DecoHit, DecorUi};
 use crate::state::desks::{Desk, Desks, tile_area};
@@ -171,8 +172,13 @@ pub struct Comp {
     pub clients_gone: Arc<AtomicBool>,
     /// Tiến trình xwayland-satellite (cửa sổ của app X11 tới qua kết nối của nó).
     pub xwayland_pid: Option<u32>,
-    /// App tự khởi động đang chờ thanh bar vẽ khung đầu tiên (xem `run_pending_autostart`).
-    pub pending_autostart: Option<fn(&mut dyn ProcessLauncher)>,
+    /// App tự khởi động đang chờ thanh bar vẽ khung đầu tiên (xem `run_pending_autostart`); nhận
+    /// thiết lập chữ của phiên để chép sang gsettings, Xft.
+    pub pending_autostart: Option<fn(&mut dyn ProcessLauncher, Option<&FontSettings>)>,
+    /// Cách xếp điểm con của màn hình đầu tiên (`backend::udev::connectors`).
+    pub screen_subpixels: Option<Subpixels>,
+    /// Thiết lập chữ của phiên, quyết định lúc vào phiên (`app::session::apply_text_settings`).
+    pub text_settings: Option<FontSettings>,
     /// Lúc compositor bắt đầu chạy (ghi vào log thanh bar hiện sau bao lâu).
     pub started: std::time::Instant,
     /// Chế độ hiển thị vừa đổi bằng `tre --output`, đang chờ xác nhận (`state::displays`).
@@ -280,6 +286,8 @@ impl Comp {
             clients_gone: Arc::new(AtomicBool::new(false)),
             xwayland_pid: None,
             pending_autostart: None,
+            screen_subpixels: None,
+            text_settings: None,
             started: std::time::Instant::now(),
         }
     }
@@ -290,7 +298,7 @@ impl Comp {
     pub fn run_pending_autostart(&mut self, why: &str) {
         if let Some(autostart) = self.pending_autostart.take() {
             eprintln!("{why} sau {:.1} giây: mở các app tự khởi động.", self.started.elapsed().as_secs_f32());
-            autostart(&mut *self.launcher);
+            autostart(&mut *self.launcher, self.text_settings.as_ref());
         }
     }
 

@@ -244,11 +244,32 @@ KDE mở app sau khi panel đã lên; session.log ghi thanh bar hiện sau bao n
   fcitx5 thì phiên này lấy lại, để gõ được tiếng Việt.
 - Thêm lệnh riêng: mỗi dòng một lệnh trong `~/.config/tre/autostart`.
 
-Chữ của app GTK, Chromium, Electron (Brave, Slack, VS Code) và app X11 vẽ như bên KDE: lúc vào phiên
-compositor chép thiết lập khử răng cưa chữ của KDE (`XftAntialias`, `XftSubPixel`, `XftHintStyle`
-trong `kdeglobals`, chỉnh ở System Settings → Fonts) sang gsettings và tài nguyên Xft (compositor `app/session.rs`).
-Trong Plasma, Chromium đọc thẳng thiết lập KDE qua Qt; ở đây nó đọc qua GTK, thiếu bước này thì chữ
-bị khử răng cưa xám, mảnh hơn.
+Chữ của TRE và của mọi app khử răng cưa cùng một kiểu (compositor `domain/font_settings.rs`,
+`app/session.rs`). Lúc vào phiên compositor lấy thiết lập chữ của KDE (`XftAntialias`, `XftSubPixel`,
+`XftHintStyle` trong `kdeglobals`, chỉnh ở System Settings → Text & Fonts). KDE chưa đặt gì thì theo
+cách xếp điểm con mà màn hình đầu tiên báo; màn không báo thì R, G, B ngang như terminal của Zed.
+Thiết lập đó được chép sang chỗ từng loại app đọc:
+
+| Chữ của | Đọc từ |
+|---|---|
+| TRE (thanh bar, thanh tiêu đề, màn khoá) | biến `TRE_TEXT_AA` (mục Chữ ở dưới) |
+| app Qt (konsole, Dolphin), Chromium, Electron, mọi app đọc fontconfig | `~/.config/fontconfig/conf.d/90-tre-text.conf` |
+| app GTK, Chromium, Electron (Brave, Slack, VS Code) | gsettings `org.gnome.desktop.interface` |
+| app X11 (qua xwayland-satellite) | tài nguyên Xft (`xrdb`) |
+
+Đổi trong KDE thì có hiệu lực từ lần vào phiên sau. Đừng sửa tay tệp `90-tre-text.conf` (TRE ghi lại
+mỗi lần vào phiên); muốn luật riêng thì thêm vào `~/.config/fontconfig/fonts.conf`, fontconfig đọc tệp
+đó sau. Trong Plasma, Chromium đọc thẳng thiết lập KDE qua Qt; ở đây nó đọc qua GTK, thiếu gsettings
+thì chữ bị khử răng cưa xám, mảnh hơn.
+
+Trong phiên TRE, FreeType làm dày nét chữ (`FREETYPE_PROPERTIES`, giá trị ở
+`font_settings::FREETYPE_DEFAULT`; compositor đặt cho mọi app nó mở và cho app mở qua D-Bus, systemd).
+Qt chỉ chỉnh gamma khi trộn chữ của font dạng CFF; font TrueType (RobotoMono, Noto Sans) bị trộn thẳng
+theo độ phủ nên chữ sáng trên nền tối mảnh hơn chữ của TRE và của Zed. Đo trên lapHP (RobotoMono Nerd
+Font Medium 16 px, lượng mực của nét): Zed 681, konsole 625, konsole làm dày nét 683. Đã tự đặt
+`FREETYPE_PROPERTIES` thì TRE giữ nguyên; muốn tắt làm dày nét thì `export
+FREETYPE_PROPERTIES=autofitter:no-stem-darkening=1` trong `~/.zprofile`. Chữ của TRE và của Zed không
+qua FreeType nên không đổi.
 
 App Qt (konsole, Dolphin…) dùng theme, màu, font đã chọn trong KDE nếu máy có plasma-integration,
 và gõ tiếng Việt qua fcitx5-qt.
@@ -714,8 +735,11 @@ nét bằng Skrifa (qua swash) và tô bằng zeno, nên dùng cùng tham số t
 đăng nhập TRE mở phiên qua shell đăng nhập), hoặc đặt trước lệnh `tre` khi chạy lồng:
 
 - `TRE_TEXT_AA=rgb` (mặc định), `bgr` (màn có điểm con xếp B, G, R), `gray` (khử răng cưa xám như Zed,
-  hợp màn xoay đứng hay TV tự co giãn hình), `classic` (kiểu 5, kiểu cũ). Chưa đặt thì compositor tự chọn
-  theo màn hình đầu tiên: màn báo B, G, R thì `bgr`, điểm con xếp dọc thì `gray`.
+  hợp màn xoay đứng hay TV tự co giãn hình), `classic` (kiểu 5, kiểu cũ). Chưa đặt thì compositor chọn
+  theo thiết lập chữ chung của phiên (đoạn "Chữ của TRE và của mọi app" ở mục Cài lên CachyOS / Arch
+  để thử), cùng kiểu với app: KDE tắt điểm con (hay tắt
+  khử răng cưa) thì `gray`, KDE chọn BGR thì `bgr`; KDE chưa đặt thì theo màn hình đầu tiên: màn báo
+  B, G, R thì `bgr`, điểm con xếp dọc thì `gray`.
 - `TRE_TEXT_GAMMA` (1.0…2.2, mặc định 1.8) và `TRE_TEXT_CONTRAST` (từ 0, mặc định 0.5 với điểm con, 1.0
   với xám): như `ZED_FONTS_GAMMA`, `ZED_FONTS_SUBPIXEL_ENHANCED_CONTRAST` của Zed.
 
@@ -756,8 +780,9 @@ không có thì vẫn lấy được từ RobotoMono Nerd Font Propo (font dự 
 
 1. **Compositor tự viết**: xem các mốc ở mục Compositor phía trên.
 2. **Thanh bar**: thông báo (notification).
-3. **Cho app GTK/Qt khớp kiểu chữ.** Giao diện của distro đã dùng kiểu 7 (như Zed); app ngoài vẫn dùng
-   FreeType (compositor chép thiết lập chữ của KDE sang gsettings và Xft lúc vào phiên).
+3. **Cho app GTK/Qt khớp kiểu chữ.** Giao diện của distro đã dùng kiểu 7 (như Zed); app ngoài đã cùng
+   kiểu khử răng cưa và cùng độ đậm (thiết lập chữ chung, FreeType làm dày nét), nhưng vẫn nắn nét và
+   trộn màu theo cách của FreeType, Qt.
 4. **Đóng gói**: repo pacman riêng, ISO dựa trên CachyOS.
 
 ## Ghi chú

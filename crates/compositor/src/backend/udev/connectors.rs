@@ -19,32 +19,26 @@ use super::frames::{Screen, ScreenFeedback};
 use super::udev_of;
 use crate::domain::config::{ModeChoice, ModeInfo, guess_scale, pick_mode};
 use crate::domain::displays::{self, Identity, Known};
-use crate::domain::text_aa::{self, Subpixels};
+use crate::domain::font_settings::Subpixels;
 use crate::domain::{kde_outputs, tv};
 use crate::render::elements::OutputElement;
 use crate::state::Comp;
 
-/// Màn hình đầu tiên dựng được quyết định cách khử răng cưa chữ của TRE (biến `TRE_TEXT_AA`, xem
-/// [`text_aa`]), trừ khi người dùng đã tự đặt biến này. Compositor (thanh tiêu đề) và chương trình
-/// nó mở sau đó (thanh bar, màn khoá) cùng đọc biến.
-fn pick_text_antialiasing(subpixel: Subpixel, name: &str) {
-    static DECIDED: std::sync::Once = std::sync::Once::new();
-    DECIDED.call_once(|| {
-        if std::env::var_os(textrender::AA_ENV).is_some() {
-            return;
-        }
-        let layout = match subpixel {
-            Subpixel::HorizontalRgb => Subpixels::HorizontalRgb,
-            Subpixel::HorizontalBgr => Subpixels::HorizontalBgr,
-            Subpixel::VerticalRgb | Subpixel::VerticalBgr => Subpixels::Vertical,
-            _ => Subpixels::Unknown,
-        };
-        if let Some(value) = text_aa::env_value(layout) {
-            eprintln!("Màn hình {name} xếp điểm con {subpixel:?}: chữ của TRE dùng {}={value}.", textrender::AA_ENV);
-            // Như DISPLAY (app/session.rs): đặt trước khi mở thanh bar để nó thừa hưởng.
-            unsafe { std::env::set_var(textrender::AA_ENV, value) };
-        }
-    });
+/// Nhớ cách xếp điểm con của màn hình đầu tiên dựng được: KDE chưa đặt thiết lập chữ thì chữ của cả
+/// phiên khử răng cưa theo màn này (`app::session::apply_text_settings`).
+fn remember_subpixels(state: &mut Comp, subpixel: Subpixel, name: &str) {
+    if state.screen_subpixels.is_some() {
+        return;
+    }
+    let layout = match subpixel {
+        Subpixel::HorizontalRgb => Subpixels::HorizontalRgb,
+        Subpixel::HorizontalBgr => Subpixels::HorizontalBgr,
+        Subpixel::VerticalRgb => Subpixels::VerticalRgb,
+        Subpixel::VerticalBgr => Subpixels::VerticalBgr,
+        _ => Subpixels::Unknown,
+    };
+    eprintln!("Màn hình {name} xếp điểm con {subpixel:?}.");
+    state.screen_subpixels = Some(layout);
 }
 
 /// Dò lại các cổng màn hình: dựng màn hình mới cắm vào, bỏ màn hình đã rút.
@@ -96,7 +90,7 @@ fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc:
     let wl_mode = WlMode::from(modes[attempts[0]]);
     let (phys_w, phys_h) = connector.size().unwrap_or((0, 0));
     let subpixel: Subpixel = connector.subpixel().into();
-    pick_text_antialiasing(subpixel, &name);
+    remember_subpixels(state, subpixel, &name);
     let output = Output::new(
         name.clone(),
         PhysicalProperties {
