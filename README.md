@@ -613,7 +613,8 @@ và /usr/share/pixmaps trước), không có thì của Papirus, cuối cùng l�
 `application-default-icon`; `tre-bar --icon-for <app_id>` in ra file tab dùng. Menu ứng dụng tìm
 theme đang dùng trước (Papirus vẽ lại biểu tượng của app). Biểu tượng app (tab, menu) không lấy từ
 thư mục `Context=Status` của theme: đó là biểu tượng khay một màu, có khi trùng tên app (Papirus có
-`panel/file-manager.svg`).
+`panel/file-manager.svg`). App vừa cài, hoặc cài biểu tượng sau khi cửa sổ đã mở, đang chỉ có biểu
+tượng chung thì được tìm lại khi app mở cửa sổ mới, hoặc khi mở menu ứng dụng: không cần mở lại thanh bar.
 
 Thanh bar: bấm biểu tượng desktop (tab, chia ô, tự do: Desktop 1, 2, 3) để chuyển desktop, bấm tab
 để chọn cửa sổ (tab có biểu tượng của app, tên app và PID, không ghi tiêu đề cửa sổ cho gọn), bấm

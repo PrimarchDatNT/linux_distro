@@ -260,11 +260,26 @@ impl IconFinder {
         names.iter().find_map(|n| self.find(n, None, want))
     }
 
+    /// Như `load_app_icon`, kèm cờ: đây có phải biểu tượng của chính app không (sai khi không tìm ra
+    /// gì, hoặc chỉ ra biểu tượng chung `GENERIC_APP_ICONS`; lần tìm sau có thể ra hình đúng, khi file
+    /// .desktop hay biểu tượng của app vừa được cài).
+    pub fn load_app_icon_own(&mut self, app_id: &str, icon_names: &HashMap<String, String>, want: u32) -> (Option<Icon>, bool) {
+        match self.find_app_icon(app_id, icon_names, want) {
+            Some(path) => (load_path(&path, want), !is_generic_app_icon(&path)),
+            None => (None, false),
+        }
+    }
+
     /// Đọc biểu tượng cho cửa sổ có `app_id` (xem `find_app_icon`).
     pub fn load_app_icon(&mut self, app_id: &str, icon_names: &HashMap<String, String>, want: u32) -> Option<Icon> {
         let path = self.find_app_icon(app_id, icon_names, want)?;
         load_path(&path, want)
     }
+}
+
+/// Ảnh này là biểu tượng chung (không phải hình riêng của app nào).
+fn is_generic_app_icon(path: &Path) -> bool {
+    path.file_stem().and_then(|s| s.to_str()).is_some_and(|s| GENERIC_APP_ICONS.contains(&s))
 }
 
 /// Đọc ảnh biểu tượng; biểu tượng "-symbolic" (vẽ một màu, theme để màu xám đậm cho nền sáng) được
@@ -424,6 +439,13 @@ mod tests {
         assert_eq!(find(&mut tray, "file-manager"), Some(theme.join("22x22/panel/file-manager.svg")), "khay vẫn dùng");
         assert_eq!(status_dirs("[a]\nContext=Status\n[b]\nContext=Applications\n"), vec!["a"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn generic_fallback_is_not_the_apps_own_icon() {
+        assert!(is_generic_app_icon(Path::new("/usr/share/icons/Papirus/64x64/apps/application-x-executable.svg")));
+        assert!(is_generic_app_icon(Path::new("/x/48x48/apps/application-default-icon.png")));
+        assert!(!is_generic_app_icon(Path::new("/home/u/.local/share/icons/hicolor/scalable/apps/claude-sessions.svg")));
     }
 
     /// Đo RAM và thời gian tìm biểu tượng trong các theme thật của máy (một tên không có thì phải

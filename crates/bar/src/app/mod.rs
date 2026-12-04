@@ -29,7 +29,7 @@ mod media;
 mod surfaces;
 mod wayland;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::compositor::CompositorState;
@@ -198,6 +198,14 @@ struct Bar {
     tab_icon_px: u32,
     /// Tìm biểu tượng app: hình chính app cài trước, rồi Papirus (`IconFinder::for_apps`).
     tab_icon_finder: Option<IconFinder>,
+    /// App_id mà tab chỉ có biểu tượng chung (chưa tìm ra hình của app): tìm lại khi app mở cửa sổ mới.
+    tab_icon_misses: HashSet<String>,
+    /// Cửa sổ đã thấy (để biết cửa sổ nào mới mở).
+    tab_icon_seen: HashSet<u64>,
+    /// Lần gần nhất đọc lại danh sách app cho biểu tượng tab (không đọc dồn dập).
+    apps_reload_at: Option<Instant>,
+    /// Gửi danh sách app đọc ở luồng nền về vòng lặp chính (`apps_loaded`).
+    apps_tx: channel::Sender<Vec<App>>,
     /// Lịch sử clipboard.
     clip: clipboard::Clip,
     /// Phần lẻ của lần cuộn bàn di chuột trên danh sách clipboard.
@@ -263,8 +271,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // đọc hai trăm file .desktop mất vài giây trên ổ cứng quay, mà khung đầu tiên của thanh bar không
     // cần tới (vào phiên chưa có cửa sổ nào).
     let (apps_tx, apps_channel) = channel::channel();
+    let first_load = apps_tx.clone();
     std::thread::spawn(move || {
-        let _ = apps_tx.send(app_files::load_all());
+        let _ = first_load.send(app_files::load_all());
     });
     let mut bar = Bar {
         registry_state: RegistryState::new(&globals),
@@ -319,6 +328,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         tab_icons: HashMap::new(),
         tab_icon_px: 0,
         tab_icon_finder: None,
+        tab_icon_misses: HashSet::new(),
+        tab_icon_seen: HashSet::new(),
+        apps_reload_at: None,
+        apps_tx,
         clip,
         clip_scroll_acc: 0.0,
         outputs: Vec::new(),
