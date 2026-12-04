@@ -9,7 +9,9 @@ use smithay::backend::renderer::ImportDma;
 use smithay::output::{Mode as WlMode, Output, PhysicalProperties, Subpixel};
 use smithay::reexports::drm::Device as _;
 use smithay::reexports::drm::control::Device as ControlDevice;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::drm::control::{ModeFlags, ModeTypeFlags, connector, crtc};
+use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::utils::Transform;
 use smithay_drm_extras::drm_scanner::DrmScanEvent;
 
@@ -153,7 +155,7 @@ fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc:
     }
     let Some((drm, wl_mode)) = drm else {
         state.space.unmap_output(&output);
-        state.display_handle.remove_global::<Comp>(global);
+        retire_global(state, global);
         return;
     };
     // Các tần số có ở cùng độ phân giải, để biết đặt gì cho `mode = …` trong cấu hình.
@@ -189,7 +191,27 @@ fn connector_disconnected(state: &mut Comp, crtc: crtc::Handle) {
     // chờ màn hình cắm vào sau), không thì chúng mất theo màn hình (`Comp::outputs_changed`).
     state.orphan_layers_of(&screen.output);
     state.space.unmap_output(&screen.output);
-    state.display_handle.remove_global::<Comp>(screen.global);
+    retire_global(state, screen.global);
+}
+
+/// Giữ global `wl_output` của màn hình vừa mất thêm chừng này sau khi đã báo app (xem `retire_global`).
+const GLOBAL_GRACE: Duration = Duration::from_secs(10);
+
+/// Bỏ global `wl_output` của một màn hình đã rút (hay dựng không thành). Không xoá ngay: báo app trước
+/// (`disable_global`: app nhận global_remove, app mới không thấy nữa), vài giây sau mới xoá hẳn, như
+/// wayland-server khuyên. Xoá ngay thì app đang gắn vào màn hình đó đúng lúc ấy (chưa nhận
+/// global_remove) bị báo "Invalid binding of wl_output" và mất kết nối: cổng HDMI chập chờn (rút
+/// rồi cắm lại trong vài giây) từng làm fcitx5 và xwayland-satellite văng khỏi phiên.
+fn retire_global(state: &mut Comp, global: GlobalId) {
+    state.display_handle.disable_global::<Comp>(global.clone());
+    let display = state.display_handle.clone();
+    let res = state.loop_handle.insert_source(Timer::from_duration(GLOBAL_GRACE), move |_, _, _| {
+        display.remove_global::<Comp>(global.clone());
+        TimeoutAction::Drop
+    });
+    if res.is_err() {
+        eprintln!("Không hẹn được giờ xoá global của màn hình đã rút (global giữ tới hết phiên).");
+    }
 }
 
 /// Màn hình có EDID `edid`, đang cắm vào cổng `connector`: mã nhận dạng, tên, và những gì TRE, KDE
