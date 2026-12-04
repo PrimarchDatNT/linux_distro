@@ -17,6 +17,9 @@ use crate::model::{Column, Timeline};
 const RENDER: Rgb = [0x6c, 0x8e, 0xbf];
 /// Nền cột số khung mỗi giây.
 const FPS_FILL: Rgb = [0x2b, 0x4f, 0x3c];
+/// Khung đúng nhịp: xanh lá cố định (màu trạng thái, không theo màu nhấn người dùng chọn: màu nhấn
+/// đỏ thì "on time" lẫn với "missed vblank"), khớp với nền `FPS_FILL`.
+const ON_TIME: Rgb = ui_kit::palette::ACCENT_DEFAULT;
 
 const PAD: f32 = 16.0;
 const HEADER_H: f32 = 52.0;
@@ -133,7 +136,7 @@ pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) ->
     y += SUMMARY_H;
 
     // Khoảng cách giữa hai khung.
-    title(&mut p, fonts, "Frame interval", &[("on time", accent()), ("missed vblank", RED), ("idle or late", DIM)], y);
+    title(&mut p, fonts, "Frame interval", &[("on time", ON_TIME), ("missed vblank", RED), ("idle or late", DIM)], y);
     y += TITLE_H;
     let top = y;
     interval_chart(&mut p, fonts, &cols, plot, refresh, y, INTERVAL_H, x1);
@@ -329,7 +332,7 @@ fn interval_chart(p: &mut Painter, f: &mut Fonts, cols: &[Column], plot: Plot, r
     for (c, col) in cols.iter().enumerate() {
         match col.interval {
             Some(iv) => {
-                let color = if col.missed > 0 { RED } else { accent() };
+                let color = if col.missed > 0 { RED } else { ON_TIME };
                 bar(p, plot, c, iv / max, y, h, color);
                 if iv > max {
                     p.canvas.fill_rect(plot.px0 + c as i32, (y * k).round() as i32, 1, (3.0 * k).round() as u32, RED);
@@ -375,7 +378,7 @@ fn fps_chart(p: &mut Painter, f: &mut Fonts, v: &View, plot: Plot, refresh: f32,
         let (pt, pbase) = ((top * k).round() as i32, ((y + h - 6.0) * k).round() as i32);
         if pb > pa && count > 0 {
             p.canvas.fill_rect(pa, pt, (pb - pa) as u32, (pbase - pt).max(1) as u32, FPS_FILL);
-            p.canvas.fill_rect(pa, pt, (pb - pa) as u32, (2.0 * k).round().max(1.0) as u32, accent());
+            p.canvas.fill_rect(pa, pt, (pb - pa) as u32, (2.0 * k).round().max(1.0) as u32, ON_TIME);
         }
         if b - a >= 24.0 && count > 0 {
             let ty = if frac > 0.5 { top + 9.0 } else { top - 8.0 };

@@ -351,9 +351,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         ui_kit::palette::set_accent(c);
                     }
                     bar.state = state;
-                    bar.draw();
                     if accent_changed {
                         bar.redraw_all();
+                    } else {
+                        bar.draw();
                     }
                     // Trang Windows đang mở: danh sách cửa sổ đổi theo (đóng, mở cửa sổ).
                     if bar.ui.page == crate::ui::panel::Page::Windows {

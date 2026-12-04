@@ -304,41 +304,59 @@ pub fn guess_scale(size_mm: (i32, i32), mode: (i32, i32)) -> f64 {
     scale
 }
 
-/// Nội dung cấu hình `text` sau khi đặt `key = value`: thay dòng đang có của khoá đó (giữ ghi chú
-/// sau dấu `#` trên dòng), không có thì thêm vào cuối. Các dòng khác giữ nguyên.
+/// Nội dung cấu hình `text` sau khi đặt `key = value`: thay mọi dòng đang có của khoá đó (giữ ghi chú
+/// sau dấu `#` trên dòng; có nhiều dòng thì dòng sau thắng, nên phải thay cả), không có thì thêm vào
+/// cuối. Các dòng khác giữ nguyên.
 pub fn with_value(text: &str, key: &str, value: &str) -> String {
-    let mut done = false;
+    let mut found = false;
     let mut out: Vec<String> = text
         .lines()
         .map(|line| {
             let (body, comment) = line.split_once('#').map_or((line, None), |(b, c)| (b, Some(c)));
-            let is_key = body.split_once('=').is_some_and(|(k, _)| k.trim() == key);
-            if !is_key || done {
+            if !body.split_once('=').is_some_and(|(k, _)| k.trim() == key) {
                 return line.to_string();
             }
-            done = true;
+            found = true;
             match comment {
                 Some(c) => format!("{key} = {value}   #{c}"),
                 None => format!("{key} = {value}"),
             }
         })
         .collect();
-    if !done {
+    if !found {
         out.push(format!("{key} = {value}"));
     }
     out.join("\n") + "\n"
 }
 
-/// Đặt `key = value` trong `~/.config/tre/config` (tạo file nếu chưa có), ghi qua file tạm rồi đổi
-/// tên để không bao giờ để lại file ghi dở.
+/// Đặt `key = value` trong `~/.config/tre/config` (tạo file nếu chưa có), xem [`save_value_at`].
 pub fn save_value(key: &str, value: &str) -> std::io::Result<()> {
     let dir = platform::xdg::app_config_dir().ok_or_else(|| std::io::Error::other("không biết thư mục cấu hình"))?;
     std::fs::create_dir_all(&dir)?;
-    let path = dir.join("config");
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let tmp = dir.join("config.tmp");
-    std::fs::write(&tmp, with_value(&text, key, value))?;
-    std::fs::rename(&tmp, &path)
+    save_value_at(&dir.join("config"), key, value)
+}
+
+/// Đặt `key = value` trong file cấu hình `path`: ghi qua file tạm rồi đổi tên (không bao giờ để lại
+/// file ghi dở). File là liên kết (dotfiles) thì ghi vào file thật, giữ liên kết; giữ quyền của file.
+/// Đọc không được (không có quyền, không phải UTF-8) thì báo lỗi, không ghi đè mất cấu hình.
+pub fn save_value_at(path: &std::path::Path, key: &str, value: &str) -> std::io::Result<()> {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let tmp = path.with_file_name(format!(".config.tmp-{}", std::process::id()));
+    let written = std::fs::write(&tmp, with_value(&text, key, value)).and_then(|()| {
+        if let Ok(meta) = std::fs::metadata(&path) {
+            std::fs::set_permissions(&tmp, meta.permissions())?;
+        }
+        std::fs::rename(&tmp, &path)
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 #[cfg(test)]
@@ -360,6 +378,39 @@ mod tests {
         assert_eq!(with_value("scale = 2\n", "accent", "e85ca8"), "scale = 2\naccent = e85ca8\n");
         assert_eq!(with_value("", "accent", "e85ca8"), "accent = e85ca8\n");
         assert_eq!(with_value("# accent = 000000\n", "accent", "e85ca8"), "# accent = 000000\naccent = e85ca8\n", "dòng ghi chú không tính");
+        assert_eq!(
+            with_value("accent = 111111\nscale = 2\naccent = 222222\n", "accent", "e85ca8"),
+            "accent = e85ca8\nscale = 2\naccent = e85ca8\n",
+            "dòng sau không còn đè giá trị mới"
+        );
+    }
+
+    #[test]
+    fn saving_keeps_links_and_never_clobbers() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = std::env::temp_dir().join(format!("tre-config-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("dotfiles")).unwrap();
+        let real = dir.join("dotfiles/config");
+        std::fs::write(&real, "terminal = foot\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = dir.join("config");
+        symlink(&real, &link).unwrap();
+        save_value_at(&link, "accent", "3daee9").unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "liên kết còn nguyên");
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "terminal = foot\naccent = 3daee9\n");
+        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
+        // File không phải UTF-8: báo lỗi, giữ nguyên nội dung.
+        std::fs::write(&real, b"terminal = foot\n\xff\n").unwrap();
+        assert!(save_value_at(&link, "accent", "e85ca8").is_err());
+        assert_eq!(std::fs::read(&real).unwrap(), b"terminal = foot\n\xff\n");
+        // Chưa có file: tạo mới; không để lại file tạm.
+        let fresh = dir.join("new-config");
+        save_value_at(&fresh, "accent", "e85ca8").unwrap();
+        assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "accent = e85ca8\n");
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains("tmp")).collect();
+        assert!(left.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
