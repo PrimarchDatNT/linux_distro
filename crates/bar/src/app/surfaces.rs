@@ -1,7 +1,8 @@
 //! Các bề mặt của thanh bar: bar, trung tâm điều khiển, menu ứng dụng, bảng mức (OSD). Mở, đóng,
 //! vẽ rồi gắn ảnh vào bề mặt (wl_shm, tỉ lệ lẻ qua viewport).
 
-use std::time::Instant;
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::compositor::Region as WlRegionObj;
 use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -48,6 +49,8 @@ pub(super) fn fill_transparent(pool: &mut SlotPool, layer: &LayerSurface, viewpo
 
 impl Bar {
     /// Đọc biểu tượng cho các app chưa có trên tab (mỗi app_id một lần, ở cỡ đúng tỉ lệ màn hình).
+    /// App chỉ ra biểu tượng chung (vừa cài, danh sách app đọc lúc bar mở chưa có nó, hoặc biểu tượng
+    /// cài sau khi cửa sổ đã mở) được tìm lại mỗi khi nó mở cửa sổ mới: đọc lại danh sách app ở luồng nền.
     pub(super) fn load_tab_icons(&mut self) {
         let px = (bar_ui::TAB_ICON * self.scale).round() as u32;
         if px != self.tab_icon_px {
@@ -55,12 +58,46 @@ impl Bar {
             self.tab_icon_px = px;
         }
         let finder = self.tab_icon_finder.get_or_insert_with(IconFinder::for_apps);
+        let mut retry = false;
         for win in &self.state.windows {
+            let new_window = self.tab_icon_seen.insert(win.id);
             if !self.tab_icons.contains_key(&win.app_id) {
-                let icon = finder.load_app_icon(&win.app_id, &self.app_icon_names, px);
+                let (icon, own) = finder.load_app_icon_own(&win.app_id, &self.app_icon_names, px);
+                if !own && self.tab_icon_misses.insert(win.app_id.clone()) {
+                    retry = true;
+                }
                 self.tab_icons.insert(win.app_id.clone(), icon);
+            } else if new_window && self.tab_icon_misses.contains(&win.app_id) {
+                retry = true;
             }
         }
+        let open: HashSet<u64> = self.state.windows.iter().map(|w| w.id).collect();
+        self.tab_icon_seen.retain(|id| open.contains(id));
+        // lúc bar vừa mở, danh sách app đầu tiên còn đang đọc: xong nó tự tìm lại biểu tượng
+        if retry && !self.app_icon_names.is_empty() {
+            self.reload_apps();
+        }
+    }
+
+    /// Đọc lại danh sách app ở luồng nền (xong thì `apps_loaded`), nhiều nhất 10 giây một lần.
+    fn reload_apps(&mut self) {
+        let now = Instant::now();
+        if self.apps_reload_at.is_some_and(|t| now.duration_since(t) < Duration::from_secs(10)) {
+            return;
+        }
+        self.apps_reload_at = Some(now);
+        let tx = self.apps_tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(app_files::load_all());
+        });
+    }
+
+    /// Bỏ biểu tượng tab đã đọc, cả danh sách thư mục của các theme (thư mục biểu tượng mới tạo cũng có):
+    /// lần vẽ sau tìm lại theo tên biểu tượng mới nhất.
+    fn reset_tab_icons(&mut self) {
+        self.tab_icons.clear();
+        self.tab_icon_misses.clear();
+        self.tab_icon_finder = None;
     }
 
     /// Compositor báo tỉ lệ lẻ mới cho thanh bar: vẽ lại mọi bề mặt (các bảng dùng chung tỉ lệ này).
@@ -242,7 +279,7 @@ impl Bar {
     pub(super) fn apps_loaded(&mut self, all: &[App]) {
         self.app_names = apps::name_map(all);
         self.app_icon_names = apps::icon_map(all);
-        self.tab_icons.clear();
+        self.reset_tab_icons();
         self.draw();
     }
 
@@ -254,6 +291,9 @@ impl Bar {
         self.close_panel();
         self.apps = app_files::load_all();
         self.app_names = apps::name_map(&self.apps);
+        // biểu tượng tab cũng theo danh sách mới (trước chỉ đổi tên): app vừa cài hiện đúng hình
+        self.app_icon_names = apps::icon_map(&self.apps);
+        self.reset_tab_icons();
         self.app_counts = app_files::load_counts();
         self.menu = Launcher::default();
         self.menu.refresh(&self.apps, &self.app_counts);

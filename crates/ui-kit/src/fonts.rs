@@ -10,6 +10,9 @@
 //! RobotoMono Nerd Font Propo (xem [`textrender::IconFonts`]).
 //!
 //! Cỡ chữ vẫn theo thiết kế của từng giao diện, chỉ họ font và độ đậm theo KDE.
+//!
+//! Cách render chữ là [`Settings::from_env`]: như terminal của Zed (điểm con RGB), đổi được bằng
+//! biến `TRE_TEXT_AA` (`rgb`, `bgr`, `gray`, `classic`).
 
 use platform::qt_font;
 use textrender::{Font, IconFonts, Renderer, Settings};
@@ -53,7 +56,7 @@ pub struct Pair {
 /// trong KDE); chưa chọn thì Google Sans ở hai độ đậm đó; không có thì RobotoMono Nerd Font Propo
 /// Regular và file `nerd_second` (không có file đó thì Regular); không có nữa thì font dự phòng cho cả hai.
 pub fn load_pair(weights: (f32, f32), nerd_second: &str) -> Option<Pair> {
-    let s = Settings::RECOMMENDED;
+    let s = Settings::from_env();
     if let Some(kde) = KdeFont::find() {
         return Some(Pair { first: kde.renderer(weights.0, s), second: kde.renderer(weights.1, s), source: Source::Kde });
     }
@@ -73,7 +76,7 @@ pub fn load_pair(weights: (f32, f32), nerd_second: &str) -> Option<Pair> {
 /// Một kiểu chữ: font chung của KDE (hoặc Google Sans) ở độ đậm `weight`, không có thì file đầu
 /// tiên tìm thấy trong `files`.
 pub fn load_single(weight: f32, files: &[&str]) -> Option<Renderer> {
-    let s = Settings::RECOMMENDED;
+    let s = Settings::from_env();
     if let Some(kde) = KdeFont::find() {
         return Some(kde.renderer(weight, s));
     }

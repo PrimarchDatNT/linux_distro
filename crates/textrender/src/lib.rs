@@ -5,7 +5,13 @@
 //! 1. **Ghép chữ** bằng HarfRust (bản Rust của HarfBuzz): chọn glyph, đặt dấu tiếng Việt đúng chỗ.
 //! 2. **Dựng nét** bằng Skrifa, có hoặc không có hinting (nắn nét theo lưới điểm ảnh).
 //! 3. **Tô điểm ảnh** bằng zeno: khử răng cưa xám, hoặc theo điểm con LCD (R, G, B riêng).
-//! 4. **Trộn màu** vào nền: trộn thẳng trên giá trị sRGB, hoặc trộn tuyến tính (đúng vật lý).
+//! 4. **Trộn màu** vào nền: trộn thẳng trên giá trị sRGB, trộn tuyến tính (đúng vật lý), hoặc kiểu
+//!    DirectWrite (trộn trên sRGB với độ phủ đã chỉnh theo gamma và màu chữ).
+//!
+//! Kiểu mặc định ([`Settings::RECOMMENDED`]) làm giống terminal của Zed trên Linux, theo mã nguồn
+//! Zed 1.31 (`gpui_wgpu`: `cosmic_text_system.rs`, `shaders.wgsl`, `shaders_subpixel.wgsl`): Zed
+//! cũng ghép nét bằng Skrifa (qua swash) và tô bằng zeno, nên dùng đúng các tham số đó cho ra
+//! cùng điểm ảnh. Xem [`Settings::ZED_LCD`].
 //!
 //! Hai cách dùng:
 //!
@@ -23,7 +29,7 @@ use std::path::Path;
 
 use harfrust::{Buffer, ShapeOptions, ShaperFont};
 use skrifa::{DrawMemory, GlyphId, HintOptions, PathSink, RasterTarget, ScalerFont};
-use zeno::{Command, Fill, Format, Join, Mask, Point, Stroke, Transform};
+use zeno::{Command, Fill, Format, Join, Mask, Point, Stroke};
 
 /// Một font đã nạp.
 #[derive(Clone)]
@@ -107,17 +113,32 @@ pub enum Hinting {
 pub enum Antialias {
     /// Một độ phủ cho cả điểm ảnh.
     Gray,
-    /// Ba độ phủ cho ba điểm con R, G, B xếp ngang (như ClearType). Chỉ hợp màn thường, không hợp màn Retina.
+    /// Ba độ phủ cho ba điểm con xếp ngang R, G, B từ trái sang (như ClearType, như Zed). Hợp màn
+    /// thường (khoảng 100 điểm ảnh mỗi inch); màn Retina không cần.
     Lcd,
+    /// Như [`Antialias::Lcd`], cho màn có điểm con xếp B, G, R từ trái sang.
+    LcdBgr,
+}
+
+impl Antialias {
+    /// Theo điểm con (ba độ phủ mỗi điểm ảnh).
+    pub fn is_lcd(self) -> bool {
+        !matches!(self, Antialias::Gray)
+    }
 }
 
 /// Cách trộn màu chữ vào nền.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Blend {
     /// Trộn thẳng trên giá trị sRGB. Chữ tối trên nền sáng trông mảnh, chữ sáng trên nền tối trông đậm.
     Srgb,
     /// Trộn trong không gian tuyến tính. Đúng vật lý, độ dày đồng đều giữa nền sáng và nền tối.
     Linear,
+    /// Như Windows Terminal (DirectWrite) và Zed: trộn trên giá trị sRGB, nhưng trước đó chỉnh độ
+    /// phủ theo `gamma` (1.0…2.2) và độ sáng của màu chữ, để nét chữ sáng trên nền tối đầy đặn
+    /// mà không loang; chữ tối được tăng tương phản thêm `enhanced_contrast` (0 là không).
+    /// [`Settings::contrast`] không dùng với cách trộn này.
+    DirectWrite { gamma: f32, enhanced_contrast: f32 },
 }
 
 /// Toàn bộ thiết lập render.
@@ -130,15 +151,49 @@ pub struct Settings {
     /// Làm đậm nét, tính bằng điểm ảnh mỗi bên (giống "stem darkening" của macOS). 0 là tắt.
     pub darken: f32,
     pub blend: Blend,
-    /// Nắn độ phủ trước khi trộn: 1.0 giữ nguyên, lớn hơn 1 làm nét đậm hơn.
+    /// Nắn độ phủ trước khi trộn: 1.0 giữ nguyên, lớn hơn 1 làm nét đậm hơn. Chỉ dùng với
+    /// [`Blend::Srgb`] và [`Blend::Linear`].
     pub contrast: f32,
 }
 
+/// Biến môi trường chọn cách khử răng cưa cho chữ giao diện (xem [`Settings::from_env`]).
+pub const AA_ENV: &str = "TRE_TEXT_AA";
+/// Biến môi trường đổi gamma của cách trộn DirectWrite (như `ZED_FONTS_GAMMA` của Zed).
+pub const GAMMA_ENV: &str = "TRE_TEXT_GAMMA";
+/// Biến môi trường đổi độ tăng tương phản của cách trộn DirectWrite (như
+/// `ZED_FONTS_SUBPIXEL_ENHANCED_CONTRAST` / `ZED_FONTS_GRAYSCALE_ENHANCED_CONTRAST` của Zed).
+pub const CONTRAST_ENV: &str = "TRE_TEXT_CONTRAST";
+
 impl Settings {
-    /// Kiểu 5 trong `font-lab`, kiểu mặc định của distro: hinting nhẹ, khử răng cưa xám,
-    /// vị trí lẻ 1/4 px, trộn tuyến tính, làm đậm 0.08 px, tương phản 1.15 (đậm hơn bản đầu
-    /// 0.06 / 1.1 một chút: chữ sáng trên nền tối ở màn 1x trông mảnh).
-    pub const RECOMMENDED: Settings = Settings {
+    /// Như terminal của Zed trên Linux (Zed 1.31):
+    /// - hinting bằng chỉ dẫn trong font, font không có thì bộ hinting tự động, nhắm màn LCD ngang
+    ///   và giữ nguyên khoảng tiến của chữ (Zed: swash `hint(true)`, tức Skrifa
+    ///   `HintingMode::Smooth { lcd_subpixel: Horizontal, preserve_linear_metrics: true }`);
+    /// - điểm con RGB, mỗi kênh là độ phủ của nét dịch 0,3 px (zeno `Format::subpixel_bgra`);
+    /// - vị trí lẻ 1/4 px theo chiều ngang, chiều dọc làm tròn (`SUBPIXEL_VARIANTS_X = 4`);
+    /// - trộn kiểu DirectWrite, gamma 1.8, tăng tương phản 0.5 (mặc định của `ZED_FONTS_GAMMA`,
+    ///   `ZED_FONTS_SUBPIXEL_ENHANCED_CONTRAST`);
+    /// - không làm đậm nét.
+    pub const ZED_LCD: Settings = Settings {
+        hinting: Hinting::Full,
+        antialias: Antialias::Lcd,
+        subpixel_positioning: true,
+        darken: 0.0,
+        blend: Blend::DirectWrite { gamma: 1.8, enhanced_contrast: 0.5 },
+        contrast: 1.0,
+    };
+
+    /// Như Zed khi không vẽ được theo điểm con (cửa sổ trong suốt, GPU thiếu dual-source
+    /// blending): khử răng cưa xám, tăng tương phản 1.0 (`ZED_FONTS_GRAYSCALE_ENHANCED_CONTRAST`).
+    pub const ZED_GRAY: Settings = Settings {
+        antialias: Antialias::Gray,
+        blend: Blend::DirectWrite { gamma: 1.8, enhanced_contrast: 1.0 },
+        ..Self::ZED_LCD
+    };
+
+    /// Kiểu mặc định cũ của distro (tới bản 0.26): hinting nhẹ, khử răng cưa xám, vị trí lẻ
+    /// 1/4 px, trộn tuyến tính, làm đậm 0.08 px, tương phản 1.15.
+    pub const CLASSIC: Settings = Settings {
         hinting: Hinting::Light,
         antialias: Antialias::Gray,
         subpixel_positioning: true,
@@ -146,6 +201,39 @@ impl Settings {
         blend: Blend::Linear,
         contrast: 1.15,
     };
+
+    /// Kiểu mặc định của distro: như terminal của Zed.
+    pub const RECOMMENDED: Settings = Self::ZED_LCD;
+
+    /// Thiết lập cho chữ giao diện: [`Settings::RECOMMENDED`], đổi được bằng biến môi trường:
+    /// - `TRE_TEXT_AA`: `rgb` (mặc định), `bgr` (màn có điểm con xếp B, G, R), `gray` (khử răng
+    ///   cưa xám như Zed), `classic` (kiểu cũ, [`Settings::CLASSIC`]). Compositor tự đặt `bgr`
+    ///   hoặc `gray` theo màn hình nếu biến chưa có (xem `domain::text_aa` của compositor);
+    /// - `TRE_TEXT_GAMMA` (1.0…2.2, mặc định 1.8) và `TRE_TEXT_CONTRAST` (từ 0, mặc định 0.5 với
+    ///   điểm con, 1.0 với xám) chỉnh cách trộn DirectWrite.
+    pub fn from_env() -> Settings {
+        let var = |name| std::env::var(name).ok();
+        Self::parse(var(AA_ENV).as_deref(), var(GAMMA_ENV).as_deref(), var(CONTRAST_ENV).as_deref())
+    }
+
+    /// Phần đọc giá trị của [`Settings::from_env`]. Giá trị không hiểu thì bỏ qua.
+    pub fn parse(aa: Option<&str>, gamma: Option<&str>, contrast: Option<&str>) -> Settings {
+        let mut s = match aa.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("gray" | "grey" | "grayscale") => Self::ZED_GRAY,
+            Some("bgr") => Settings { antialias: Antialias::LcdBgr, ..Self::ZED_LCD },
+            Some("classic") => Self::CLASSIC,
+            _ => Self::ZED_LCD,
+        };
+        if let Blend::DirectWrite { gamma: g, enhanced_contrast: k } = &mut s.blend {
+            if let Some(v) = gamma.and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite()) {
+                *g = v.clamp(1.0, 2.2);
+            }
+            if let Some(v) = contrast.and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite()) {
+                *k = v.max(0.0);
+            }
+        }
+        s
+    }
 }
 
 impl Default for Settings {
@@ -510,16 +598,19 @@ impl Renderer {
 }
 
 fn make_scaler(font: &Font, size: f32, s: &Settings) -> ScalerFont {
-    let lcd = s.antialias == Antialias::Lcd;
     match s.hinting {
         Hinting::None => ScalerFont::unhinted(font.model.clone(), Some(size)),
         Hinting::Light => {
             ScalerFont::hinted(font.model.clone(), size, HintOptions::auto().with_target(RasterTarget::Light))
         }
+        // Với điểm con và vị trí lẻ, đây đúng là cách Zed nắn nét. Vị trí lẻ thì chữ đặt theo khoảng
+        // tiến chưa nắn, nên hinting cũng không được kéo rộng glyph (preserve_linear_metrics).
         Hinting::Full => ScalerFont::hinted(
             font.model.clone(),
             size,
-            HintOptions::auto_fallback().with_target(if lcd { RasterTarget::Lcd } else { RasterTarget::Normal }),
+            HintOptions::auto_fallback()
+                .with_target(if s.antialias.is_lcd() { RasterTarget::Lcd } else { RasterTarget::Normal })
+                .with_preserve_linear_metrics(s.subpixel_positioning),
         ),
     }
 }
@@ -662,6 +753,10 @@ impl Canvas {
     }
 
     fn composite(&mut self, left: i32, top: i32, mask: &GlyphMask, color: Rgb, s: &Settings) {
+        if let Blend::DirectWrite { gamma, enhanced_contrast } = s.blend {
+            self.composite_directwrite(left, top, mask, &AlphaFix::new(color, gamma, enhanced_contrast));
+            return;
+        }
         let fg_lin = color.map(to_linear);
         for my in 0..mask.height as i32 {
             let y = top + my;
@@ -687,11 +782,113 @@ impl Canvas {
                             let b = to_linear(bg);
                             from_linear(b + (fg_lin[c] - b) * a)
                         }
+                        Blend::DirectWrite { .. } => unreachable!("trộn ở composite_directwrite"),
                     };
                 }
             }
         }
     }
+
+    /// Trộn kiểu DirectWrite, làm đúng như shader của Zed (`fs_subpixel_sprite`, `fs_mono_sprite`)
+    /// cộng phép trộn của GPU trên khung hình 8 bit không phải sRGB: độ phủ được tăng tương phản
+    /// (chỉ với chữ tối), chỉnh theo gamma và độ sáng màu chữ, rồi trộn thẳng trên giá trị sRGB:
+    /// `nền + (chữ − nền) × độ phủ`, mỗi kênh một độ phủ nếu tô theo điểm con.
+    fn composite_directwrite(&mut self, left: i32, top: i32, mask: &GlyphMask, fix: &AlphaFix) {
+        let fg = fix.fg;
+        for my in 0..mask.height as i32 {
+            let y = top + my;
+            if y < 0 || y >= self.height as i32 {
+                continue;
+            }
+            for mx in 0..mask.width as i32 {
+                let x = left + mx;
+                if x < 0 || x >= self.width as i32 {
+                    continue;
+                }
+                let cov = mask.coverage(mx as u32, my as u32);
+                if cov == [0.0; 3] {
+                    continue;
+                }
+                let a = if mask.rgb { fix.subpixel(cov) } else { [fix.gray(cov[0]); 3] };
+                let i = (y as usize * self.width as usize + x as usize) * 3;
+                for c in 0..3 {
+                    let bg = self.pixels[i + c] as f32 / 255.0;
+                    self.pixels[i + c] = ((fg[c] * a[c] + bg * (1.0 - a[c])) * 255.0).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// Chỉnh độ phủ trước khi trộn trên sRGB, như DirectWrite. Chép từ Windows Terminal
+/// (`src/renderer/atlas/dwrite.hlsl` và `dwrite.cpp`, Copyright (c) Microsoft Corporation, giấy phép
+/// MIT), qua Zed (`shaders.wgsl`, `get_gamma_correction_ratios`).
+struct AlphaFix {
+    /// Hệ số chỉnh theo gamma (4 số của bảng dưới, đã chuẩn hoá).
+    g: [f32; 4],
+    /// Màu chữ, giá trị sRGB 0..1.
+    fg: [f32; 3],
+    /// Độ sáng cảm nhận của màu chữ (hệ số Rec. 601).
+    brightness: f32,
+    /// Độ tăng tương phản thật: đủ với chữ tối, giảm dần về 0 khi chữ sáng dần.
+    contrast: f32,
+}
+
+impl AlphaFix {
+    fn new(color: Rgb, gamma: f32, enhanced_contrast: f32) -> Self {
+        let fg = color.map(|c| c as f32 / 255.0);
+        let brightness = fg[0] * 0.30 + fg[1] * 0.59 + fg[2] * 0.11;
+        // light_on_dark_contrast của Windows Terminal: chữ sáng (độ sáng ≥ 0.75) không tăng.
+        let contrast = enhanced_contrast * (4.0 * (0.75 - brightness)).clamp(0.0, 1.0);
+        Self { g: gamma_ratios(gamma), fg, brightness, contrast }
+    }
+
+    fn enhance(&self, a: f32) -> f32 {
+        let k = self.contrast;
+        a * (k + 1.0) / (a * k + 1.0)
+    }
+
+    fn correct(&self, a: f32, brightness: f32) -> f32 {
+        let g = self.g;
+        let adjust = g[0] * brightness + g[1];
+        let correction = adjust * a + (g[2] * brightness + g[3]);
+        (a + a * (1.0 - a) * correction).clamp(0.0, 1.0)
+    }
+
+    /// Khử răng cưa xám: một độ phủ, chỉnh theo độ sáng chung của màu chữ.
+    fn gray(&self, a: f32) -> f32 {
+        self.correct(self.enhance(a), self.brightness)
+    }
+
+    /// Theo điểm con: mỗi kênh chỉnh theo độ sáng của chính kênh đó trong màu chữ.
+    fn subpixel(&self, a: [f32; 3]) -> [f32; 3] {
+        [0, 1, 2].map(|c| self.correct(self.enhance(a[c]), self.fg[c]))
+    }
+}
+
+/// Bốn hệ số chỉnh độ phủ ứng với `gamma` (1.0…2.2, làm tròn tới 0.1), từ bảng
+/// `GAMMA_INCORRECT_TARGET_RATIOS` của Windows Terminal (giấy phép MIT, xem [`AlphaFix`]).
+fn gamma_ratios(gamma: f32) -> [f32; 4] {
+    const TABLE: [[f32; 4]; 13] = [
+        [0.0000 / 4.0, 0.0000 / 4.0, 0.0000 / 4.0, 0.0000 / 4.0], // gamma = 1.0
+        [0.0166 / 4.0, -0.0807 / 4.0, 0.2227 / 4.0, -0.0751 / 4.0], // gamma = 1.1
+        [0.0350 / 4.0, -0.1760 / 4.0, 0.4325 / 4.0, -0.1370 / 4.0], // gamma = 1.2
+        [0.0543 / 4.0, -0.2821 / 4.0, 0.6302 / 4.0, -0.1876 / 4.0], // gamma = 1.3
+        [0.0739 / 4.0, -0.3963 / 4.0, 0.8167 / 4.0, -0.2287 / 4.0], // gamma = 1.4
+        [0.0933 / 4.0, -0.5161 / 4.0, 0.9926 / 4.0, -0.2616 / 4.0], // gamma = 1.5
+        [0.1121 / 4.0, -0.6395 / 4.0, 1.1588 / 4.0, -0.2877 / 4.0], // gamma = 1.6
+        [0.1300 / 4.0, -0.7649 / 4.0, 1.3159 / 4.0, -0.3080 / 4.0], // gamma = 1.7
+        [0.1469 / 4.0, -0.8911 / 4.0, 1.4644 / 4.0, -0.3234 / 4.0], // gamma = 1.8
+        [0.1627 / 4.0, -1.0170 / 4.0, 1.6051 / 4.0, -0.3347 / 4.0], // gamma = 1.9
+        [0.1773 / 4.0, -1.1420 / 4.0, 1.7385 / 4.0, -0.3426 / 4.0], // gamma = 2.0
+        [0.1908 / 4.0, -1.2652 / 4.0, 1.8650 / 4.0, -0.3476 / 4.0], // gamma = 2.1
+        [0.2031 / 4.0, -1.3864 / 4.0, 1.9851 / 4.0, -0.3501 / 4.0], // gamma = 2.2
+    ];
+    const NORM13: f32 = ((0x10000 as f64) / (255.0 * 255.0) * 4.0) as f32;
+    const NORM24: f32 = ((0x100 as f64) / 255.0 * 4.0) as f32;
+    let index = ((gamma.clamp(1.0, 2.2) * 10.0).round() as usize).clamp(10, 22) - 10;
+    let r = TABLE[index];
+    [r[0] * NORM13, r[1] * NORM24, r[2] * NORM13, r[3] * NORM24]
 }
 
 // ---------------------------------------------------------------------------
@@ -786,8 +983,11 @@ impl GlyphMask {
     }
 }
 
-/// Bộ lọc LCD mặc định của FreeType: trải độ phủ sang điểm con bên cạnh để bớt viền màu.
-const LCD_FILTER: [u32; 5] = [0x08, 0x4D, 0x56, 0x4D, 0x08];
+/// Độ dịch của nét cho ba kênh R, G, B khi tô theo điểm con, như Zed (zeno
+/// `Format::subpixel_bgra()`). zeno dịch nét theo từng số rồi tính độ phủ của cả điểm ảnh: nét dịch
+/// sang phải 0,3 px thì điểm ảnh "nhìn" phần bên trái của nó, chỗ điểm con đỏ nằm. (`Format::Subpixel`
+/// của zeno dùng [-0.3, 0, 0.3], tức đảo đỏ với xanh; Zed ghi chú lỗi này của swash và tự đổi lại.)
+const SUBPIXEL_SHIFTS: [f32; 3] = [0.3, 0.0, -0.3];
 
 fn rasterize(cmds: &[Command], darken: f32, aa: Antialias) -> Option<GlyphMask> {
     let pts = cmds.iter().flat_map(|c| match *c {
@@ -807,21 +1007,21 @@ fn rasterize(cmds: &[Command], darken: f32, aa: Antialias) -> Option<GlyphMask> 
         return None; // glyph rỗng, ví dụ dấu cách
     }
     let pad = darken.ceil() as i32 + 2;
-    let left = x0.floor() as i32 - pad;
+    // Theo điểm con thì ảnh rộng đúng bằng khung nét làm tròn ra điểm ảnh, như zeno tự tính khi
+    // swash tô cho Zed: phần kênh đỏ/xanh dịch 0,3 px ra ngoài khung bị cắt, nên mép nét trùng lưới
+    // điểm ảnh (sau hinting) không có viền màu, chữ sắc hơn. Khử răng cưa xám thì lề không đổi gì.
+    let pad_x = if aa.is_lcd() { darken.ceil() as i32 } else { pad };
+    let left = x0.floor() as i32 - pad_x;
     let top = y0.floor() as i32 - pad;
-    let width = (x1.ceil() as i32 + pad - left) as u32;
+    let width = (x1.ceil() as i32 + pad_x - left) as u32;
     let height = (y1.ceil() as i32 + pad - top) as u32;
     let local: Vec<Command> = cmds.iter().map(|c| translate(*c, -left as f32, -top as f32)).collect();
 
-    let sx = if aa == Antialias::Lcd { 3 } else { 1 };
-    let raster_w = width * sx;
+    let format = if aa.is_lcd() { Format::CustomSubpixel(SUBPIXEL_SHIFTS) } else { Format::Alpha };
     let render = |stroke: Option<f32>| {
-        let mut buf = vec![0u8; (raster_w * height) as usize];
+        let mut buf = vec![0u8; format.buffer_size(width, height)];
         let mut mask = Mask::new(&local);
-        mask.size(raster_w, height).format(Format::Alpha);
-        if sx != 1 {
-            mask.transform(Some(Transform::scale(sx as f32, 1.0)));
-        }
+        mask.size(width, height).format(format);
         match stroke {
             Some(w) => {
                 let mut st = Stroke::new(w);
@@ -835,30 +1035,20 @@ fn rasterize(cmds: &[Command], darken: f32, aa: Antialias) -> Option<GlyphMask> 
         mask.render_into(&mut buf, None);
         buf
     };
-    let mut alpha = render(None);
+    let mut cover = render(None);
     if darken > 0.0 {
         // Làm đậm: tô thêm viền rộng 2×darken quanh nét (mỗi bên darken), lấy độ phủ lớn hơn.
         let outline = render(Some(darken * 2.0));
-        alpha.iter_mut().zip(outline).for_each(|(a, b)| *a = (*a).max(b));
+        cover.iter_mut().zip(outline).for_each(|(a, b)| *a = (*a).max(b));
     }
 
-    if aa == Antialias::Gray {
-        return Some(GlyphMask { left, top, width, height, rgb: false, data: alpha });
+    if !aa.is_lcd() {
+        return Some(GlyphMask { left, top, width, height, rgb: false, data: cover });
     }
-    let mut data = vec![0u8; (width * height * 3) as usize];
-    for y in 0..height as usize {
-        let row = &alpha[y * raster_w as usize..(y + 1) * raster_w as usize];
-        for (sub, out) in data[y * width as usize * 3..(y + 1) * width as usize * 3].iter_mut().enumerate() {
-            let mut acc = 0u32;
-            for (k, w) in LCD_FILTER.iter().enumerate() {
-                let j = sub as isize + k as isize - 2;
-                if j >= 0 && (j as usize) < row.len() {
-                    acc += row[j as usize] as u32 * w;
-                }
-            }
-            *out = (acc / 256).min(255) as u8;
-        }
-    }
+    // zeno ghi 4 byte mỗi điểm ảnh: độ phủ ở phần trái, giữa, phải của điểm ảnh, và một byte bỏ
+    // trống. Màn RGB thì đó là kênh R, G, B; màn BGR thì đỏ nằm bên phải.
+    let bgr = aa == Antialias::LcdBgr;
+    let data = cover.chunks_exact(4).flat_map(|p| if bgr { [p[2], p[1], p[0]] } else { [p[0], p[1], p[2]] }).collect();
     Some(GlyphMask { left, top, width, height, rgb: true, data })
 }
 
@@ -978,11 +1168,6 @@ mod tests {
     }
 
     #[test]
-    fn lcd_filter_keeps_total_coverage() {
-        assert_eq!(LCD_FILTER.iter().sum::<u32>(), 256);
-    }
-
-    #[test]
     fn square_on_pixel_grid_is_fully_covered() {
         let m = rasterize(&square(10.0, 10.0, 4.0), 0.0, Antialias::Gray).unwrap();
         let (cx, cy) = ((10 - m.left) as u32, (10 - m.top) as u32);
@@ -999,21 +1184,79 @@ mod tests {
     }
 
     #[test]
-    fn lcd_spreads_coverage_to_neighbours() {
-        let m = rasterize(&square(10.0, 10.0, 4.0), 0.0, Antialias::Lcd).unwrap();
-        let (cx, cy) = ((10 - m.left) as u32, (10 - m.top) as u32);
-        let outside = m.coverage(cx - 1, cy + 1);
-        assert!(outside[2] > 0.0 && outside[2] < 0.5, "{outside:?}");
+    fn lcd_lights_the_subpixels_next_to_an_edge() {
+        // Ô vuông x = 10.5…14.5. Mỗi kênh là độ phủ của ô dịch 0,3 px: điểm ảnh 10 (mép trái của ô
+        // nằm giữa nó) sáng điểm con xanh bên phải nhiều nhất, điểm ảnh 14 sáng điểm con đỏ bên trái.
+        let near = |c: [f32; 3], want: [f32; 3]| c.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.02);
+        let m = rasterize(&square(10.5, 10.0, 4.0), 0.0, Antialias::Lcd).unwrap();
+        let at = |m: &GlyphMask, x: i32| m.coverage((x - m.left) as u32, (11 - m.top) as u32);
+        assert!(near(at(&m, 10), [0.2, 0.5, 0.8]), "{:?}", at(&m, 10));
+        assert!(near(at(&m, 12), [1.0, 1.0, 1.0]));
+        assert!(near(at(&m, 14), [0.8, 0.5, 0.2]), "{:?}", at(&m, 14));
+        // Màn BGR thì đỏ với xanh đổi chỗ.
+        let bgr = rasterize(&square(10.5, 10.0, 4.0), 0.0, Antialias::LcdBgr).unwrap();
+        assert!(near(at(&bgr, 10), [0.8, 0.5, 0.2]));
+        // Mép trùng lưới điểm ảnh: như Zed, ảnh chỉ rộng bằng khung nét nên không có viền màu ra ngoài.
+        let aligned = rasterize(&square(10.0, 10.0, 4.0), 0.0, Antialias::Lcd).unwrap();
+        assert_eq!((aligned.left, aligned.width), (10, 4));
+        assert!(near(at(&aligned, 10), [0.7, 1.0, 1.0]) && near(at(&aligned, 13), [1.0, 1.0, 0.7]));
     }
 
     #[test]
     fn linear_blend_of_half_coverage() {
         let mut c = Canvas::new(1, 1, [0, 0, 0]);
         let mask = GlyphMask { left: 0, top: 0, width: 1, height: 1, rgb: false, data: vec![128] };
-        let s = Settings { contrast: 1.0, ..Settings::RECOMMENDED };
+        let s = Settings { contrast: 1.0, ..Settings::CLASSIC };
         c.composite(0, 0, &mask, [255, 255, 255], &s);
         // 50% ánh sáng tuyến tính ≈ 188 trong sRGB, sáng hơn hẳn 128 của cách trộn sRGB.
         assert!((186..=189).contains(&c.pixels[0]), "{}", c.pixels[0]);
+    }
+
+    #[test]
+    fn gamma_ratios_match_zed() {
+        // Zed: get_gamma_correction_ratios(1.8), giá trị mặc định của ZED_FONTS_GAMMA.
+        let g = gamma_ratios(1.8);
+        let want = [0.148054, -0.894595, 1.475908, -0.324668];
+        assert!(g.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-5), "{g:?}");
+        assert_eq!(gamma_ratios(1.0), [0.0; 4], "gamma 1.0 không chỉnh gì");
+        assert_eq!(gamma_ratios(9.0), gamma_ratios(2.2));
+    }
+
+    #[test]
+    fn directwrite_blend_of_half_coverage() {
+        let blend = |fg: Rgb, bg: Rgb, rgb: bool, settings: Settings| {
+            let mut c = Canvas::new(1, 1, bg);
+            let data = if rgb { vec![128; 3] } else { vec![128] };
+            let mask = GlyphMask { left: 0, top: 0, width: 1, height: 1, rgb, data };
+            c.composite(0, 0, &mask, fg, &settings);
+            [c.pixels[0], c.pixels[1], c.pixels[2]]
+        };
+        // Chữ trắng trên nền đen: độ phủ 0.502 thành 0.696 (không tăng tương phản vì chữ sáng),
+        // giữa trộn sRGB thẳng (128) và trộn tuyến tính (188).
+        let white = blend([255; 3], [0; 3], true, Settings::ZED_LCD);
+        assert!(white.iter().all(|&v| (177..=178).contains(&v)), "{white:?}");
+        assert_eq!(blend([255; 3], [0; 3], false, Settings::ZED_GRAY), white, "xám: cùng phép chỉnh");
+        // Chữ đen trên nền trắng: tăng tương phản 0.5 (0.502 → 0.602), rồi chỉnh gamma (→ 0.395).
+        let black = blend([0; 3], [255; 3], true, Settings::ZED_LCD);
+        assert!(black.iter().all(|&v| (153..=155).contains(&v)), "{black:?}");
+        // Độ phủ 0 giữ nguyên nền, độ phủ đầy là đúng màu chữ.
+        let mut c = Canvas::new(2, 1, [40, 40, 40]);
+        let mask = GlyphMask { left: 0, top: 0, width: 2, height: 1, rgb: true, data: vec![0, 0, 0, 255, 255, 255] };
+        c.composite(0, 0, &mask, [200, 220, 90], &Settings::ZED_LCD);
+        assert_eq!(c.pixels, [40, 40, 40, 200, 220, 90]);
+    }
+
+    #[test]
+    fn settings_from_environment_values() {
+        assert_eq!(Settings::parse(None, None, None), Settings::RECOMMENDED);
+        assert_eq!(Settings::RECOMMENDED, Settings::ZED_LCD);
+        assert_eq!(Settings::parse(Some("gray"), None, None), Settings::ZED_GRAY);
+        assert_eq!(Settings::parse(Some(" BGR "), None, None).antialias, Antialias::LcdBgr);
+        assert_eq!(Settings::parse(Some("classic"), Some("2.0"), None), Settings::CLASSIC, "gamma chỉ cho DirectWrite");
+        assert_eq!(Settings::parse(Some("lạ"), None, None), Settings::ZED_LCD);
+        let tuned = Settings::parse(None, Some("3"), Some("0.8"));
+        assert_eq!(tuned.blend, Blend::DirectWrite { gamma: 2.2, enhanced_contrast: 0.8 });
+        assert_eq!(Settings::parse(None, Some("x"), Some("-1")).blend, Blend::DirectWrite { gamma: 1.8, enhanced_contrast: 0.0 });
     }
 
     #[test]

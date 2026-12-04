@@ -284,9 +284,15 @@ impl Tabs {
 pub struct TileTree {
     root: Option<Node>,
     focus: Option<NodeId>,
+    /// Các ô vừa được chọn, gần đây nhất ở cuối (tối đa [`RECENT`]): mũi tên có nhiều ô sát cạnh
+    /// như nhau thì về ô vừa ở (bấm Lên rồi Xuống là về đúng chỗ cũ).
+    recent: Vec<NodeId>,
     next_id: NodeId,
     pub params: Params,
 }
+
+/// Số ô nhớ trong [`TileTree::recent`].
+const RECENT: usize = 32;
 
 impl Default for TileTree {
     fn default() -> Self {
@@ -304,7 +310,7 @@ enum MasterShape {
 
 impl TileTree {
     pub fn new(params: Params) -> Self {
-        Self { root: None, focus: None, next_id: 1, params }
+        Self { root: None, focus: None, recent: Vec::new(), next_id: 1, params }
     }
 
     pub fn root(&self) -> Option<&Node> {
@@ -349,7 +355,7 @@ impl TileTree {
 
     pub fn focus_leaf(&mut self, id: NodeId) -> bool {
         if self.find_leaf(id).is_some() {
-            self.focus = Some(id);
+            self.set_focus(id);
             true
         } else {
             false
@@ -364,7 +370,7 @@ impl TileTree {
         if let Some(l) = self.find_leaf_mut(lid) {
             l.active = win;
         }
-        self.focus = Some(lid);
+        self.set_focus(lid);
         true
     }
 
@@ -405,6 +411,7 @@ impl TileTree {
         let Some((pid, idx)) = self.parent_of(lid) else {
             self.root = None;
             self.focus = None;
+            self.recent.clear();
             return true;
         };
         let (neighbor, collapse) = {
@@ -417,8 +424,9 @@ impl TileTree {
         if collapse {
             self.collapse(pid);
         }
+        self.recent.retain(|&r| r != lid);
         if self.focus == Some(lid) {
-            self.focus = Some(neighbor);
+            self.set_focus(neighbor);
         }
         true
     }
@@ -477,40 +485,29 @@ impl TileTree {
         }
     }
 
-    /// Chuyển sang ô gần nhất theo hướng `dir`. Trả về `false` nếu không có ô nào ở hướng đó.
+    /// Chuyển sang ô kế bên theo hướng `dir` (xem [`next_tile`]). Trả về `false` nếu không có ô nào
+    /// ở hướng đó.
     pub fn focus_dir(&mut self, dir: Direction, area: Rect) -> bool {
         let Some(cur) = self.focused().map(|l| l.id) else {
             return false;
         };
         let lay = self.layout(area);
-        let Some(a) = lay.rect(cur) else {
-            return false;
-        };
-        let (ax, ay) = a.center();
-        let (dx, dy) = match dir {
-            Direction::Left => (-1.0, 0.0),
-            Direction::Right => (1.0, 0.0),
-            Direction::Up => (0.0, -1.0),
-            Direction::Down => (0.0, 1.0),
-        };
-        let best = lay
-            .tiles
-            .iter()
-            .filter(|t| t.leaf != cur)
-            .filter_map(|t| {
-                let (bx, by) = t.rect.center();
-                let (vx, vy) = (bx - ax, by - ay);
-                let along = vx * dx + vy * dy;
-                let across = if dx != 0.0 { vy } else { vx };
-                (along > 1.0).then_some((t.leaf, along + across.abs() * 2.0))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        match best {
-            Some((id, _)) => {
-                self.focus = Some(id);
+        match next_tile(&lay.tiles, cur, dir, &self.recent) {
+            Some(id) => {
+                self.set_focus(id);
                 true
             }
             None => false,
+        }
+    }
+
+    /// Chọn ô `id`, nhớ vào [`TileTree::recent`].
+    fn set_focus(&mut self, id: NodeId) {
+        self.focus = Some(id);
+        self.recent.retain(|&r| r != id);
+        self.recent.push(id);
+        if self.recent.len() > RECENT {
+            self.recent.remove(0);
         }
     }
 
@@ -520,7 +517,7 @@ impl TileTree {
         if self.root.is_none() {
             let id = self.alloc();
             self.root = Some(Node::Leaf(Leaf { id, wins: vec![win], active: win, weight: 1.0 }));
-            self.focus = Some(id);
+            self.set_focus(id);
             return Placement::First;
         }
         let lay = self.layout(area);
@@ -599,7 +596,7 @@ impl TileTree {
                     let id = self.alloc();
                     let c = self.find_split_mut(cid).expect("cột phụ");
                     c.children.push(Node::Leaf(Leaf { id, wins: vec![win], active: win, weight: avg }));
-                    self.focus = Some(id);
+                    self.set_focus(id);
                     Placement::Split { beside, dir: Dir::Col, fallback: false }
                 } else {
                     self.add_tab(last, win);
@@ -640,7 +637,7 @@ impl TileTree {
                 Node::Split(Split { id: sid, dir, weight, children: vec![old, Node::Leaf(leaf)] })
             });
         }
-        self.focus = Some(id);
+        self.set_focus(id);
         id
     }
 
@@ -649,7 +646,7 @@ impl TileTree {
             l.wins.push(win);
             l.active = win;
         }
-        self.focus = Some(leaf);
+        self.set_focus(leaf);
     }
 
     /// Nhóm `pid` chỉ còn một con: bỏ nhóm, đưa con lên thay chỗ.
@@ -728,6 +725,71 @@ impl TileTree {
             p.children[idx] = f(old);
         }
     }
+}
+
+/// Ô kế bên ô `cur` theo hướng `dir`, như i3/sway: chỉ xét ô nằm hẳn về phía đó và có cạnh chung
+/// với ô đang chọn (chồng lên nhau theo chiều vuông góc), lấy ô có cạnh gần nhất. Nhiều ô sát cạnh
+/// như nhau thì lấy ô vừa chọn gần đây nhất (`recent`, gần đây nhất ở cuối), rồi ô nằm trên đường
+/// giữa của ô đang chọn, rồi ô có cạnh chung dài nhất.
+///
+/// Trước đây chọn theo khoảng cách giữa hai tâm, phạt nặng độ lệch tâm: ô rộng vắt qua hai cột
+/// (ô bên cạnh nở ra sau khi đóng cửa sổ ở giữa) thua ô xa hơn nhưng thẳng tâm, nên không bao giờ
+/// tới được bằng mũi tên.
+pub fn next_tile(tiles: &[Tile], cur: NodeId, dir: Direction, recent: &[NodeId]) -> Option<NodeId> {
+    /// Sai số làm tròn (pixel logic).
+    const EPS: f32 = 0.5;
+    let a = tiles.iter().find(|t| t.leaf == cur)?.rect;
+    // Khoảng (đầu, cuối) theo chiều vuông góc với hướng đi.
+    let across = |r: Rect| match dir {
+        Direction::Left | Direction::Right => (r.y, r.y + r.h),
+        Direction::Up | Direction::Down => (r.x, r.x + r.w),
+    };
+    // Khoảng trống từ cạnh ô đang chọn tới cạnh gần của ô `r` theo hướng đi (âm: không nằm hẳn về phía đó).
+    let gap = |r: Rect| match dir {
+        Direction::Right => r.x - (a.x + a.w),
+        Direction::Left => a.x - (r.x + r.w),
+        Direction::Down => r.y - (a.y + a.h),
+        Direction::Up => a.y - (r.y + r.h),
+    };
+    let (lo, hi) = across(a);
+    let mid = (lo + hi) / 2.0;
+    struct Cand {
+        leaf: NodeId,
+        gap: f32,
+        overlap: f32,
+        on_mid: bool,
+        off_mid: f32,
+        recency: Option<usize>,
+    }
+    let cands: Vec<Cand> = tiles
+        .iter()
+        .filter(|t| t.leaf != cur)
+        .filter_map(|t| {
+            let (tlo, thi) = across(t.rect);
+            let overlap = thi.min(hi) - tlo.max(lo);
+            let g = gap(t.rect);
+            (g >= -EPS && overlap > EPS).then(|| Cand {
+                leaf: t.leaf,
+                gap: g,
+                overlap,
+                on_mid: tlo <= mid && mid <= thi,
+                off_mid: ((tlo + thi) / 2.0 - mid).abs(),
+                recency: recent.iter().rposition(|&r| r == t.leaf),
+            })
+        })
+        .collect();
+    let nearest = cands.iter().map(|c| c.gap).fold(f32::INFINITY, f32::min);
+    cands
+        .into_iter()
+        .filter(|c| c.gap <= nearest + EPS)
+        .max_by(|x, y| {
+            x.recency
+                .cmp(&y.recency)
+                .then(x.on_mid.cmp(&y.on_mid))
+                .then(x.overlap.total_cmp(&y.overlap))
+                .then(y.off_mid.total_cmp(&x.off_mid))
+        })
+        .map(|c| c.leaf)
 }
 
 fn pref_dirs(r: Rect) -> [Dir; 2] {
@@ -1038,6 +1100,96 @@ mod tests {
         assert!(t.focus_dir(Direction::Left, LAPTOP));
         assert_eq!(t.focused_window(), Some(1));
         assert!(!t.focus_dir(Direction::Left, LAPTOP));
+    }
+
+    /// Màn 2560×1440 ở tỉ lệ 133% (1920×1080 logic), trừ thanh bar và lề.
+    const QHD_133: Rect = Rect::new(6.0, 40.0, 1908.0, 1034.0);
+
+    /// Từ ô `start`, các ô đi tới được bằng mũi tên.
+    fn reachable(t: &TileTree, area: Rect, start: NodeId) -> Vec<NodeId> {
+        let mut seen = vec![start];
+        let mut todo = vec![start];
+        while let Some(id) = todo.pop() {
+            for d in [Direction::Left, Direction::Right, Direction::Up, Direction::Down] {
+                let mut c = t.clone();
+                c.focus_leaf(id);
+                if c.focus_dir(d, area) {
+                    let to = c.focused().unwrap().id;
+                    if !seen.contains(&to) {
+                        seen.push(to);
+                        todo.push(to);
+                    }
+                }
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn arrows_reach_a_wide_tile_left_by_a_closed_window() {
+        // Mở 5 cửa sổ, đóng cửa sổ đầu, mở thêm 3: ô của cửa sổ 4 nằm vắt qua hai cột, dưới nó là
+        // 5 và 100, trên nó là 101 và 102. Trước đây mũi tên nhảy vọt qua nó (chọn ô thẳng tâm).
+        let mut t = TileTree::default();
+        for w in 1..=5 {
+            t.insert(w, Policy::Smart, QHD_133);
+        }
+        t.remove(1);
+        for w in 100..103 {
+            t.insert(w, Policy::Smart, QHD_133);
+        }
+        t.focus_window(5);
+        assert!(t.focus_dir(Direction::Up, QHD_133));
+        assert_eq!(t.focused_window(), Some(4), "lên: ô sát trên, không nhảy qua");
+        t.focus_window(101);
+        assert!(t.focus_dir(Direction::Down, QHD_133));
+        assert_eq!(t.focused_window(), Some(4));
+        for leaf in t.leaves() {
+            assert_eq!(reachable(&t, QHD_133, leaf.id).len(), t.leaves().len(), "từ ô {} tới được mọi ô", leaf.id);
+        }
+    }
+
+    #[test]
+    fn arrows_go_back_where_they_came_from() {
+        // Ô 4 rộng, dưới nó hai ô 5 và 100: từ 100 lên rồi xuống thì về 100 (không về 5).
+        let mut t = TileTree::default();
+        for w in 1..=5 {
+            t.insert(w, Policy::Smart, QHD_133);
+        }
+        t.remove(1);
+        for w in 100..103 {
+            t.insert(w, Policy::Smart, QHD_133);
+        }
+        for start in [5, 100] {
+            t.focus_window(start);
+            assert!(t.focus_dir(Direction::Up, QHD_133));
+            assert_eq!(t.focused_window(), Some(4));
+            assert!(t.focus_dir(Direction::Down, QHD_133));
+            assert_eq!(t.focused_window(), Some(start));
+        }
+    }
+
+    #[test]
+    fn arrows_reach_every_tile_after_closing_any_window() {
+        for area in [LAPTOP, WIDE, QHD_133] {
+            for n in 2..=8 {
+                for close in 1..=n {
+                    for more in 0..=4 {
+                        let mut t = TileTree::default();
+                        for w in 1..=n {
+                            t.insert(w, Policy::Smart, area);
+                        }
+                        t.remove(close);
+                        for w in 100..100 + more {
+                            t.insert(w, Policy::Smart, area);
+                        }
+                        let all = t.leaves().len();
+                        for leaf in t.leaves() {
+                            assert_eq!(reachable(&t, area, leaf.id).len(), all, "mở {n}, đóng {close}, mở thêm {more}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
