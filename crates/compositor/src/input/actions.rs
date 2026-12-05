@@ -104,7 +104,7 @@ impl Comp {
                 return;
             }
             Action::Wake => {
-                self.set_screens_power(true);
+                self.wake_screens("bấm phím");
                 return;
             }
             Action::Scale(step) => {

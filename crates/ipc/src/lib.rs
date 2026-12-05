@@ -159,7 +159,8 @@ pub enum Command {
     Terminal,
     /// Khoá màn hình.
     Lock,
-    /// Khoá màn hình rồi tắt màn hình; bấm phím hay chạm chuột thì sáng lại, hiện màn khoá.
+    /// Khoá màn hình rồi tắt màn hình; bấm phím hay chạm chuột thì sáng lại, hiện màn khoá. Lệnh duy
+    /// nhất chạy cả khi đang khoá.
     ScreenOff,
     /// Thoát phiên (đăng xuất).
     Quit,

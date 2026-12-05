@@ -6,7 +6,7 @@
 //! Bấm phím, rê hay bấm chuột, chạm bàn di, gập mở máy thì màn hình sáng lại, hiện màn khoá. Phím
 //! bấm để đánh thức không gửi cho màn khoá (không gõ nhầm vào ô mật khẩu); riêng phím âm lượng và
 //! phím trình phát nhạc chạy như thường mà không bật màn hình, để nghe nhạc lúc tắt màn hình vẫn chỉnh
-//! được.
+//! được. Chuột, bàn di chỉ đánh thức sau [`POINTER_GRACE`] kể từ lúc tắt.
 
 use std::time::{Duration, Instant};
 
@@ -19,11 +19,16 @@ use crate::state::Comp;
 /// khoá…), để lần khoá sau không bất ngờ tắt màn hình.
 const LOCK_WAIT: Duration = Duration::from_secs(10);
 
+/// Chuột, bàn di không đánh thức trong chừng này sau khi tắt màn hình: bấm nút trên thanh bar bằng
+/// bàn di thì lúc nhấc ngón tay bàn di còn báo chuyển động, đủ làm màn hình vừa tắt sáng lại ngay
+/// (đã gặp trên lapHP). Phím bấm, gập mở máy thì đánh thức ngay.
+const POINTER_GRACE: Duration = Duration::from_secs(2);
+
 impl Comp {
     /// Khoá rồi tắt màn hình (xem đầu module).
     pub fn screen_off(&mut self) {
         if self.lock.locked() {
-            self.set_screens_power(false);
+            self.turn_screens_off();
             return;
         }
         self.screen_off_requested = Some(Instant::now());
@@ -35,18 +40,28 @@ impl Comp {
     /// Khoá vừa xong: đang xin tắt màn hình thì tắt.
     pub(crate) fn screen_off_after_lock(&mut self) {
         if self.screen_off_requested.take().is_some_and(|t| t.elapsed() < LOCK_WAIT) {
-            self.set_screens_power(false);
+            self.turn_screens_off();
         }
     }
 
-    /// Tắt (`false`) hay bật lại mọi màn hình.
-    pub(crate) fn set_screens_power(&mut self, on: bool) {
-        if self.screens_off != on {
+    fn turn_screens_off(&mut self) {
+        if self.screens_off {
             return;
         }
-        self.screens_off = !on;
-        eprintln!("{}", if on { "Bật lại màn hình." } else { "Tắt màn hình." });
-        self.backend.set_screens_power(on);
+        self.screens_off = true;
+        self.screens_off_at = Instant::now();
+        eprintln!("Tắt màn hình.");
+        self.backend.set_screens_power(false);
+    }
+
+    /// Bật lại mọi màn hình; `why`: thao tác nào làm sáng lại (ghi log).
+    pub(crate) fn wake_screens(&mut self, why: &str) {
+        if !self.screens_off {
+            return;
+        }
+        self.screens_off = false;
+        eprintln!("Bật lại màn hình ({why}, sau {:.1} giây).", self.screens_off_at.elapsed().as_secs_f32());
+        self.backend.set_screens_power(true);
     }
 
     /// Màn hình đang tắt mà có thao tác chuột, bàn di, gập mở máy: bật lại. Sự kiện vẫn đi tiếp như
@@ -55,22 +70,27 @@ impl Comp {
         if !self.screens_off {
             return;
         }
-        let wakes = match event {
-            InputEvent::PointerMotion { .. }
-            | InputEvent::PointerMotionAbsolute { .. }
-            | InputEvent::PointerAxis { .. }
-            | InputEvent::TouchDown { .. }
-            | InputEvent::GestureSwipeBegin { .. }
-            | InputEvent::GesturePinchBegin { .. }
-            | InputEvent::GestureHoldBegin { .. }
-            | InputEvent::SwitchToggle { .. } => true,
-            InputEvent::PointerButton { event } => event.state() == ButtonState::Pressed,
-            _ => false,
+        let why = match event {
+            InputEvent::PointerMotion { .. } | InputEvent::PointerMotionAbsolute { .. } => "rê chuột",
+            InputEvent::PointerAxis { .. } => "cuộn",
+            InputEvent::PointerButton { event } if event.state() == ButtonState::Pressed => "bấm chuột",
+            InputEvent::TouchDown { .. } => "chạm màn hình",
+            InputEvent::GestureSwipeBegin { .. } | InputEvent::GesturePinchBegin { .. } | InputEvent::GestureHoldBegin { .. } => {
+                "vuốt bàn di"
+            }
+            InputEvent::SwitchToggle { .. } => "gập mở máy",
+            _ => return,
         };
-        if wakes {
-            self.set_screens_power(true);
+        let pointer = !matches!(event, InputEvent::SwitchToggle { .. });
+        if !pointer_ignored(pointer, self.screens_off_at.elapsed()) {
+            self.wake_screens(why);
         }
     }
+}
+
+/// Thao tác chuột, bàn di (`pointer`) chưa được đánh thức: màn hình mới tắt `since_off`.
+fn pointer_ignored(pointer: bool, since_off: Duration) -> bool {
+    pointer && since_off < POINTER_GRACE
 }
 
 /// Phím vừa bấm (compositor hiểu là `action`) lúc màn hình tắt có bật lại màn hình không: mọi phím,
@@ -95,5 +115,12 @@ mod tests {
         assert!(key_wakes(media(ipc::MediaKey::BrightnessUp)));
         assert!(key_wakes(None), "phím thường (gõ mật khẩu)");
         assert!(key_wakes(Some(Action::ScreenOff)));
+    }
+
+    #[test]
+    fn touchpad_settling_after_the_click_does_not_wake() {
+        assert!(pointer_ignored(true, Duration::from_millis(300)), "nhấc ngón tay khỏi bàn di sau cú bấm");
+        assert!(!pointer_ignored(true, Duration::from_secs(3)));
+        assert!(!pointer_ignored(false, Duration::ZERO), "gập mở máy thì bật ngay");
     }
 }

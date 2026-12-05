@@ -221,8 +221,9 @@ impl Comp {
     }
 
     fn run_command(&mut self, cmd: Command) {
-        // Đang khoá thì không làm gì theo lệnh từ bên ngoài (bar cũng không hiện lúc này).
-        if self.lock.active() {
+        // Đang khoá thì không làm gì theo lệnh từ bên ngoài (bar cũng không hiện lúc này), trừ tắt màn
+        // hình: không lộ gì, và script tắt màn hình chạy được cả khi màn khoá đang hiện.
+        if self.lock.active() && cmd != Command::ScreenOff {
             return;
         }
         match cmd {

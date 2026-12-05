@@ -534,10 +534,11 @@ Lúc khoá, compositor không vẽ gì của app và không gửi phím chuột 
 thì màn hình vẫn che, bấm một phím bất kỳ để mở lại nó.
 
 **Tắt màn hình.** Nút màn hình gạch chéo trong hàng nút nguồn (bảng điều khiển), `Super+Shift+L`, hoặc
-lệnh IPC `{"cmd":"screen_off"}`: khoá màn hình, khoá xong thì tắt hẳn màn hình kể cả đèn nền (DPMS
+lệnh IPC `{"cmd":"screen_off"}` (chạy cả khi đang khoá): khoá màn hình, khoá xong thì tắt hẳn màn hình kể cả đèn nền (DPMS
 off), máy vẫn chạy (`state/screen_power.rs`). Bấm phím, rê hay bấm chuột, chạm bàn di, gập mở máy thì
-sáng lại ở màn khoá; phím bấm để đánh thức không gõ vào ô mật khẩu. Phím âm lượng và phím trình phát
-nhạc vẫn chạy mà không bật màn hình, để nghe nhạc lúc tắt màn hình.
+sáng lại ở màn khoá; phím bấm để đánh thức không gõ vào ô mật khẩu. Chuột, bàn di chỉ làm sáng lại
+sau 2 giây kể từ lúc tắt: bấm nút bằng bàn di thì lúc nhấc ngón tay nó còn báo chuyển động. Phím âm
+lượng và phím trình phát nhạc vẫn chạy mà không bật màn hình, để nghe nhạc lúc tắt màn hình.
 
 Hạn chế hiện tại: chỉ dùng GPU chính; màn hình thứ hai đặt bên phải nhưng desktop chỉ nằm trên màn
 hình đầu; chưa tự khoá trước khi máy ngủ (gập máy); chưa có chia sẻ màn hình. Khay: chưa hiện chú

@@ -181,6 +181,8 @@ pub struct Comp {
     pub xwayland: Option<crate::services::xwayland::Xwayland>,
     /// Màn hình đang tắt (`state::screen_power`): không vẽ gì, thao tác bất kỳ thì bật lại.
     pub screens_off: bool,
+    /// Lần tắt màn hình gần nhất.
+    pub screens_off_at: std::time::Instant,
     /// Lúc xin tắt màn hình, đang chờ khoá xong (`state::screen_power`).
     pub screen_off_requested: Option<std::time::Instant>,
     /// App tự khởi động đang chờ thanh bar vẽ khung đầu tiên (xem `run_pending_autostart`); nhận
@@ -298,6 +300,7 @@ impl Comp {
             xwayland_pid: None,
             xwayland: None,
             screens_off: false,
+            screens_off_at: std::time::Instant::now(),
             screen_off_requested: None,
             pending_autostart: None,
             screen_subpixels: None,
