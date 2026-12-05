@@ -30,6 +30,7 @@ use crate::state::Comp;
 
 impl Comp {
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
+        self.wake_on_input(&event);
         self.note_activity();
         // Con trỏ di chuyển, nút trên thanh tiêu đề sáng lên, phím tắt đổi desktop…: vẽ lại.
         self.queue_redraw();
@@ -73,7 +74,13 @@ impl Comp {
                         }
                         let latin = handle.raw_latin_sym_or_raw_current_sym().map(|s| s.raw());
                         let combo = KeyCombo { sym, latin, shift: mods.shift, ctrl: mods.ctrl, alt: mods.alt, held };
-                        match classify(&combo, locked) {
+                        let action = classify(&combo, locked);
+                        // Màn hình đang tắt: phím vừa bấm chỉ bật lại màn hình (trừ phím âm lượng, phím
+                        // nhạc), không gửi cho màn khoá.
+                        if state.screens_off && crate::state::screen_power::key_wakes(action) {
+                            return FilterResult::Intercept(Action::Wake);
+                        }
+                        match action {
                             Some(a) => FilterResult::Intercept(a),
                             None => FilterResult::Forward,
                         }

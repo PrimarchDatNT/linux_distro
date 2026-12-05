@@ -87,6 +87,11 @@ impl Lock {
         !matches!(self.phase, Phase::Unlocked)
     }
 
+    /// Đã khoá xong: mọi màn hình đã hiện màn khoá, chương trình khoá đã được báo.
+    pub fn locked(&self) -> bool {
+        matches!(self.phase, Phase::Locked)
+    }
+
     /// Chương trình giữ khoá còn chạy.
     pub fn owner_alive(&self) -> bool {
         self.owner.as_ref().is_some_and(|o| o.is_alive())
@@ -219,11 +224,12 @@ impl Comp {
         }
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         self.lock.unconfirmed.retain(|o| outputs.contains(o));
-        if self.lock.unconfirmed.is_empty() {
-            if let Phase::Locking(locker) = std::mem::replace(&mut self.lock.phase, Phase::Locked) {
-                locker.lock();
-                eprintln!("Đã khoá màn hình.");
-            }
+        if self.lock.unconfirmed.is_empty()
+            && let Phase::Locking(locker) = std::mem::replace(&mut self.lock.phase, Phase::Locked)
+        {
+            locker.lock();
+            eprintln!("Đã khoá màn hình.");
+            self.screen_off_after_lock();
         }
     }
 

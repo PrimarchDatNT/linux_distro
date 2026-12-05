@@ -134,6 +134,23 @@ impl Backend for Udev {
         }
     }
 
+    /// Tắt: mọi màn hình tắt CRTC (DPMS off). Bật: đặt lại màu Night Light, vẽ lại; khung đầu tiên
+    /// bật CRTC lên.
+    fn set_screens_power(&mut self, on: bool) {
+        if !self.session.is_active() {
+            return; // đang ở TTY khác: quay về thì vẽ lại cả (ActivateSession)
+        }
+        if on {
+            let crtcs: Vec<crtc::Handle> = self.screens.keys().copied().collect();
+            for crtc in crtcs {
+                self.reapply_gamma(crtc);
+            }
+            self.mark_all_dirty();
+        } else {
+            self.power_off_screens();
+        }
+    }
+
     fn output_modes(&self, output: &Output) -> Vec<ModeInfo> {
         self.screens.values().find(|s| &s.output == output).map_or_else(Vec::new, |s| s.modes.iter().map(connectors::mode_info).collect())
     }
@@ -330,6 +347,8 @@ pub fn init_udev(event_loop: &mut EventLoop<'static, LoopData>, data: &mut LoopD
                 }
                 // Phiên khác (KDE…) có thể đã đổi bảng gamma: đặt lại màu Night Light của phiên này.
                 data.state.night_reapply();
+                // Màn hình tắt rồi sang TTY khác: quay về thì sáng như thường.
+                data.state.screens_off = false;
                 data.state.queue_redraw();
             }
         })

@@ -99,6 +99,14 @@ impl Comp {
                 self.spawn_locker();
                 return;
             }
+            Action::ScreenOff => {
+                self.screen_off();
+                return;
+            }
+            Action::Wake => {
+                self.set_screens_power(true);
+                return;
+            }
             Action::Scale(step) => {
                 self.change_scale(step); // tự xếp lại mọi thứ
                 return;

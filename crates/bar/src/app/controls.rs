@@ -351,6 +351,7 @@ impl Bar {
         self.ui.confirm = None;
         match p {
             Power::Lock => self.link.send(ipc::Command::Lock),
+            Power::ScreenOff => self.link.send(ipc::Command::ScreenOff),
             Power::Logout => self.link.send(ipc::Command::Quit),
             Power::Suspend => self.backend.send(Action::Suspend),
             Power::Reboot => self.backend.send(Action::Reboot),

@@ -106,6 +106,8 @@ pub enum ClipView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Power {
     Lock,
+    /// Khoá rồi tắt màn hình (bấm phím, chạm chuột thì sáng lại).
+    ScreenOff,
     Logout,
     Suspend,
     Reboot,
@@ -113,11 +115,12 @@ pub enum Power {
 }
 
 impl Power {
-    pub(super) const ALL: [Power; 5] = [Power::Lock, Power::Logout, Power::Suspend, Power::Reboot, Power::PowerOff];
+    pub(super) const ALL: [Power; 6] = [Power::Lock, Power::ScreenOff, Power::Logout, Power::Suspend, Power::Reboot, Power::PowerOff];
 
     pub(super) fn icon(self) -> &'static str {
         match self {
             Power::Lock => I_LOCK,
+            Power::ScreenOff => lucide::MONITOR_OFF,
             Power::Logout => lucide::LOG_OUT,
             Power::Suspend => lucide::MOON,
             Power::Reboot => lucide::ROTATE_CW,

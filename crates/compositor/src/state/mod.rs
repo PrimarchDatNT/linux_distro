@@ -12,6 +12,7 @@ pub mod launch;
 pub mod lock;
 pub mod night;
 pub mod outputs;
+pub mod screen_power;
 pub mod surface;
 
 use std::collections::HashMap;
@@ -178,6 +179,10 @@ pub struct Comp {
     pub xwayland_pid: Option<u32>,
     /// Socket X11 chờ app X11 đầu tiên rồi mới mở xwayland-satellite (`services::xwayland`).
     pub xwayland: Option<crate::services::xwayland::Xwayland>,
+    /// Màn hình đang tắt (`state::screen_power`): không vẽ gì, thao tác bất kỳ thì bật lại.
+    pub screens_off: bool,
+    /// Lúc xin tắt màn hình, đang chờ khoá xong (`state::screen_power`).
+    pub screen_off_requested: Option<std::time::Instant>,
     /// App tự khởi động đang chờ thanh bar vẽ khung đầu tiên (xem `run_pending_autostart`); nhận
     /// thiết lập chữ của phiên để chép sang gsettings, và Xwayland có mở theo nhu cầu không.
     pub pending_autostart: Option<Autostart>,
@@ -292,6 +297,8 @@ impl Comp {
             clients_gone: Arc::new(AtomicBool::new(false)),
             xwayland_pid: None,
             xwayland: None,
+            screens_off: false,
+            screen_off_requested: None,
             pending_autostart: None,
             screen_subpixels: None,
             text_settings: None,

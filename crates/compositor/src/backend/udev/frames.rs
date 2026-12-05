@@ -207,6 +207,22 @@ impl Udev {
         }
     }
 
+    /// Tắt mọi màn hình (`Backend::set_screens_power`): tắt CRTC (DPMS off; Smithay bỏ khung đang
+    /// chờ), huỷ lần vẽ đã hẹn, quên cảnh đang hiện để lúc bật lại vẽ khung mới.
+    pub(super) fn power_off_screens(&mut self) {
+        for screen in self.screens.values_mut() {
+            if let Some(token) = screen.scheduled.take() {
+                self.loop_handle.remove(token);
+            }
+            if let Err(e) = screen.drm.with_compositor(|c| c.clear()) {
+                eprintln!("Không tắt được màn hình {}: {e}", screen.output.name());
+            }
+            screen.frame_pending = false;
+            screen.lock_frame_pending = false;
+            screen.forget_shown();
+        }
+    }
+
     /// Hẹn vẽ màn hình `crtc` sau `after` (thay lần hẹn cũ nếu có). Tới giờ mà không còn gì đổi thì
     /// không vẽ.
     pub(super) fn schedule_render(&mut self, crtc: crtc::Handle, after: Duration) {
@@ -278,6 +294,10 @@ pub(super) fn frame_finish(state: &mut Comp, crtc: crtc::Handle, metadata: Optio
 /// hiện (hoặc lỗi) thì chờ một chu kỳ làm mới rồi mới vẽ tiếp, để app vẽ liên tục mà không đổi
 /// gì trên màn hình (cửa sổ bị che…) không kéo compositor chạy vòng vẽ không nghỉ.
 pub(super) fn render_screen(state: &mut Comp, crtc: crtc::Handle) {
+    // Màn hình đang tắt: bật lại thì `set_screens_power` vẽ lại cả.
+    if state.screens_off {
+        return;
+    }
     let Some(udev) = udev_of(&mut state.backend) else { return };
     // Đang chờ vblank (frame_finish sẽ hẹn lần vẽ sau), không có gì đổi, hoặc đang ở TTY khác
     // (quay về thì queue_redraw vẽ lại cả).

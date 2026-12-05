@@ -27,6 +27,10 @@ pub enum Action {
     TogglePolicy,
     /// Khoá màn hình.
     Lock,
+    /// Khoá rồi tắt màn hình (`state::screen_power`).
+    ScreenOff,
+    /// Màn hình đang tắt: phím vừa bấm chỉ bật lại màn hình, không gửi cho màn khoá.
+    Wake,
     /// Đổi tỉ lệ của màn hình đang có con trỏ.
     Scale(ScaleStep),
     Quit,
@@ -55,6 +59,7 @@ pub enum Action {
 /// | `R` | Chia đều các ô |
 /// | `P` | Đổi kiểu chia: thông minh / cột chính + phụ |
 /// | `L` | Khoá màn hình |
+/// | `Shift+L` | Khoá rồi tắt màn hình (bấm phím, chạm chuột thì sáng lại); chạy cả lúc đang khoá |
 /// | `Ctrl+=` `Ctrl+-` `Ctrl+0` | Phóng to / thu nhỏ / về tỉ lệ mặc định (màn hình có con trỏ) |
 /// | `Shift+E` | Thoát compositor |
 /// | `Shift+S` | Chụp một vùng màn hình (Spectacle) |
@@ -93,6 +98,7 @@ fn binding(sym: Option<u32>, shift: bool, ctrl: bool) -> Option<Action> {
         keysyms::KEY_m => Action::Move,
         keysyms::KEY_r => Action::Equalize,
         keysyms::KEY_p => Action::TogglePolicy,
+        keysyms::KEY_l if shift => Action::ScreenOff,
         keysyms::KEY_l => Action::Lock,
         keysyms::KEY_e if shift => Action::Quit,
         keysyms::KEY_s if shift => Action::Screenshot(&["-r"]),
@@ -123,7 +129,7 @@ pub struct KeyCombo {
 }
 
 /// Việc compositor làm với một lần bấm phím `k` (không có: phím gửi cho app). `locked`: màn hình
-/// đang khoá, chỉ phím âm lượng / độ sáng và chuyển TTY còn chạy.
+/// đang khoá, chỉ phím âm lượng / độ sáng, chuyển TTY và tắt màn hình còn chạy.
 pub fn classify(k: &KeyCombo, locked: bool) -> Option<Action> {
     let (sym, latin, held) = (k.sym, k.latin, k.held);
     // Ctrl+Alt+F1…F12 cho ra các keysym XF86Switch_VT_1…12.
@@ -134,9 +140,10 @@ pub fn classify(k: &KeyCombo, locked: bool) -> Option<Action> {
     if let Some(key) = media_key(sym) {
         return Some(Action::Media(ipc::KeyPress { key, fine: k.shift }));
     }
-    // Đang khoá: mọi phím khác chỉ đến chương trình khoá, phím tắt không chạy.
+    // Đang khoá: mọi phím khác chỉ đến chương trình khoá, phím tắt không chạy; trừ tắt màn hình
+    // (đang nhìn màn khoá cũng tắt được).
     if locked {
-        return None;
+        return (held && k.shift && !k.ctrl && latin == Some(keysyms::KEY_l)).then_some(Action::ScreenOff);
     }
     // Lối thoát khẩn cấp, dùng được kể cả khi phím chính bị cấu hình sai.
     if k.ctrl && k.alt && sym == keysyms::KEY_BackSpace {
@@ -210,5 +217,16 @@ mod tests {
         assert_eq!(classify(&key(keysyms::KEY_XF86Switch_VT_2), true), Some(Action::VtSwitch(2)));
         let vol = classify(&KeyCombo { shift: true, ..key(keysyms::KEY_XF86AudioRaiseVolume) }, true);
         assert_eq!(vol, Some(Action::Media(ipc::KeyPress { key: ipc::MediaKey::VolumeUp, fine: true })));
+    }
+
+    #[test]
+    fn screen_off_also_from_the_lock_screen() {
+        let super_l = KeyCombo { held: true, ..key(keysyms::KEY_l) };
+        let super_shift_l = KeyCombo { shift: true, ..super_l };
+        assert_eq!(classify(&super_l, false), Some(Action::Lock));
+        assert_eq!(classify(&super_shift_l, false), Some(Action::ScreenOff));
+        assert_eq!(classify(&super_shift_l, true), Some(Action::ScreenOff), "đang khoá vẫn tắt được màn hình");
+        assert_eq!(classify(&super_l, true), None, "Super+L lúc khoá là của màn khoá");
+        assert_eq!(classify(&KeyCombo { shift: true, ..key(keysyms::KEY_l) }, true), None, "chữ L hoa gõ vào ô mật khẩu");
     }
 }

@@ -41,6 +41,7 @@ pub const FAST_FORWARD: &str = "\u{e0bd}";
 
 // Nguồn.
 pub const LOCK: &str = "\u{e10b}";
+pub const MONITOR_OFF: &str = "\u{e1dc}";
 pub const LOG_OUT: &str = "\u{e10e}";
 pub const MOON: &str = "\u{e11e}";
 pub const ROTATE_CW: &str = "\u{e149}";
@@ -83,10 +84,10 @@ pub const ACTIVITY: &str = "\u{e038}";
 pub const PALETTE: &str = "\u{e1dd}";
 
 /// Mọi biểu tượng ở trên (để kiểm tra font có đủ).
-pub const ALL: [&str; 61] = [
+pub const ALL: [&str; 62] = [
     WIFI, WIFI_HIGH, WIFI_LOW, WIFI_ZERO, WIFI_OFF, BLUETOOTH, VOLUME_2, VOLUME_1, VOLUME, VOLUME_X, MIC,
     MIC_OFF, MUSIC, SUN, MOON_STAR, MONITOR, PLUS, BATTERY_FULL, BATTERY_MEDIUM, BATTERY_LOW, BATTERY, ZAP, PLAY, PAUSE,
-    SQUARE, SKIP_BACK, SKIP_FORWARD, REWIND, FAST_FORWARD, LOCK, LOG_OUT, MOON, ROTATE_CW, POWER, USER,
+    SQUARE, SKIP_BACK, SKIP_FORWARD, REWIND, FAST_FORWARD, LOCK, MONITOR_OFF, LOG_OUT, MOON, ROTATE_CW, POWER, USER,
     APP_WINDOW, COLUMNS_2, COPY, MINUS, X, HEADPHONES, KEYBOARD, MOUSE, GAMEPAD_2, SMARTPHONE, LAPTOP,
     SEARCH, CLIPBOARD, CHECK, CHEVRON_LEFT, CHEVRON_RIGHT, REFRESH_CW, CIRCLE, CIRCLE_DOT, STAR, QR_CODE, PENCIL,
     FILE, SAVE, ACTIVITY, PALETTE,

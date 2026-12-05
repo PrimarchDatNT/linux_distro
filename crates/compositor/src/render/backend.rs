@@ -33,6 +33,9 @@ pub trait Backend: Any {
     /// Night Light: nhân đỏ, xanh lá, xanh dương với các hệ số này (0–1, `[1, 1, 1]` là màu gốc)
     /// trên mọi màn hình, kể cả màn hình cắm sau.
     fn set_whitepoint(&mut self, _rgb: [f64; 3]) {}
+    /// Tắt (`false`) hay bật lại (`true`) mọi màn hình, kể cả đèn nền. Lúc tắt không vẽ gì (xem
+    /// `Comp::screens_off`); bật lại thì vẽ khung mới. Chạy lồng thì bỏ qua.
+    fn set_screens_power(&mut self, _on: bool) {}
     /// Các chế độ hiển thị màn hình `output` nhận, theo thứ tự màn hình báo. Rỗng nếu backend không
     /// đổi được chế độ (chạy lồng: cỡ theo cửa sổ).
     fn output_modes(&self, _output: &Output) -> Vec<ModeInfo> {
