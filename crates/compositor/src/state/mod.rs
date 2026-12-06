@@ -81,6 +81,8 @@ fn accent() -> [f32; 4] {
 }
 /// Vạch chừa ra chừng này ở mỗi đầu khe.
 const LINE_INSET: f32 = 28.0;
+/// Vùng bắt khe để kéo đổi tỉ lệ rộng hơn khe chừng này pixel mỗi bên.
+const DIVIDER_GRIP: f32 = 3.0;
 
 /// Giữ phím bao lâu thì bắt đầu lặp, và lặp bao nhiêu lần mỗi giây (gửi cho app, và dùng cho phím
 /// âm lượng / độ sáng compositor tự lặp).
@@ -324,7 +326,8 @@ impl Comp {
 
 
 
-    /// Khe dưới con trỏ, chỉ có ở Desktop 2. Vùng bắt rộng hơn khe 2 px mỗi bên cho dễ trúng.
+    /// Khe dưới con trỏ, chỉ có ở Desktop 2. Vùng bắt rộng hơn khe [`DIVIDER_GRIP`] px mỗi bên cho dễ
+    /// trúng (các ô nằm sát nhau thì khe rộng 0, vùng bắt đè lên mép hai cửa sổ).
     pub fn divider_at(&self, pos: Point<f64, Logical>) -> Option<DividerRef> {
         // Đang phóng to tạm: các khe đang ẩn dưới cửa sổ, không kéo được.
         if self.desks.desk != Desk::Two || self.desks.zoomed().is_some() {
@@ -336,8 +339,8 @@ impl Comp {
             .iter()
             .find(|d| {
                 let (gx, gy) = match d.dir {
-                    Dir::Row => (2.0, 0.0),
-                    Dir::Col => (0.0, 2.0),
+                    Dir::Row => (DIVIDER_GRIP, 0.0),
+                    Dir::Col => (0.0, DIVIDER_GRIP),
                 };
                 px >= d.rect.x - gx && px < d.rect.x + d.rect.w + gx && py >= d.rect.y - gy && py < d.rect.y + d.rect.h + gy
             })

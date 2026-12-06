@@ -254,18 +254,10 @@ impl Config {
 /// Khe lớn nhất cho phép đặt trong cấu hình.
 pub const MAX_GAP: u32 = 32;
 
-/// Khe giữa các ô (và lề ngoài) ở Desktop 2 cho màn hình rộng `width` pixel logic: màn nhỏ cỡ
-/// laptop thì hẹp cho đỡ phí chỗ (1366 → 4 px), Full HD 6 px, màn lớn hơn 8 px. Cấu hình
-/// `gaps = N` thì dùng N.
-pub fn gap_for(width: i32, configured: Option<u32>) -> i32 {
-    if let Some(g) = configured {
-        return g.min(MAX_GAP) as i32;
-    }
-    match width {
-        ..=1440 => 4,
-        ..=1920 => 6,
-        _ => 8,
-    }
+/// Khe giữa các ô (và lề ngoài) ở Desktop 2: mặc định không có, các ô nằm sát nhau (ô đang chọn
+/// có viền mảnh đè lên mép trong). Cấu hình `gaps = N` thì dùng N.
+pub fn gap_for(configured: Option<u32>) -> i32 {
+    configured.map_or(0, |g| g.min(MAX_GAP) as i32)
 }
 
 /// Đưa tỉ lệ về khoảng cho phép và làm tròn về bội của 1/120 (đơn vị của giao thức
@@ -492,12 +484,9 @@ mod tests {
 
     #[test]
     fn gaps_follow_screen_size() {
-        assert_eq!(gap_for(1366, None), 4, "laptop nhỏ");
-        assert_eq!(gap_for(1280, None), 4);
-        assert_eq!(gap_for(1920, None), 6, "Full HD");
-        assert_eq!(gap_for(2560, None), 8);
-        assert_eq!(gap_for(2560, Some(0)), 0, "cấu hình thắng");
-        assert_eq!(gap_for(1366, Some(99)), MAX_GAP as i32);
+        assert_eq!(gap_for(None), 0, "mặc định các ô sát nhau");
+        assert_eq!(gap_for(Some(6)), 6, "cấu hình thắng");
+        assert_eq!(gap_for(Some(99)), MAX_GAP as i32);
     }
 
     #[test]

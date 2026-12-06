@@ -108,15 +108,15 @@ fn scene_elements(
             continue;
         }
         let origin = loc - window.geometry().loc - out.loc;
+        // Viền ô đang chọn (Desktop 2): đè lên mép trong của cửa sổ, dưới các cửa sổ nổi phía trên.
+        if let Some(ring) = decor.ring_for(window) {
+            elements.extend(ring_elements(ring, out.loc, scale));
+        }
         let els: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
             window.render_elements(renderer, origin.to_physical_precise_round(scale), Scale::from(scale), 1.0);
         elements.extend(els.into_iter().map(OutputElement::Surface));
         if let Some(d) = deco {
             elements.extend(deco_elements(renderer, d, out.loc, scale));
-        }
-        // Viền ô đang chọn (Desktop 2): trong khe quanh cửa sổ, dưới các cửa sổ nổi phía trên.
-        if let Some(ring) = decor.ring_for(window) {
-            elements.extend(ring_elements(ring, out.loc, scale));
         }
     }
 
@@ -133,14 +133,14 @@ pub fn hidden_layer(layer: &LayerSurface, hide_bar: bool) -> bool {
     hide_bar && layer.namespace() == "bar"
 }
 
-/// Viền màu nhấn quanh ô đang chọn ở Desktop 2.
+/// Viền màu nhấn mảnh quanh ô đang chọn ở Desktop 2.
 fn ring_elements(ring: &TileRing, out_loc: Point<i32, Logical>, scale: f64) -> Vec<OutputElement> {
-    ring.lines
+    ring.ids
         .iter()
-        .zip(ring.rects)
-        .map(|(buffer, rect)| {
-            let at = (rect.loc - out_loc).to_physical_precise_round(scale);
-            OutputElement::Solid(SolidColorRenderElement::from_buffer(buffer, at, scale, 1.0, Kind::Unspecified))
+        .zip(ring.edges(out_loc, scale))
+        .filter(|(_, rect)| !rect.is_empty())
+        .map(|(id, rect)| {
+            OutputElement::Solid(SolidColorRenderElement::new(id.clone(), rect, ring.commit, ring.color, Kind::Unspecified))
         })
         .collect()
 }

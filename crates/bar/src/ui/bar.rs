@@ -7,6 +7,7 @@ use textrender::{Canvas, Renderer, Rgb};
 use ui_kit::palette::{accent, CONTROL, DIM, FG, HOVER, LINE, MUTED, on_accent, PAGE, RAISE, RED};
 use ui_kit::{Icon, Painter};
 
+use crate::model::startup::DOTS;
 use crate::model::system::System;
 use crate::model::tray::{Status, TrayItem};
 use crate::ui::glyphs::{I_BT, I_CLIP, I_LOCK, I_WIFI, I_WIFI_OFF, battery_icon, volume_icon, wifi_icon, wifi_partial};
@@ -176,21 +177,15 @@ pub struct Frame<'a> {
     /// không (cửa sổ vừa đổi).
     pub tab_scroll: usize,
     pub reveal_focused: bool,
-    /// Lúc vừa vào phiên: độ sáng từng ô vuông chờ các phần của bar đọc xong (`model::startup`);
-    /// `None` khi đã xong.
-    pub startup: Option<&'a [f32]>,
+    /// Lúc vừa vào phiên: khung của spinner chờ các phần của bar đọc xong (các chấm braille đang
+    /// sáng, `model::startup`); `None` khi đã xong.
+    pub startup: Option<u8>,
 }
 
 /// Cỡ biểu tượng app trên tab cửa sổ (pixel logic).
 pub const TAB_ICON: f32 = 16.0;
 
 
-
-/// Màu giữa `a` (`t` = 0) và `b` (`t` = 1).
-fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
-    let t = t.clamp(0.0, 1.0);
-    std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
-}
 
 /// Chữ nằm giữa theo chiều dọc của thanh bar (đường chân chữ làm tròn theo pixel thật để mọi chữ
 /// trên bar thẳng hàng); trả về bề rộng (pixel logic).
@@ -350,15 +345,19 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         regions.push(Region::span(x, x + slot, Hit::Tray(i)));
         tx_end = x;
     }
-    // Hàng ô vuông chờ các phần của bar đọc xong, lúc vừa vào phiên.
-    if let Some(levels) = f.startup {
-        let (size, gap) = (5.0, 3.0);
-        let x0 = tx_end - 8.0 - (levels.len() as f32 * (size + gap) - gap);
-        let y = (HEIGHT as f32 - 1.0 - size) / 2.0;
-        for (i, level) in levels.iter().enumerate() {
-            p.round_rect(x0 + i as f32 * (size + gap), y, size, size, 1.5, mix(PAGE, accent(), *level));
+    // Spinner chờ các phần của bar đọc xong, lúc vừa vào phiên: chữ braille của spinner `dots` (ora),
+    // vẽ từng chấm (lưới 2×3, toạ độ nguyên để chấm sắc nét).
+    if let Some(bits) = f.startup {
+        let (dot, gap) = (3.0, 2.0);
+        let (w, h) = (2.0 * dot + gap, 3.0 * dot + 2.0 * gap);
+        let x0 = (tx_end - 8.0 - w).round();
+        let y0 = ((HEIGHT as f32 - 1.0 - h) / 2.0).round();
+        let lit = DOTS.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0);
+        for (_, &(col, row)) in lit {
+            let (x, y) = (x0 + col as f32 * (dot + gap), y0 + row as f32 * (dot + gap));
+            p.round_rect(x, y, dot, dot, dot / 2.0, accent());
         }
-        tx_end = x0 - 2.0;
+        tx_end = x0 - 4.0;
     }
     let tabs_end = tx_end - 10.0;
 

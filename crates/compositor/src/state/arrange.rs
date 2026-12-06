@@ -29,8 +29,8 @@ impl Comp {
     /// cho app, ẩn phần còn lại, chuyển bàn phím sang cửa sổ đang chọn, rồi báo cho thanh bar.
     pub fn arrange(&mut self) {
         self.queue_redraw();
-        // Khe giữa các ô theo cỡ màn hình (hoặc cấu hình): đặt trước khi tính bố cục.
-        self.desks.tree.params.gap = crate::domain::config::gap_for(self.output_rect().size.w, self.config.gaps) as f32;
+        // Khe giữa các ô (mặc định không có, hoặc theo cấu hình): đặt trước khi tính bố cục.
+        self.desks.tree.params.gap = crate::domain::config::gap_for(self.config.gaps) as f32;
         let usable = self.usable_rect();
         let visible = self.desks.visible(usable, self.output_rect());
         let shown: HashSet<WinId> = visible.iter().map(|(id, _)| *id).collect();

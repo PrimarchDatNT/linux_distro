@@ -296,7 +296,9 @@ App GTK và app Wayland khác gõ tiếng Việt qua giao thức text-input v3. 
 (KDE có, distro này không), nên cần thêm `--wayland-text-input-version=3`.
 
 **Desktop 2 (tự chia ô).** Cửa sổ mới tự chia ô (luật ở mục "Luật chia ở Desktop 2"); ô đang chọn
-có viền màu nhấn mảnh trong khe giữa các ô (khi có từ hai ô). Sắp lại các ô:
+có viền màu nhấn mảnh 0,3 px (khi có từ hai ô). Các ô nằm sát nhau, không có khe; viền vẽ đè lên mép
+trong của ô, mảnh hơn một pixel thật thì vẽ một pixel nhạt theo đúng phần nó phủ (ở tỉ lệ 1 là một
+pixel đậm 30%). Sắp lại các ô:
 
 - `Super+Shift+mũi tên`: đổi chỗ cửa sổ đang chọn (cả nhóm tab của ô) với ô bên cạnh; các ô giữ
   nguyên cỡ;
@@ -378,10 +380,11 @@ thanh bar hiện sau 12,1 giây, có đọc trước thì 2,0 giây; tre-term m�
 thì 2,6 giây. Đọc trước 1 GB mất khoảng 30 giây. Cách này trước đây có ở systemd-readahead, ureadahead
 (Ubuntu), Windows Prefetch.
 
-**Hàng ô vuông trên thanh bar lúc vừa vào phiên.** Bên trái khay ứng dụng, năm ô vuông nhỏ là năm phần
-thanh bar đọc lúc mở: trạng thái máy (mạng, Bluetooth, âm lượng, pin), khay ứng dụng, danh sách app,
-biểu tượng của menu ứng dụng, lịch sử clipboard. Phần nào xong thì ô đó sáng hẳn, các ô còn chờ có
-vệt sáng chạy qua; xong hết thì hàng ô tắt (quá một phút thì cũng tắt).
+**Spinner trên thanh bar lúc vừa vào phiên.** Bên trái khay ứng dụng, spinner `dots` của các công cụ
+Node (ora, npm: ⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏, vẽ từng chấm nên không cần font có chữ braille) quay trong lúc
+thanh bar còn đọc các phần của nó lúc mở: trạng thái máy (mạng, Bluetooth, âm lượng, pin), khay ứng dụng, danh sách app, biểu
+tượng của menu ứng dụng, lịch sử clipboard. Xong hết thì tắt; đọc xong trong 0,3 giây (đĩa đã nóng) thì
+không hiện; quá một phút cũng tắt.
 
 **Trung tâm điều khiển.** Bấm nhóm biểu tượng trạng thái hoặc đồng hồ ở góc phải thanh bar:
 
@@ -515,8 +518,7 @@ scale.HDMI-A-1 = 1       # riêng một màn hình (tên màn hình có trong se
 lock-after = 10          # khoá sau chừng này phút không dùng; 0 = không tự khoá
 lock-command = swaylock  # dùng chương trình khoá khác thay cho tre-lock
 terminal = foot          # terminal mở bằng Super+Enter / Ctrl+Alt+T (mặc định tre-term, rồi konsole), kèm tham số được
-gaps = 4                 # khe giữa các ô ở Desktop 2 (px); mặc định theo cỡ màn hình: ≤1440 px rộng
-                         # thì 4, Full HD 6, lớn hơn 8
+gaps = 4                 # khe giữa các ô ở Desktop 2 (px); mặc định 0 (các ô sát nhau)
 mode = auto              # chế độ màn hình; "auto" (mặc định) = độ phân giải màn hình đề nghị, tần số
                          # quét cao nhất; "preferred" = đúng chế độ màn hình đề nghị (thường 60 Hz)
 mode.HDMI-A-1 = 2560x1440@75   # riêng một màn hình: độ phân giải, tần số (Hz) gần nhất; bỏ "@…" = cao nhất
@@ -643,12 +645,12 @@ code của niri.
   khít); mép dính; đặt cửa sổ mới vào chỗ ít đè nhất.
 - Báo app biết nó đang được xếp sát cạnh (tiled) để app bỏ bóng đổ, bo góc.
 - Bấm chuột vào cửa sổ để chọn.
-- Kéo khe giữa hai ô ở Desktop 2 để đổi tỉ lệ: con trỏ đổi thành mũi tên co giãn, khe hiện vạch
-  xanh, cửa sổ hai bên co giãn ngay khi kéo (mỗi ô giữ tối thiểu 120 px). Bấm đúp vào khe để chia
+- Kéo khe giữa hai ô ở Desktop 2 để đổi tỉ lệ (vùng bắt rộng 3 px mỗi bên chỗ hai ô giáp nhau):
+  con trỏ đổi thành mũi tên co giãn, khe hiện vạch xanh, cửa sổ hai bên co giãn ngay khi kéo (mỗi ô giữ tối thiểu 120 px). Bấm đúp vào khe để chia
   đều hai ô đó. Đổi cỡ bằng phím (`layout::TileTree::resize_dir`), đổi chỗ hai ô (`swap_dir`), kéo
   cửa sổ sang ô khác (`drop_target` / `apply_drop`, kéo bằng `input::grabs::TileMoveGrab`), phóng to
   tạm một ô (`Desks::zoomed`: app được báo trạng thái maximized), viền quanh ô đang chọn
-  (`render::decorations::TileRing`, vẽ trong khe giữa các ô).
+  (`render::decorations::TileRing`, vẽ đè lên mép trong của ô).
 - Menu của app (chuột phải, menu thả xuống) giữ chuột và bàn phím: bấm ra ngoài thì menu đóng,
   phím mũi tên và Enter đi vào menu.
 - Xin app không tự vẽ thanh tiêu đề và viền (xdg-decoration, chế độ server-side) để các ô gọn.

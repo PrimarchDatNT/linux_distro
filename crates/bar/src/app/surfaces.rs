@@ -94,9 +94,9 @@ impl Bar {
         }
     }
 
-    /// Một phần bar đọc lúc mở đã xong (hàng ô vuông trên bar; bộ hẹn giờ của nó vẽ lại).
+    /// Một phần bar đọc lúc mở đã xong (spinner trên bar; bộ hẹn giờ của nó vẽ lại).
     pub(super) fn startup_done(&mut self, part: Part) {
-        self.startup.mark(part, self.started.elapsed());
+        self.startup.mark(part);
     }
 
     /// Đọc lại danh sách app ở luồng nền (xong thì `apps_loaded`), nhiều nhất 10 giây một lần.
@@ -144,7 +144,7 @@ impl Bar {
         // Nút clipboard tô nền khi trang Clipboard đang mở (`draw_panel` vẽ lại bar khi đổi).
         self.clip_button_open = self.panel.is_some() && self.ui.page == panel::Page::Clipboard;
         let now = self.started.elapsed();
-        let startup = self.startup.visible(now).then(|| self.startup.levels(now));
+        let startup = self.startup.visible(now).then(|| crate::model::startup::Startup::dots(now));
         let frame = Frame {
             state: &self.state,
             clock: &self.clock,
@@ -157,7 +157,7 @@ impl Bar {
             reveal_focused: self.reveal_focused,
             names: &self.app_names,
             tab_icons: &self.tab_icons,
-            startup: startup.as_ref().map(|l| l.as_slice()),
+            startup,
         };
         let (canvas, regions, layout) = bar_ui::draw(&mut self.fonts, &frame, self.width, self.scale);
         self.regions = regions;

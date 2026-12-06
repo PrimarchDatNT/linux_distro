@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Ảnh thanh tiêu đề và viền do compositor vẽ cho cửa sổ tự do (Desktop 3, lớp nổi), khung xem
-//! trước khi kéo chạm mép (Desktop 3) hay kéo sang ô khác (Desktop 2), viền màu nhấn quanh ô đang
-//! chọn ở Desktop 2: giữ trên GPU giữa các khung hình. Chỗ bấm, chỗ rê chuột ở `state::decor`; vẽ
+//! trước khi kéo chạm mép (Desktop 3) hay kéo sang ô khác (Desktop 2), viền màu nhấn mảnh quanh ô
+//! đang chọn ở Desktop 2: giữ trên GPU giữa các khung hình. Chỗ bấm, chỗ rê chuột ở `state::decor`; vẽ
 //! chữ thanh tiêu đề bằng CPU ở `ui::titlebar`.
 
 use std::collections::HashMap;
@@ -9,9 +9,11 @@ use std::collections::HashMap;
 use layout::WinId;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
+use smithay::backend::renderer::element::Id;
 use smithay::backend::renderer::element::solid::SolidColorBuffer;
+use smithay::backend::renderer::utils::CommitCounter;
 use smithay::desktop::Window;
-use smithay::utils::{Rectangle, Transform};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Transform};
 use ui_kit::palette::{self, rgba};
 
 use crate::state::desks::Rectangle32;
@@ -102,14 +104,57 @@ impl SnapPreview {
     }
 }
 
-/// Viền màu nhấn quanh ô đang chọn ở Desktop 2, nằm trong khe giữa các ô (không đè lên app).
-#[derive(Default)]
+/// Viền ô đang chọn ở Desktop 2 dày chừng này pixel logic. Các ô nằm sát nhau (không có khe) nên
+/// viền vẽ đè lên mép trong của ô; mảnh hơn một pixel thật thì vẽ nhạt đi (xem [`hairline`]).
+pub const FOCUS_RING: f64 = 0.3;
+
+/// Viền dày `logical` pixel logic trên màn hình tỉ lệ `scale`: số pixel thật (ít nhất 1) và độ đậm.
+/// Mảnh hơn một pixel thật thì vẽ một pixel nhạt theo đúng phần nó phủ, như khử răng cưa một
+/// đường mảnh (0,3 px ở tỉ lệ 1 = một pixel đậm 30%).
+pub fn hairline(logical: f64, scale: f64) -> (i32, f32) {
+    let px = logical * scale;
+    if px < 1.0 { (1, px.max(0.0) as f32) } else { (px.round() as i32, 1.0) }
+}
+
+/// Viền màu nhấn mảnh quanh ô đang chọn ở Desktop 2, vẽ đè lên mép trong của ô.
 pub struct TileRing {
     /// Cửa sổ của ô đang chọn; `None`: không vẽ.
     pub window: Option<Window>,
-    /// Viền trên, dưới, trái, phải (pixel logic, trên cả màn hình).
-    pub rects: [Rectangle32; 4],
-    pub lines: [SolidColorBuffer; 4],
+    /// Ô của cửa sổ (pixel logic, trên cả màn hình).
+    pub rect: Rectangle32,
+    /// Độ dày (pixel thật) và màu (đã nhân độ đậm) của viền.
+    pub thickness: i32,
+    pub color: [f32; 4],
+    /// Mã của bốn cạnh trên, dưới, trái, phải, và bộ đếm đổi màu (để bộ vẽ biết vùng nào cần vẽ lại).
+    pub ids: [Id; 4],
+    pub commit: CommitCounter,
+}
+
+impl Default for TileRing {
+    fn default() -> Self {
+        Self {
+            window: None,
+            rect: Rectangle::default(),
+            thickness: 0,
+            color: [0.0; 4],
+            ids: std::array::from_fn(|_| Id::new()),
+            commit: CommitCounter::default(),
+        }
+    }
+}
+
+impl TileRing {
+    /// Bốn cạnh trên, dưới, trái, phải của viền, pixel thật tính từ góc màn hình `out_loc`. Mép ô
+    /// làm tròn theo cùng cách với cửa sổ nên viền khớp đúng mép cửa sổ.
+    pub fn edges(&self, out_loc: Point<i32, Logical>, scale: f64) -> [Rectangle<i32, Physical>; 4] {
+        let r = self.rect;
+        let at = |x: i32, y: i32| (Point::<i32, Logical>::from((x, y)) - out_loc).to_physical_precise_round::<f64, i32>(scale);
+        let (a, b) = (at(r.loc.x, r.loc.y), at(r.loc.x + r.size.w, r.loc.y + r.size.h));
+        let (w, h) = (b.x - a.x, b.y - a.y);
+        let t = self.thickness.min(w / 2).min(h / 2).max(0);
+        let line = |x, y, w: i32, h: i32| Rectangle::new((x, y).into(), (w.max(0), h.max(0)).into());
+        [line(a.x, a.y, w, t), line(a.x, b.y - t, w, t), line(a.x, a.y + t, t, h - 2 * t), line(b.x - t, a.y + t, t, h - 2 * t)]
+    }
 }
 
 /// Ảnh thanh tiêu đề và viền của các cửa sổ đang hiện, giữ lại giữa các khung hình (chỉ vẽ lại khi
@@ -136,18 +181,19 @@ impl DecoCache {
         self.ring.window.as_ref().filter(|w| *w == window).map(|_| &self.ring)
     }
 
-    /// Chuẩn bị phần của Desktop 2 cho lần vẽ tới: viền dày `t` quanh ô `rect` của cửa sổ đang chọn
-    /// (`ring`), khung xem trước chỗ thả `drop`.
-    pub fn update_tiles(&mut self, ring: Option<(Window, Rectangle32, i32)>, drop: Option<Rectangle32>) {
+    /// Chuẩn bị phần của Desktop 2 cho lần vẽ tới: viền quanh ô `rect` của cửa sổ đang chọn
+    /// (`ring`) trên màn hình tỉ lệ `scale`, khung xem trước chỗ thả `drop`.
+    pub fn update_tiles(&mut self, ring: Option<(Window, Rectangle32)>, drop: Option<Rectangle32>, scale: f64) {
         self.ring.window = None;
-        if let Some((window, r, t)) = ring {
-            let (x, y, w, h) = (r.loc.x, r.loc.y, r.size.w, r.size.h);
-            let line = |x, y, w, h| Rectangle::new((x, y).into(), (w, h).into());
-            self.ring.rects =
-                [line(x - t, y - t, w + 2 * t, t), line(x - t, y + h, w + 2 * t, t), line(x - t, y, t, h), line(x + w, y, t, h)];
-            for (buffer, rect) in self.ring.lines.iter_mut().zip(self.ring.rects) {
-                buffer.update(rect.size, accent(1.0));
+        if let Some((window, rect)) = ring {
+            let (thickness, alpha) = hairline(FOCUS_RING, scale);
+            let color = accent(alpha);
+            if (thickness, color) != (self.ring.thickness, self.ring.color) {
+                self.ring.commit.increment();
             }
+            self.ring.thickness = thickness;
+            self.ring.color = color;
+            self.ring.rect = rect;
             self.ring.window = Some(window);
         }
         self.drop.set(drop);
@@ -184,5 +230,35 @@ impl DecoCache {
                 buffer.update(rect.size, color);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hairline_thinner_than_a_pixel_is_one_faint_pixel() {
+        assert_eq!(hairline(0.3, 1.0), (1, 0.3));
+        let (t, a) = hairline(0.3, 2.0);
+        assert_eq!(t, 1);
+        assert!((a - 0.6).abs() < 1e-6);
+        assert_eq!(hairline(0.3, 4.0), (1, 1.0));
+        assert_eq!(hairline(2.0, 1.5), (3, 1.0));
+    }
+
+    #[test]
+    fn ring_edges_sit_inside_the_tile() {
+        let ring = TileRing { rect: Rectangle::new((10, 40).into(), (100, 50).into()), thickness: 1, ..Default::default() };
+        let [top, bottom, left, right] = ring.edges((0, 0).into(), 1.0);
+        assert_eq!((top.loc.x, top.loc.y, top.size.w, top.size.h), (10, 40, 100, 1));
+        assert_eq!((bottom.loc.x, bottom.loc.y, bottom.size.w, bottom.size.h), (10, 89, 100, 1));
+        assert_eq!((left.loc.x, left.loc.y, left.size.w, left.size.h), (10, 41, 1, 48));
+        assert_eq!((right.loc.x, right.loc.y, right.size.w, right.size.h), (109, 41, 1, 48));
+        // Tỉ lệ 1,5, màn hình thứ hai bắt đầu ở x = 1000 (logic).
+        let ring = TileRing { rect: Rectangle::new((1010, 0).into(), (101, 51).into()), thickness: 1, ..Default::default() };
+        let [top, _, _, right] = ring.edges((1000, 0).into(), 1.5);
+        assert_eq!((top.loc.x, top.size.w), (15, 152));
+        assert_eq!(right.loc.x + right.size.w, 167);
     }
 }

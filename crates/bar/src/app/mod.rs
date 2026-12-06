@@ -83,10 +83,6 @@ use ui_kit::Icon;
 /// Bảng điều khiển cách mép dưới thanh bar và mép phải màn hình chừng này pixel.
 const PANEL_GAP: i32 = 6;
 
-/// Hàng ô vuông lúc vừa vào phiên (`model::startup`) vẽ lại chừng này một lần (khoảng 14 khung hình
-/// một giây: đủ mượt cho vệt sáng chạy, ít tốn CPU).
-const STARTUP_FRAME: Duration = Duration::from_millis(70);
-
 /// Kết quả đọc đĩa ở luồng nền, gửi về vòng lặp chính.
 enum Loaded {
     /// Danh sách app (`apps_loaded`).
@@ -234,7 +230,7 @@ struct Bar {
     clip: clipboard::Clip,
     /// Phần lẻ của lần cuộn bàn di chuột trên danh sách clipboard.
     clip_scroll_acc: f64,
-    /// Các phần bar đọc lúc mở đã xong chưa (hàng ô vuông trên bar), tính từ lúc `started`.
+    /// Các phần bar đọc lúc mở đã xong chưa (spinner trên bar), và lúc bar mở.
     startup: Startup,
     started: Instant,
     /// Màn hình compositor báo (trang Display), lúc hết giờ giữ chế độ vừa đổi, đang đếm ngược.
@@ -484,13 +480,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             TimeoutAction::ToDuration(Duration::from_secs(5))
         })
         .map_err(|e| e.error)?;
-    // Hàng ô vuông chờ các phần của bar đọc xong: vẽ lại bar tới khi nó tắt.
+    // Spinner chờ các phần của bar đọc xong: vẽ lại bar mỗi bước của nó (12,5 lần một giây) tới khi
+    // xong hết; lần vẽ cuối xoá spinner.
     event_loop
         .handle()
         .insert_source(Timer::immediate(), |_, _, bar| {
             bar.draw();
-            if bar.startup.visible(bar.started.elapsed()) {
-                TimeoutAction::ToDuration(STARTUP_FRAME)
+            if bar.startup.pending(bar.started.elapsed()) {
+                TimeoutAction::ToDuration(crate::model::startup::STEP)
             } else {
                 TimeoutAction::Drop
             }

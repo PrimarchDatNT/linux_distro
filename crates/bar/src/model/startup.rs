@@ -1,10 +1,10 @@
-//! Hàng ô vuông nhỏ trên thanh bar lúc vừa vào phiên: mỗi ô là một phần bar phải đọc lúc mở (trạng
-//! thái máy, khay ứng dụng, danh sách app, biểu tượng menu, lịch sử clipboard). Phần nào xong thì ô đó
-//! sáng hẳn, các ô còn chờ có vệt sáng chạy qua; xong hết thì hàng ô sáng thêm một chút rồi tắt.
+//! Spinner trên thanh bar lúc vừa vào phiên, chờ các phần bar phải đọc lúc mở (trạng thái máy, khay
+//! ứng dụng, danh sách app, biểu tượng menu, lịch sử clipboard): đúng spinner `dots` của ora / npm
+//! (⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏), các chấm vẽ thẳng (không cần font có chữ braille). Xong hết thì tắt.
 
 use std::time::Duration;
 
-/// Các phần bar đọc lúc mở, theo thứ tự ô từ trái sang phải.
+/// Các phần bar đọc lúc mở.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     /// Mạng, Bluetooth, âm lượng, pin (`services::system`).
@@ -19,51 +19,43 @@ pub enum Part {
     Clipboard,
 }
 
-/// Số ô.
-pub const PARTS: usize = 5;
-/// Xong hết thì hàng ô còn hiện chừng này rồi mới tắt.
-pub const HOLD: Duration = Duration::from_millis(400);
+const PARTS: usize = 5;
+/// Các khung của spinner `dots` (ora, cli-spinners): ⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏, mỗi khung là phần sau
+/// U+2800 của chữ braille, bit thứ i = chấm thứ i + 1 có hiện.
+pub const FRAMES: [u8; 10] = [0x0b, 0x19, 0x39, 0x38, 0x3c, 0x34, 0x26, 0x27, 0x07, 0x0f];
+/// Vị trí (cột, hàng) của chấm braille 1 tới 6 (bit 0 tới 5): cột trái 1-2-3, cột phải 4-5-6.
+pub const DOTS: [(u8, u8); 6] = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)];
+/// Mỗi khung 80 ms, như spinner `dots`.
+pub const STEP: Duration = Duration::from_millis(80);
+/// Bar đọc xong trước lúc này (đĩa đã nóng) thì không hiện spinner, khỏi nháy lên một khung rồi tắt.
+const SHOW_AFTER: Duration = Duration::from_millis(300);
 /// Quá chừng này mà còn phần chưa xong (D-Bus hỏng…) thì thôi, tắt.
 pub const GIVE_UP: Duration = Duration::from_secs(60);
-/// Thời gian vệt sáng chạy một lượt từ trái sang phải.
-const SWEEP_SECS: f32 = 1.1;
-/// Độ sáng của ô còn chờ khi vệt sáng không ở đó, và phần vệt sáng cộng thêm.
-const DIM_LEVEL: f32 = 0.2;
-const SWEEP_LEVEL: f32 = 0.55;
 
-/// Các phần đã xong, tính theo thời gian từ lúc bar mở.
+/// Các phần đã xong.
 #[derive(Debug, Default)]
 pub struct Startup {
     done: [bool; PARTS],
-    finished_at: Option<Duration>,
 }
 
 impl Startup {
-    /// Phần `part` đã xong, lúc `now`.
-    pub fn mark(&mut self, part: Part, now: Duration) {
+    pub fn mark(&mut self, part: Part) {
         self.done[part as usize] = true;
-        if self.finished_at.is_none() && self.done.iter().all(|d| *d) {
-            self.finished_at = Some(now);
-        }
     }
 
-    /// Lúc `now` còn hiện hàng ô không.
+    /// Lúc `now` (tính từ lúc bar mở) còn chờ (chưa xong hết, chưa quá `GIVE_UP`).
+    pub fn pending(&self, now: Duration) -> bool {
+        !self.done.iter().all(|d| *d) && now < GIVE_UP
+    }
+
+    /// Lúc `now` còn hiện spinner không.
     pub fn visible(&self, now: Duration) -> bool {
-        now < GIVE_UP && self.finished_at.is_none_or(|t| now < t + HOLD)
+        self.pending(now) && now >= SHOW_AFTER
     }
 
-    /// Độ sáng từng ô lúc `now` (0: lẫn vào nền thanh bar, 1: màu nhấn). Vệt sáng chạy từ một ô
-    /// trống bên trái tới một ô trống bên phải, để lượt nào cũng vào và ra khỏi hàng ô từ từ.
-    pub fn levels(&self, now: Duration) -> [f32; PARTS] {
-        let span = PARTS as f32 + 2.0;
-        let head = (now.as_secs_f32() / SWEEP_SECS).fract() * span - 1.0;
-        std::array::from_fn(|i| {
-            if self.done[i] {
-                1.0
-            } else {
-                DIM_LEVEL + SWEEP_LEVEL * (1.0 - (head - i as f32).abs()).max(0.0)
-            }
-        })
+    /// Khung spinner lúc `now`: các chấm đang sáng, theo bit của chữ braille (xem [`DOTS`]).
+    pub fn dots(now: Duration) -> u8 {
+        FRAMES[(now.as_millis() / STEP.as_millis()) as usize % FRAMES.len()]
     }
 }
 
@@ -76,41 +68,27 @@ mod tests {
     }
 
     #[test]
-    fn hides_shortly_after_everything_is_done() {
+    fn shows_only_while_loading_takes_a_while() {
         let mut s = Startup::default();
+        assert!(!s.visible(at(200)), "chưa tới 0,3 giây: chưa hiện");
+        assert!(s.visible(at(300)));
         for part in [Part::System, Part::Tray, Part::Apps, Part::Clipboard] {
-            s.mark(part, at(1000));
+            s.mark(part);
         }
         assert!(s.visible(at(5000)), "còn biểu tượng menu chưa xong");
-        s.mark(Part::AppIcons, at(6000));
-        assert!(s.visible(at(6000 + 399)));
-        assert!(!s.visible(at(6000 + 400)));
-        // đánh dấu lại không kéo dài thời gian hiện
-        s.mark(Part::Apps, at(6300));
-        assert!(!s.visible(at(6400)));
+        s.mark(Part::AppIcons);
+        assert!(!s.visible(at(5000)));
+        assert!(!Startup::default().visible(GIVE_UP), "quá một phút thì thôi");
     }
 
     #[test]
-    fn gives_up_when_a_part_never_finishes() {
-        let s = Startup::default();
-        assert!(s.visible(GIVE_UP - at(1)));
-        assert!(!s.visible(GIVE_UP));
-    }
-
-    #[test]
-    fn done_squares_are_lit_and_the_sweep_runs_left_to_right() {
-        let mut s = Startup::default();
-        s.mark(Part::Tray, at(0));
-        let brightest = |ms: u64| {
-            let l = s.levels(at(ms));
-            assert_eq!(l[Part::Tray as usize], 1.0);
-            assert!(l.iter().all(|v| (DIM_LEVEL..=1.0).contains(v)));
-            (0..PARTS).filter(|&i| i != Part::Tray as usize).max_by(|&a, &b| l[a].total_cmp(&l[b])).unwrap()
-        };
-        let step = (SWEEP_SECS * 1000.0 / (PARTS as f32 + 2.0)) as u64;
-        // vệt sáng ở ô đầu, rồi ô thứ ba, rồi ô cuối
-        assert_eq!(brightest(step), 0);
-        assert_eq!(brightest(3 * step), 2);
-        assert_eq!(brightest(5 * step + 5), 4);
+    fn frames_are_the_ora_dots_spinner() {
+        let glyphs: String = FRAMES.iter().map(|&b| char::from_u32(0x2800 + b as u32).unwrap()).collect();
+        assert_eq!(glyphs, "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏");
+        assert_eq!(Startup::dots(at(0)), 0x0b);
+        assert_eq!(Startup::dots(at(80 * 3 + 40)), 0x38);
+        assert_eq!(Startup::dots(at(80 * 10)), 0x0b, "hết một vòng");
+        // Chỉ dùng chấm 1 tới 6 (lưới 2×3).
+        assert!(FRAMES.iter().all(|b| b & 0xc0 == 0));
     }
 }
