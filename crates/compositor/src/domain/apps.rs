@@ -11,9 +11,10 @@ use std::path::PathBuf;
 use platform::desktop_entry::{ShowRules, strip_field_codes};
 use platform::keyfile;
 
-/// Terminal thử theo thứ tự khi người dùng chưa chọn. konsole là terminal chính của distro (gói phụ
-/// thuộc), dùng chung profile, theme, font đã chỉnh trong KDE.
-const TERMINALS: [&str; 6] = ["konsole", "ghostty", "foot", "alacritty", "kitty", "weston-terminal"];
+/// Terminal thử theo thứ tự khi người dùng chưa chọn. tre-term là terminal của distro (repo và gói
+/// riêng; vẽ chữ bằng GPUI của Zed, theo font và màu terminal trong Zed); konsole (gói phụ thuộc) dự
+/// phòng, dùng chung profile, theme, font đã chỉnh trong KDE.
+const TERMINALS: [&str; 7] = ["tre-term", "konsole", "ghostty", "foot", "alacritty", "kitty", "weston-terminal"];
 
 /// Tách lệnh terminal thành chương trình và tham số. konsole thì ẩn thanh menu và thanh công cụ trên
 /// đầu (cho gọn như một terminal thuần), trừ khi lệnh đã tự chọn hiện/ẩn chúng.
@@ -182,10 +183,10 @@ mod tests {
     #[test]
     fn terminal_order_prefers_user_choice_then_kde_default() {
         let c = terminal_candidates(Some("kitty"), None, Some("foot"));
-        assert_eq!(&c[..3], ["kitty", "foot", "konsole"]);
+        assert_eq!(&c[..3], ["kitty", "foot", "tre-term"]);
         assert_eq!(c.iter().filter(|t| *t == "foot").count(), 1, "không trùng");
         let c = terminal_candidates(None, None, None);
-        assert_eq!(&c[..4], ["konsole", "ghostty", "foot", "alacritty"], "konsole là terminal chính");
+        assert_eq!(&c[..4], ["tre-term", "konsole", "ghostty", "foot"], "tre-term là terminal chính, konsole dự phòng");
         assert_eq!(terminal_candidates(Some("  "), Some("foot"), None)[0], "foot");
         let kde = "[General]\nfixed=Hack\nTerminalApplication=konsole --profile datnt\n[KDE]\nTerminalApplication=sai";
         assert_eq!(kde_terminal(kde).as_deref(), Some("konsole --profile datnt"));

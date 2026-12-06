@@ -18,8 +18,13 @@ pub enum Action {
     Move,
     /// Chuyển cửa sổ đang chọn sang một desktop.
     MoveTo(Desk),
-    /// Desktop 3: xếp cửa sổ đang chọn vào nửa / một phần tư màn hình, phóng to, thôi xếp.
-    Snap(Direction),
+    /// Shift+mũi tên. Desktop 2: đổi chỗ cửa sổ đang chọn với ô bên cạnh. Desktop 3: xếp cửa sổ
+    /// đang chọn vào nửa / một phần tư màn hình, phóng to, thôi xếp.
+    Shove(Direction),
+    /// Ctrl+mũi tên, Desktop 2: dời khe của ô đang chọn theo mũi tên (đổi cỡ ô).
+    Resize(Direction),
+    /// Desktop 2: ô đang chọn tạm chiếm cả vùng (bấm lại để về như cũ). Desktop 3: phóng to / thôi.
+    Zoom,
     Arrow(Direction),
     /// Alt+Tab (`1`) / Alt+Shift+Tab (`-1`): cửa sổ dùng gần nhất trên desktop đang xem.
     Switch(isize),
@@ -55,7 +60,9 @@ pub enum Action {
 /// | `W` hoặc `Q` | Đóng cửa sổ đang chọn |
 /// | `M` | Chuyển cửa sổ sang desktop kế tiếp (1 → 2 → 3 → 1) |
 /// | Mũi tên | Desktop 1: tab trước/sau. Desktop 2: chuyển ô. Desktop 3: cửa sổ trước/sau |
-/// | `Shift+mũi tên` | Desktop 3: xếp cửa sổ nửa trái/phải, phóng to, ghép thành một phần tư |
+/// | `Shift+mũi tên` | Desktop 2: đổi chỗ với ô bên cạnh. Desktop 3: xếp nửa trái/phải, phóng to, một phần tư |
+/// | `Ctrl+mũi tên` | Desktop 2: đổi cỡ ô đang chọn (dời khe theo mũi tên) |
+/// | `F` | Desktop 2: ô đang chọn tạm chiếm cả vùng, bấm lại để về. Desktop 3: phóng to / thôi |
 /// | `R` | Chia đều các ô |
 /// | `P` | Đổi kiểu chia: thông minh / cột chính + phụ |
 /// | `L` | Khoá màn hình |
@@ -82,6 +89,10 @@ fn binding(sym: Option<u32>, shift: bool, ctrl: bool) -> Option<Action> {
             keysyms::KEY_equal | keysyms::KEY_plus | keysyms::KEY_KP_Add => Action::Scale(ScaleStep::Up),
             keysyms::KEY_minus | keysyms::KEY_KP_Subtract => Action::Scale(ScaleStep::Down),
             keysyms::KEY_0 | keysyms::KEY_KP_0 => Action::Scale(ScaleStep::Reset),
+            keysyms::KEY_Left => Action::Resize(Direction::Left),
+            keysyms::KEY_Right => Action::Resize(Direction::Right),
+            keysyms::KEY_Up => Action::Resize(Direction::Up),
+            keysyms::KEY_Down => Action::Resize(Direction::Down),
             _ => return None,
         });
     }
@@ -96,16 +107,17 @@ fn binding(sym: Option<u32>, shift: bool, ctrl: bool) -> Option<Action> {
         keysyms::KEY_v => Action::Clipboard,
         keysyms::KEY_w | keysyms::KEY_q => Action::Close,
         keysyms::KEY_m => Action::Move,
+        keysyms::KEY_f => Action::Zoom,
         keysyms::KEY_r => Action::Equalize,
         keysyms::KEY_p => Action::TogglePolicy,
         keysyms::KEY_l if shift => Action::ScreenOff,
         keysyms::KEY_l => Action::Lock,
         keysyms::KEY_e if shift => Action::Quit,
         keysyms::KEY_s if shift => Action::Screenshot(&["-r"]),
-        keysyms::KEY_Left if shift => Action::Snap(Direction::Left),
-        keysyms::KEY_Right if shift => Action::Snap(Direction::Right),
-        keysyms::KEY_Up if shift => Action::Snap(Direction::Up),
-        keysyms::KEY_Down if shift => Action::Snap(Direction::Down),
+        keysyms::KEY_Left if shift => Action::Shove(Direction::Left),
+        keysyms::KEY_Right if shift => Action::Shove(Direction::Right),
+        keysyms::KEY_Up if shift => Action::Shove(Direction::Up),
+        keysyms::KEY_Down if shift => Action::Shove(Direction::Down),
         keysyms::KEY_Left => Action::Arrow(Direction::Left),
         keysyms::KEY_Right => Action::Arrow(Direction::Right),
         keysyms::KEY_Up => Action::Arrow(Direction::Up),
@@ -190,6 +202,12 @@ mod tests {
         let cyrillic = KeyCombo { sym: keysyms::KEY_Cyrillic_tse, latin: Some(keysyms::KEY_w), held: true, ..Default::default() };
         assert_eq!(classify(&cyrillic, false), Some(Action::Close));
         assert_eq!(classify(&KeyCombo { held: true, ..key(keysyms::KEY_v) }, false), Some(Action::Clipboard));
+        assert_eq!(classify(&KeyCombo { held: true, ..key(keysyms::KEY_f) }, false), Some(Action::Zoom));
+        let shift_left = KeyCombo { held: true, shift: true, ..key(keysyms::KEY_Left) };
+        assert_eq!(classify(&shift_left, false), Some(Action::Shove(Direction::Left)));
+        let ctrl_down = KeyCombo { held: true, ctrl: true, ..key(keysyms::KEY_Down) };
+        assert_eq!(classify(&ctrl_down, false), Some(Action::Resize(Direction::Down)));
+        assert_eq!(classify(&KeyCombo { held: false, ..ctrl_down }, false), None, "Ctrl+mũi tên trong app");
         assert_eq!(classify(&key(keysyms::KEY_v), false), None, "V không kèm phím chính là của app");
     }
 

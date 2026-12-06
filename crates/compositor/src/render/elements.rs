@@ -17,7 +17,7 @@ use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Scale};
 use smithay::wayland::shell::wlr_layer::Layer;
 
-use crate::render::decorations::{DecoCache, DecoFrame};
+use crate::render::decorations::{DecoCache, DecoFrame, SnapPreview, TileRing};
 use crate::ui::titlebar::TITLE_H;
 use crate::state::lock::Lock;
 
@@ -94,10 +94,12 @@ fn scene_elements(
     };
     layer_elements(renderer, upper, &mut elements);
 
+    // Chỗ thả khi kéo một ô ở Desktop 2: trên mọi cửa sổ (cửa sổ đang kéo đứng yên trong ô của nó).
+    elements.extend(preview_elements(&decor.drop, out.loc, scale));
     for (i, window) in space.elements().rev().enumerate() {
         // Khung xem trước khi kéo chạm mép: ngay dưới cửa sổ trên cùng (cửa sổ đang kéo).
         if i == 1 {
-            elements.extend(preview_elements(decor, out.loc, scale));
+            elements.extend(preview_elements(&decor.preview, out.loc, scale));
         }
         let (Some(loc), Some(bbox)) = (space.element_location(window), space.element_bbox(window)) else { continue };
         let deco = decor.frame_for(window);
@@ -112,10 +114,14 @@ fn scene_elements(
         if let Some(d) = deco {
             elements.extend(deco_elements(renderer, d, out.loc, scale));
         }
+        // Viền ô đang chọn (Desktop 2): trong khe quanh cửa sổ, dưới các cửa sổ nổi phía trên.
+        if let Some(ring) = decor.ring_for(window) {
+            elements.extend(ring_elements(ring, out.loc, scale));
+        }
     }
 
     if space.elements().len() < 2 {
-        elements.extend(preview_elements(decor, out.loc, scale));
+        elements.extend(preview_elements(&decor.preview, out.loc, scale));
     }
     layer_elements(renderer, lower, &mut elements);
     Ok(elements)
@@ -127,9 +133,20 @@ pub fn hidden_layer(layer: &LayerSurface, hide_bar: bool) -> bool {
     hide_bar && layer.namespace() == "bar"
 }
 
+/// Viền màu nhấn quanh ô đang chọn ở Desktop 2.
+fn ring_elements(ring: &TileRing, out_loc: Point<i32, Logical>, scale: f64) -> Vec<OutputElement> {
+    ring.lines
+        .iter()
+        .zip(ring.rects)
+        .map(|(buffer, rect)| {
+            let at = (rect.loc - out_loc).to_physical_precise_round(scale);
+            OutputElement::Solid(SolidColorRenderElement::from_buffer(buffer, at, scale, 1.0, Kind::Unspecified))
+        })
+        .collect()
+}
+
 /// Khung xem trước ô sẽ xếp vào: viền xanh, nền xanh mờ.
-fn preview_elements(decor: &DecoCache, out_loc: Point<i32, Logical>, scale: f64) -> Vec<OutputElement> {
-    let p = &decor.preview;
+fn preview_elements(p: &SnapPreview, out_loc: Point<i32, Logical>, scale: f64) -> Vec<OutputElement> {
     let Some((fill, lines)) = p.rects() else { return Vec::new() };
     let solid = |buffer, rect: Rectangle<i32, Logical>| {
         let at = (rect.loc - out_loc).to_physical_precise_round(scale);

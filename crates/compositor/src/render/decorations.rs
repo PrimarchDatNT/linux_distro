@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
-//! Ảnh thanh tiêu đề và viền do compositor vẽ cho cửa sổ tự do (Desktop 3, lớp nổi), và khung xem
-//! trước khi kéo chạm mép: giữ trên GPU giữa các khung hình. Chỗ bấm, chỗ rê chuột ở
-//! `state::decor`; vẽ chữ thanh tiêu đề bằng CPU ở `ui::titlebar`.
+//! Ảnh thanh tiêu đề và viền do compositor vẽ cho cửa sổ tự do (Desktop 3, lớp nổi), khung xem
+//! trước khi kéo chạm mép (Desktop 3) hay kéo sang ô khác (Desktop 2), viền màu nhấn quanh ô đang
+//! chọn ở Desktop 2: giữ trên GPU giữa các khung hình. Chỗ bấm, chỗ rê chuột ở `state::decor`; vẽ
+//! chữ thanh tiêu đề bằng CPU ở `ui::titlebar`.
 
 use std::collections::HashMap;
 
@@ -77,6 +78,17 @@ pub struct SnapPreview {
 }
 
 impl SnapPreview {
+    /// Đặt khung ở `rect` (không có: không vẽ), tô màu nhấn hiện tại.
+    fn set(&mut self, rect: Option<Rectangle32>) {
+        self.rect = rect;
+        if let Some((fill, lines)) = self.rects() {
+            self.fill.update(fill.size, accent(0.16));
+            for (buffer, rect) in self.lines.iter_mut().zip(lines) {
+                buffer.update(rect.size, accent(0.85));
+            }
+        }
+    }
+
     /// Vị trí (pixel logic, trên cả màn hình) của nền và từng viền.
     pub fn rects(&self) -> Option<(Rectangle32, [Rectangle32; 4])> {
         let r = self.rect?;
@@ -90,6 +102,16 @@ impl SnapPreview {
     }
 }
 
+/// Viền màu nhấn quanh ô đang chọn ở Desktop 2, nằm trong khe giữa các ô (không đè lên app).
+#[derive(Default)]
+pub struct TileRing {
+    /// Cửa sổ của ô đang chọn; `None`: không vẽ.
+    pub window: Option<Window>,
+    /// Viền trên, dưới, trái, phải (pixel logic, trên cả màn hình).
+    pub rects: [Rectangle32; 4],
+    pub lines: [SolidColorBuffer; 4],
+}
+
 /// Ảnh thanh tiêu đề và viền của các cửa sổ đang hiện, giữ lại giữa các khung hình (chỉ vẽ lại khi
 /// có gì đổi).
 #[derive(Default)]
@@ -98,6 +120,9 @@ pub struct DecoCache {
     fonts: Option<Option<Fonts>>,
     frames: HashMap<WinId, DecoFrame>,
     pub preview: SnapPreview,
+    /// Chỗ thả khi kéo một ô ở Desktop 2 sang chỗ khác.
+    pub drop: SnapPreview,
+    pub ring: TileRing,
 }
 
 impl DecoCache {
@@ -106,18 +131,33 @@ impl DecoCache {
         self.frames.values().find(|f| &f.window == window)
     }
 
+    /// Viền ô đang chọn, nếu `window` là cửa sổ của ô đó.
+    pub fn ring_for(&self, window: &Window) -> Option<&TileRing> {
+        self.ring.window.as_ref().filter(|w| *w == window).map(|_| &self.ring)
+    }
+
+    /// Chuẩn bị phần của Desktop 2 cho lần vẽ tới: viền dày `t` quanh ô `rect` của cửa sổ đang chọn
+    /// (`ring`), khung xem trước chỗ thả `drop`.
+    pub fn update_tiles(&mut self, ring: Option<(Window, Rectangle32, i32)>, drop: Option<Rectangle32>) {
+        self.ring.window = None;
+        if let Some((window, r, t)) = ring {
+            let (x, y, w, h) = (r.loc.x, r.loc.y, r.size.w, r.size.h);
+            let line = |x, y, w, h| Rectangle::new((x, y).into(), (w, h).into());
+            self.ring.rects =
+                [line(x - t, y - t, w + 2 * t, t), line(x - t, y + h, w + 2 * t, t), line(x - t, y, t, h), line(x + w, y, t, h)];
+            for (buffer, rect) in self.ring.lines.iter_mut().zip(self.ring.rects) {
+                buffer.update(rect.size, accent(1.0));
+            }
+            self.ring.window = Some(window);
+        }
+        self.drop.set(drop);
+    }
+
     /// Chuẩn bị thanh tiêu đề và viền cho lần vẽ tới (`wanted`: cửa sổ cần vẽ, khung và trạng thái
     /// của nó), và khung xem trước `preview`; `scale`: tỉ lệ màn hình. Chỉ vẽ lại ảnh khi tên, cỡ,
     /// trạng thái hay nút đang rê chuột đổi.
     pub fn update(&mut self, wanted: Vec<DecoSpec>, preview: Option<Rectangle32>, scale: f64) {
-        self.preview.rect = preview;
-        let preview = &mut self.preview;
-        if let Some((fill, lines)) = preview.rects() {
-            preview.fill.update(fill.size, accent(0.16));
-            for (buffer, rect) in preview.lines.iter_mut().zip(lines) {
-                buffer.update(rect.size, accent(0.85));
-            }
-        }
+        self.preview.set(preview);
 
         let DecoCache { fonts, frames, .. } = self;
         frames.retain(|id, _| wanted.iter().any(|(w, ..)| w == id));

@@ -143,6 +143,8 @@ pub struct Comp {
     pub resizing: Option<WinId>,
     /// Đang kéo cửa sổ chạm mép màn hình: ô nó sẽ được xếp vào khi thả chuột.
     pub snap_preview: Option<(WinId, layout::Snap)>,
+    /// Đang kéo một cửa sổ ở Desktop 2: chỗ nó sẽ vào khi thả chuột.
+    pub tile_drop: Option<(WinId, layout::DropTarget)>,
     /// Đã hẹn xếp lại cửa sổ ở vòng sự kiện tới (xem `arrange_soon`).
     arrange_queued: bool,
     /// Thanh tiêu đề và viền của cửa sổ tự do (Desktop 3).
@@ -281,6 +283,7 @@ impl Comp {
             grab_cursor: None,
             resizing: None,
             snap_preview: None,
+            tile_drop: None,
             arrange_queued: false,
             decor: DecorUi::default(),
             deco_cache: DecoCache::default(),
@@ -323,7 +326,8 @@ impl Comp {
 
     /// Khe dưới con trỏ, chỉ có ở Desktop 2. Vùng bắt rộng hơn khe 2 px mỗi bên cho dễ trúng.
     pub fn divider_at(&self, pos: Point<f64, Logical>) -> Option<DividerRef> {
-        if self.desks.desk != Desk::Two {
+        // Đang phóng to tạm: các khe đang ẩn dưới cửa sổ, không kéo được.
+        if self.desks.desk != Desk::Two || self.desks.zoomed().is_some() {
             return None;
         }
         let (px, py) = (pos.x as f32, pos.y as f32);
@@ -360,7 +364,7 @@ impl Comp {
     /// Vạch xanh trên khe đang kéo hoặc đang rê chuột, vẽ đè lên màn hình.
     pub fn overlay_elements(&mut self) -> Vec<SolidColorRenderElement> {
         let Some(active) = self.drag.or(self.hover_divider) else { return Vec::new() };
-        if self.desks.desk != Desk::Two {
+        if self.desks.desk != Desk::Two || self.desks.zoomed().is_some() {
             return Vec::new();
         }
         let out = self.output_rect();

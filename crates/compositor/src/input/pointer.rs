@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 //! Chuột: di chuyển (kéo khe giữa các ô, hình con trỏ), bấm khe, kéo cửa sổ tự do bằng phím chính
-//! + chuột.
+//! + chuột, kéo một ô ở Desktop 2 sang chỗ khác bằng phím chính + chuột trái.
 
 use std::time::{Duration, Instant};
 
@@ -110,13 +110,19 @@ impl Comp {
     }
 
     /// Cửa sổ tự do (Desktop 3, lớp nổi): phím chính + chuột trái để di chuyển, + chuột phải để
-    /// đổi cỡ từ góc/mép gần nhất. Trả về `true` nếu đã bắt đầu kéo.
+    /// đổi cỡ từ góc/mép gần nhất. Ô ở Desktop 2: phím chính + chuột trái để kéo sang ô khác. Trả
+    /// về `true` nếu đã bắt đầu kéo.
     pub(super) fn start_mod_drag(&mut self, button: u32, serial: smithay::utils::Serial) -> bool {
         if !(button == BTN_LEFT || button == BTN_RIGHT) || !self.mod_held() {
             return false;
         }
         let Some(pointer) = self.seat.get_pointer() else { return false };
         let Some(id) = self.window_id_under(pointer.current_location()) else { return false };
+        if button == BTN_LEFT && self.desks.can_drag_tile(id) {
+            let Some(start) = self.own_grab_start(button) else { return false };
+            self.start_tile_move(id, start, serial);
+            return pointer.is_grabbed();
+        }
         if !self.desks.is_floating(id) {
             return false;
         }

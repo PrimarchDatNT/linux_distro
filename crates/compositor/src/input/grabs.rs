@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Kéo thả cửa sổ tự do ở Desktop 3: di chuyển (có mép dính, kéo chạm mép màn hình để xếp nửa /
-//! một phần tư / phóng to) và đổi cỡ. Bắt đầu theo các đường:
+//! một phần tư / phóng to) và đổi cỡ. Kéo một ô ở Desktop 2 sang chỗ khác (`TileMoveGrab`): thả vào
+//! giữa ô khác để đổi chỗ, sát mép ô để chia ô đó. Bắt đầu theo các đường:
 //!
 //! - Giữ phím chính rồi kéo chuột trái (di chuyển) hoặc chuột phải (đổi cỡ từ góc/mép gần nhất),
 //!   ở bất kỳ đâu trong cửa sổ.
@@ -87,6 +88,15 @@ const UNSNAP_DRAG: f64 = 8.0;
 /// Mép cửa sổ dính vào mép màn hình hay mép cửa sổ khác khi kéo tới gần trong chừng này pixel.
 const MAGNET: i32 = 10;
 
+/// Kéo một cửa sổ ở Desktop 2 sang ô khác. Cửa sổ đứng yên trong ô của nó; khung xem trước chỉ chỗ
+/// nó sẽ vào (`Comp::tile_drop`), thả chuột thì chuyển.
+pub struct TileMoveGrab {
+    start: GrabStartData<Comp>,
+    id: WinId,
+    /// Đã kéo đủ xa (`UNSNAP_DRAG`): bấm thanh tiêu đề của app rồi thả tại chỗ không làm gì.
+    moved: bool,
+}
+
 pub struct ResizeGrab {
     start: GrabStartData<Comp>,
     id: WinId,
@@ -125,6 +135,17 @@ impl Comp {
         self.update_cursor();
         self.arrange();
         let grab = MoveGrab { origin: start.location, start, id, initial: (geo.x, geo.y), snapped };
+        if let Some(pointer) = self.seat.get_pointer() {
+            pointer.set_grab(self, grab, serial, Focus::Clear);
+        }
+    }
+
+    /// Bắt đầu kéo cửa sổ `id` của Desktop 2 sang ô khác.
+    pub fn start_tile_move(&mut self, id: WinId, start: GrabStartData<Comp>, serial: Serial) {
+        self.desks.focus(id);
+        self.tile_drop = None;
+        self.arrange();
+        let grab = TileMoveGrab { start, id, moved: false };
         if let Some(pointer) = self.seat.get_pointer() {
             pointer.set_grab(self, grab, serial, Focus::Clear);
         }
@@ -178,6 +199,10 @@ impl Comp {
             if let Some(f) = self.desks.float_of_mut(id) {
                 f.end_resize(id);
             }
+        }
+        // Thả cửa sổ đang kéo ở Desktop 2 vào chỗ đang xem trước.
+        if let Some((id, drop)) = self.tile_drop.take() {
+            self.desks.apply_drop(id, drop);
         }
         // Thả chuột khi đang chạm mép màn hình: xếp cửa sổ vào ô đang xem trước.
         if let Some((id, snap)) = self.snap_preview.take() {
@@ -306,6 +331,33 @@ impl PointerGrab<Comp> for MoveGrab {
         // Con trỏ chạm mép màn hình: xem trước ô sẽ xếp vào khi thả chuột.
         data.snap_preview = Snap::at_edge(pos.x, pos.y, area).map(|s| (self.id, s));
         data.arrange_soon();
+    }
+
+    forward_rest!();
+}
+
+impl PointerGrab<Comp> for TileMoveGrab {
+    fn motion(
+        &mut self,
+        data: &mut Comp,
+        handle: &mut PointerInnerHandle<'_, Comp>,
+        _focus: Option<(WlSurface, Point<f64, Logical>)>,
+        event: &MotionEvent,
+    ) {
+        handle.motion(data, None, event);
+        let pos = event.location;
+        if !self.moved {
+            let d = pos - self.start.location;
+            if d.x.hypot(d.y) < UNSNAP_DRAG {
+                return;
+            }
+            self.moved = true;
+            data.grab_cursor = Some(CursorShape::Move);
+            data.update_cursor();
+        }
+        let usable = data.usable_rect();
+        // Khung xem trước được vẽ ở khung hình tới (chuột di chuyển là đã hẹn vẽ lại).
+        data.tile_drop = data.desks.drop_target(self.id, (pos.x, pos.y), usable).map(|d| (self.id, d));
     }
 
     forward_rest!();

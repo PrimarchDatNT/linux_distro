@@ -9,6 +9,8 @@
 //! - Kéo thanh tiêu đề để di chuyển, bấm đúp để phóng to / thu về; ba nút thu nhỏ, phóng to, đóng;
 //!   kéo vùng [`RESIZE_OUT`] px ngoài mép khung (hoặc mép trên thanh tiêu đề) để đổi cỡ.
 //! - Viền 1 px quanh khung: xanh khi cửa sổ đang chọn, xám khi không; cửa sổ phóng to không có viền.
+//! - Desktop 2: viền màu nhấn quanh ô đang chọn (trong khe giữa các ô), khung xem trước chỗ thả khi
+//!   kéo một ô sang chỗ khác.
 
 use std::time::{Duration, Instant};
 
@@ -20,7 +22,7 @@ use smithay::utils::{Logical, Point, Rectangle, Serial};
 
 use platform::input::BTN_LEFT;
 
-use crate::state::desks::{Desk, Rectangle32, float_area};
+use crate::state::desks::{Desk, Rectangle32, float_area, to_rect};
 use crate::input::grabs::Edges;
 use crate::state::Comp;
 pub use crate::ui::titlebar::{Button, TITLE_H};
@@ -36,6 +38,8 @@ const TOP_GRIP: f64 = 3.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Khung xem trước khi kéo chạm mép: lùi vào chừng này pixel.
 const PREVIEW_INSET: i32 = 6;
+/// Viền quanh ô đang chọn ở Desktop 2 dày chừng này pixel (mỏng hơn nếu khe giữa các ô hẹp hơn).
+const TILE_RING: i32 = 2;
 
 /// Phần trang trí đang rê chuột, đang bấm (thanh tiêu đề và viền vẽ ở `render::decorations`).
 #[derive(Default)]
@@ -249,6 +253,34 @@ impl Comp {
             Rectangle::new((r.x + i, r.y + i).into(), ((r.w - 2 * i).max(1), (r.h - 2 * i).max(1)).into())
         });
         self.deco_cache.update(wanted, preview, scale);
+
+        // Desktop 2: viền quanh ô đang chọn, khung xem trước chỗ thả khi kéo một ô.
+        let ring = self.tile_ring();
+        let drop = self.tile_drop.filter(|(id, _)| self.desks.can_drag_tile(*id)).map(|(_, d)| {
+            let r = to_rect(d.rect);
+            let i = PREVIEW_INSET;
+            Rectangle::new((r.loc.x + i, r.loc.y + i).into(), ((r.size.w - 2 * i).max(1), (r.size.h - 2 * i).max(1)).into())
+        });
+        self.deco_cache.update_tiles(ring, drop);
+    }
+
+    /// Viền quanh ô đang chọn ở Desktop 2: cửa sổ, ô của nó, độ dày (nằm trong khe giữa các ô, nên
+    /// không dày hơn khe). Chỉ khi có từ hai ô trở lên, bàn phím đang ở một ô, không phóng to tạm,
+    /// không có cửa sổ toàn màn hình.
+    fn tile_ring(&self) -> Option<(Window, Rectangle32, i32)> {
+        let d = &self.desks;
+        if self.lock.active() || d.desk != Desk::Two || d.zoomed().is_some() || d.shown_fullscreen().is_some() {
+            return None;
+        }
+        let id = d.focused().filter(|&id| d.tree.contains(id))?;
+        if d.tree.leaves().len() < 2 {
+            return None;
+        }
+        let t = TILE_RING.min(d.tree.params.gap as i32);
+        if t <= 0 {
+            return None;
+        }
+        Some((d.window(id)?.clone(), d.target(id)?, t))
     }
 }
 

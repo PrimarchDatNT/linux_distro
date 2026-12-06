@@ -14,12 +14,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use layout::{Direction, Floating, Geo, Policy, Rect, Switcher, Tabs, TileTree, WinId};
+use layout::{Direction, DropTarget, Floating, Geo, Policy, Rect, Switcher, Tabs, TileTree, WinId};
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Rectangle};
 
 pub type Rectangle32 = Rectangle<i32, Logical>;
+
+/// Mỗi lần đổi cỡ ô bằng phím (`Super+Ctrl+mũi tên`) dời khe chừng này phần chiều rộng / cao của
+/// vùng Desktop 2.
+const RESIZE_STEP: f32 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Desk {
@@ -69,6 +73,10 @@ pub struct Desks<W = Window> {
     pinned_down: HashSet<WinId>,
     /// Cửa sổ app xin toàn màn hình (xdg-shell fullscreen).
     fullscreen: HashSet<WinId>,
+    /// Desktop 2 đang phóng to tạm (`Super+F`): chỉ hiện ô đang chọn, chiếm cả vùng; các ô khác ẩn
+    /// mà không đổi cỡ. Chuyển sang cửa sổ khác (Alt+Tab, mũi tên, tab trên thanh bar) thì cửa sổ
+    /// đó được phóng to.
+    zoom: bool,
     pub policy: Policy,
     /// Thứ tự cửa sổ dùng gần nhất, cho Alt+Tab.
     switcher: Switcher,
@@ -89,6 +97,7 @@ impl<W> Desks<W> {
             popup_focus: false,
             pinned_down: HashSet::new(),
             fullscreen: HashSet::new(),
+            zoom: false,
             policy: Policy::Smart,
             switcher: Switcher::new(),
             windows: HashMap::new(),
@@ -187,6 +196,8 @@ impl<W> Desks<W> {
         if self.tabs.remove(id) {
             Some(Desk::One)
         } else if self.tree.remove(id) {
+            // Hết cửa sổ thì thôi phóng to: cửa sổ mở sau được chia ô như thường.
+            self.zoom &= !self.tree.is_empty();
             Some(Desk::Two)
         } else if self.floating.remove(id) {
             Some(Desk::Three)
@@ -374,6 +385,63 @@ impl<W> Desks<W> {
         }
     }
 
+    /// Cửa sổ đang phóng to tạm ở Desktop 2, khi đang xem Desktop 2.
+    pub fn zoomed(&self) -> Option<WinId> {
+        if self.zoom && self.desk == Desk::Two { self.tree.focused_window() } else { None }
+    }
+
+    /// Bật / tắt phóng to tạm ở Desktop 2 (không có ô nào thì không bật). Trả về `true` nếu có đổi.
+    pub fn set_zoom(&mut self, on: bool) -> bool {
+        let on = on && !self.tree.is_empty();
+        std::mem::replace(&mut self.zoom, on) != on
+    }
+
+    /// Cửa sổ `id` là một ô kéo sang chỗ khác được: ở Desktop 2 đang xem, không phóng to tạm, không
+    /// có cửa sổ toàn màn hình che.
+    pub fn can_drag_tile(&self, id: WinId) -> bool {
+        self.desk == Desk::Two && self.tree.contains(id) && !self.zoom && self.shown_fullscreen().is_none()
+    }
+
+    /// `Super+Shift+mũi tên` ở Desktop 2: đổi chỗ cửa sổ đang chọn với ô bên cạnh.
+    pub fn swap_dir(&mut self, dir: Direction, usable: Rectangle32) -> bool {
+        if self.desk != Desk::Two {
+            return false;
+        }
+        self.popup_focus = false;
+        self.tree.swap_dir(dir, tile_area(usable, self.tree.params.gap as i32))
+    }
+
+    /// `Super+Ctrl+mũi tên` ở Desktop 2: dời khe của ô đang chọn theo mũi tên, mỗi lần
+    /// [`RESIZE_STEP`] vùng Desktop 2.
+    pub fn resize_dir(&mut self, dir: Direction, usable: Rectangle32) -> bool {
+        if self.desk != Desk::Two || self.zoom {
+            return false;
+        }
+        let area = tile_area(usable, self.tree.params.gap as i32);
+        let step = match dir {
+            Direction::Left | Direction::Right => area.w,
+            Direction::Up | Direction::Down => area.h,
+        } * RESIZE_STEP;
+        self.tree.resize_dir(dir, step, area)
+    }
+
+    /// Chỗ thả khi đang kéo cửa sổ `id` của Desktop 2 tới điểm `pos` (xem `TileTree::drop_target`).
+    pub fn drop_target(&self, id: WinId, pos: (f64, f64), usable: Rectangle32) -> Option<DropTarget> {
+        if !self.can_drag_tile(id) {
+            return None;
+        }
+        self.tree.drop_target(id, pos.0 as f32, pos.1 as f32, tile_area(usable, self.tree.params.gap as i32))
+    }
+
+    /// Thả cửa sổ `id` đang kéo vào chỗ `drop`; cửa sổ được chọn.
+    pub fn apply_drop(&mut self, id: WinId, drop: DropTarget) -> bool {
+        if !self.can_drag_tile(id) {
+            return false;
+        }
+        self.popup_focus = false;
+        self.tree.apply_drop(id, drop)
+    }
+
     /// Alt+Tab (`step = 1`) / Alt+Shift+Tab (`-1`): chọn cửa sổ dùng gần nhất trên desktop đang
     /// xem (kể cả cửa sổ ở lớp nổi). Giữ Alt bấm tiếp thì lùi về cửa sổ dùng lâu hơn (xem
     /// `layout::Switcher`).
@@ -416,6 +484,8 @@ impl<W> Desks<W> {
         }
         let mut list = match self.desk {
             Desk::One => self.tabs.active().map(|id| vec![(id, usable)]).unwrap_or_default(),
+            // Phóng to tạm: như Desktop 1, cửa sổ đang chọn chiếm cả vùng, không chừa lề.
+            Desk::Two if self.zoom => self.tree.focused_window().map(|id| vec![(id, usable)]).unwrap_or_default(),
             Desk::Two => {
                 let lay = self.tree.layout(tile_area(usable, self.tree.params.gap as i32));
                 let leaves = self.tree.leaves();
@@ -482,7 +552,8 @@ fn from_geo(g: Geo) -> Rectangle32 {
     Rectangle::new((g.x, g.y).into(), (g.w.max(1), g.h.max(1)).into())
 }
 
-fn to_rect(r: Rect) -> Rectangle32 {
+/// Đổi vùng của `layout` (số thực) ra pixel nguyên, làm tròn từng mép.
+pub fn to_rect(r: Rect) -> Rectangle32 {
     let (x, y) = (r.x.round() as i32, r.y.round() as i32);
     let (x2, y2) = ((r.x + r.w).round() as i32, (r.y + r.h).round() as i32);
     Rectangle::new((x, y).into(), ((x2 - x).max(1), (y2 - y).max(1)).into())
@@ -626,5 +697,68 @@ mod tests {
         assert_eq!(d.shown_fullscreen(), None);
         assert_eq!(d.remove_with_parent(b, None), Some("b"));
         assert!(!d.set_fullscreen(b, true), "cửa sổ không còn thì thôi");
+    }
+    #[test]
+    fn zoom_shows_the_focused_tile_over_the_whole_area() {
+        let mut d = Desks::new();
+        let a = open(&mut d, "a");
+        let b = open(&mut d, "b");
+        let tiles = visible(&mut d);
+        assert!(d.set_zoom(true));
+        assert!(!d.set_zoom(true), "đã bật");
+        let (x, y, w, h) = USABLE;
+        assert_eq!(visible(&mut d), [(b, rect(x, y, w, h))], "chỉ ô đang chọn, phủ cả vùng trống");
+        assert_eq!(d.zoomed(), Some(b));
+        // Chọn cửa sổ khác (Alt+Tab, tab trên thanh bar): cửa sổ đó được phóng to.
+        d.focus(a);
+        assert_eq!(visible(&mut d), [(a, rect(x, y, w, h))]);
+        // Sang desktop khác rồi về: vẫn phóng to.
+        d.desk = Desk::One;
+        assert_eq!(d.zoomed(), None);
+        d.desk = Desk::Two;
+        assert_eq!(d.zoomed(), Some(a));
+        assert!(!d.can_drag_tile(a), "đang phóng to thì không kéo đổi ô");
+        assert!(d.set_zoom(false));
+        assert_eq!(visible(&mut d), tiles, "về đúng các ô cũ");
+        // Đóng hết cửa sổ: thôi phóng to, cửa sổ mới chia ô như thường.
+        d.set_zoom(true);
+        d.remove_with_parent(a, None);
+        d.remove_with_parent(b, None);
+        assert!(!d.set_zoom(false), "đã tự tắt");
+        let c = open(&mut d, "c");
+        assert_eq!(d.zoomed(), None);
+        assert!(!d.set_zoom(false));
+        assert_eq!(d.focused(), Some(c));
+    }
+
+    #[test]
+    fn tiles_swap_resize_and_drop_only_on_desktop_two() {
+        let mut d = Desks::new();
+        let a = open(&mut d, "a");
+        let b = open(&mut d, "b");
+        let (x, y, w, h) = USABLE;
+        let usable = rect(x, y, w, h);
+        let before = visible(&mut d);
+        let at = |list: &[(WinId, Rectangle32)], id| list.iter().find(|(i, _)| *i == id).map(|(_, r)| *r).unwrap();
+        // b (bên phải) đổi chỗ với a.
+        assert!(d.swap_dir(Direction::Left, usable));
+        let after = visible(&mut d);
+        assert_eq!(at(&after, b), at(&before, a));
+        assert_eq!(d.focused(), Some(b));
+        // Đổi cỡ: khe sang phải, b (giờ bên trái) rộng ra.
+        assert!(d.resize_dir(Direction::Right, usable));
+        assert!(at(&visible(&mut d), b).size.w > at(&after, b).size.w);
+        // Kéo a thả vào giữa ô của b: đổi chỗ lại.
+        let rb = at(&visible(&mut d), b);
+        let center = ((rb.loc.x + rb.size.w / 2) as f64, (rb.loc.y + rb.size.h / 2) as f64);
+        let drop = d.drop_target(a, center, usable).expect("thả được");
+        assert!(d.apply_drop(a, drop));
+        assert_eq!(d.focused(), Some(a));
+        assert_eq!(at(&visible(&mut d), a).loc, rb.loc);
+        // Desktop khác: không làm gì.
+        d.desk = Desk::One;
+        assert!(!d.swap_dir(Direction::Left, usable));
+        assert!(!d.resize_dir(Direction::Left, usable));
+        assert_eq!(d.drop_target(a, center, usable), None);
     }
 }

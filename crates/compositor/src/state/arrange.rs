@@ -61,9 +61,12 @@ impl Comp {
             let floating = self.desks.is_floating(id);
             let snap = if floating { self.desks.float_of(id).and_then(|f| f.snap(id)) } else { None };
             let fullscreen = self.desks.is_fullscreen(id);
-            let maximized = !fullscreen && snap == Some(layout::Snap::Maximized);
+            // Ô phóng to tạm ở Desktop 2 báo app là đang phóng to: nút phóng to của app đổi thành
+            // nút thu lại, bấm vào thì về các ô như cũ.
+            let zoomed = self.desks.zoomed() == Some(id);
+            let maximized = !fullscreen && (zoomed || snap == Some(layout::Snap::Maximized));
             // Cửa sổ tự do xếp nửa / một phần tư màn hình cũng sát cạnh như ô ở Desktop 2.
-            let tiled = !fullscreen && (!floating || (snap.is_some() && !maximized));
+            let tiled = !fullscreen && !maximized && (!floating || snap.is_some());
             let resizing = self.resizing == Some(id);
             if let Some(tl) = w.toplevel() {
                 tl.with_pending_state(|s| {

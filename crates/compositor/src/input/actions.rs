@@ -6,6 +6,7 @@ use layout::Policy;
 use crate::input::keys::Action;
 use crate::ports::ProcessLauncher;
 use crate::state::Comp;
+use crate::state::desks::{Desk, float_area};
 
 /// Mở Spectacle (trình chụp màn hình của KDE) với tham số `args` (`-r` vùng, `-f` cả màn hình,
 /// `-a` cửa sổ đang chọn). Spectacle chụp qua dịch vụ D-Bus của compositor (`services::screenshot`).
@@ -20,7 +21,7 @@ fn spawn_spectacle(launcher: &mut dyn ProcessLauncher, args: &[&str]) {
 }
 
 /// Mở terminal: `terminal =` trong cấu hình (`configured`), biến `TERMINAL`, terminal mặc định của
-/// KDE, rồi konsole, ghostty, foot, alacritty… (xem `domain::apps`). Lệnh có thể kèm tham số.
+/// KDE, rồi tre-term, konsole, ghostty, foot… (xem `domain::apps`). Lệnh có thể kèm tham số.
 pub fn spawn_terminal(launcher: &mut dyn ProcessLauncher, configured: Option<&str>) {
     spawn_terminal_with(launcher, configured, &[]);
 }
@@ -36,7 +37,7 @@ pub fn spawn_terminal_with(launcher: &mut dyn ProcessLauncher, configured: Optio
     if spawn_first_terminal(launcher, &candidates, extra, platform::path::program_exists) {
         return true;
     }
-    eprintln!("Không mở được terminal nào. Đặt `terminal = …` trong cấu hình hoặc cài konsole.");
+    eprintln!("Không mở được terminal nào. Đặt `terminal = …` trong cấu hình hoặc cài tre-term/konsole.");
     false
 }
 
@@ -78,14 +79,35 @@ impl Comp {
                     self.move_window(id, desk);
                 }
             }
-            Action::Snap(dir) => {
+            Action::Shove(dir) => {
                 if let Some(id) = self.desks.focused().filter(|&id| self.desks.is_floating(id)) {
                     if let Some(f) = self.desks.float_of_mut(id) {
                         let next = layout::Snap::step(f.snap(id), dir);
-                        f.set_snap(id, next, crate::state::desks::float_area(out));
+                        f.set_snap(id, next, float_area(out));
                     }
+                } else if !self.desks.swap_dir(dir, out) {
+                    return;
                 }
             }
+            Action::Resize(dir) => {
+                if !self.desks.resize_dir(dir, out) {
+                    return;
+                }
+            }
+            Action::Zoom => match self.desks.desk {
+                Desk::Two => {
+                    let on = self.desks.zoomed().is_none();
+                    if !self.desks.set_zoom(on) {
+                        return;
+                    }
+                }
+                Desk::Three => {
+                    let Some(id) = self.desks.focused().filter(|&id| self.desks.floating.contains(id)) else { return };
+                    let on = !self.desks.floating.is_maximized(id);
+                    self.desks.floating.set_maximized(id, on, float_area(out));
+                }
+                Desk::One => return,
+            },
             Action::Arrow(dir) => self.desks.arrow(dir, out),
             Action::Switch(step) => self.desks.switch(step),
             Action::Equalize => self.desks.tree.equalize(),

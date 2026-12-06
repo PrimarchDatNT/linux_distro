@@ -158,16 +158,18 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 |---|---|
 | `Super` (bấm rồi thả, không kèm phím nào) | Mở / đóng menu ứng dụng (như nút `+` trên thanh bar) |
 | `Super+Space` | Không dùng: để cho bộ gõ (fcitx5 đổi tiếng Việt / tiếng Anh, như bên KDE) |
-| `Super+Enter` hoặc `Ctrl+Alt+T` | Mở terminal: konsole, gọn không thanh menu và thanh công cụ (`terminal =` trong cấu hình để chọn khác) |
+| `Super+Enter` hoặc `Ctrl+Alt+T` | Mở terminal: tre-term (mục Terminal bên dưới); không mở được thì konsole (`terminal =` trong cấu hình để chọn khác) |
 | `Super+1` / `Super+2` / `Super+3` | Desktop 1 / 2 / 3 |
 | `Super+Shift+1` / `2` / `3` | Chuyển cửa sổ đang chọn sang Desktop 1 / 2 / 3 |
 | `Super+M` | Chuyển cửa sổ sang desktop kế tiếp (1 → 2 → 3 → 1) |
 | `Super+W` | Đóng cửa sổ |
 | `Alt+Tab` | Về cửa sổ vừa dùng trước đó trên desktop đang xem; giữ Alt bấm Tab tiếp để lùi xa hơn, `Alt+Shift+Tab` đi ngược lại |
 | `Super+mũi tên` | Chuyển tab (Desktop 1), chuyển ô (Desktop 2), cửa sổ trước/sau (Desktop 3) |
-| `Super+kéo chuột trái` | Desktop 3: di chuyển cửa sổ (nắm ở đâu cũng được) |
+| `Super+kéo chuột trái` | Desktop 2: kéo cửa sổ sang ô khác (thả giữa ô để đổi chỗ, sát mép ô để chia ô đó). Desktop 3: di chuyển cửa sổ (nắm ở đâu cũng được) |
 | `Super+kéo chuột phải` | Desktop 3: đổi cỡ từ góc/mép gần con trỏ nhất |
-| `Super+Shift+mũi tên` | Desktop 3: xếp cửa sổ nửa trái/phải, phóng to, ghép thành một phần tư, thôi xếp |
+| `Super+Shift+mũi tên` | Desktop 2: đổi chỗ cửa sổ với ô bên cạnh. Desktop 3: xếp cửa sổ nửa trái/phải, phóng to, ghép thành một phần tư, thôi xếp |
+| `Super+Ctrl+mũi tên` | Desktop 2: đổi cỡ ô đang chọn (khe gần nhất dời theo mũi tên, mỗi lần 5%) |
+| `Super+F` | Desktop 2: ô đang chọn tạm chiếm cả màn hình, bấm lại để về các ô như cũ. Desktop 3: phóng to / thu về |
 | `Super+V` | Mở / đóng lịch sử clipboard (như KDE) |
 | `Super+L` | Khoá màn hình |
 | `Super+Shift+L` | Khoá rồi tắt màn hình (chạy cả khi đang ở màn khoá) |
@@ -293,6 +295,22 @@ App GTK và app Wayland khác gõ tiếng Việt qua giao thức text-input v3. 
 (Slack, VS Code, Discord…) chạy Wayland với `--enable-wayland-ime` mặc định dùng text-input v1
 (KDE có, distro này không), nên cần thêm `--wayland-text-input-version=3`.
 
+**Desktop 2 (tự chia ô).** Cửa sổ mới tự chia ô (luật ở mục "Luật chia ở Desktop 2"); ô đang chọn
+có viền màu nhấn mảnh trong khe giữa các ô (khi có từ hai ô). Sắp lại các ô:
+
+- `Super+Shift+mũi tên`: đổi chỗ cửa sổ đang chọn (cả nhóm tab của ô) với ô bên cạnh; các ô giữ
+  nguyên cỡ;
+- kéo cửa sổ bằng `Super+chuột trái`, hoặc kéo thanh tiêu đề của app tự vẽ (Brave, app GTK…): thả
+  vào giữa ô khác để đổi chỗ, thả sát mép một ô (một phần tư phía ngoài) để chia ô đó và vào nửa phía
+  mép ấy. Khung xanh mờ cho biết cửa sổ sẽ vào đâu. Kéo một tab ra mép chính ô của nó là tách tab đó
+  thành ô riêng;
+- `Super+Ctrl+mũi tên`: đổi cỡ ô bằng phím, khe gần nhất dời theo mũi tên (ô nở ra nếu khe ở cạnh
+  phía mũi tên, co lại nếu cạnh đó sát mép màn hình); hay kéo khe bằng chuột, bấm đúp khe để chia đều;
+- `Super+F` (hoặc nút phóng to, bấm đúp thanh tiêu đề của app): ô đang chọn tạm chiếm cả màn hình,
+  các ô khác ẩn mà không đổi cỡ. Trong lúc đó `Alt+Tab`, mũi tên, tab trên thanh bar chuyển sang cửa
+  sổ khác thì cửa sổ đó được phóng to. Bấm `Super+F` lần nữa (hay nút thu lại của app) để về các ô
+  như cũ.
+
 **Desktop 3 (cửa sổ tự do).** App mới mở ở cỡ nó tự chọn, đặt vào chỗ ít đè lên cửa sổ khác nhất
 (màn hình trống thì ở giữa). Bấm vào cửa sổ nào thì nó lên trên cùng. Mỗi cửa sổ có thanh tiêu đề mảnh theo màu của distro
 (foot, alacritty, kitty, app Qt, Chromium/Brave khi bật "Use system title bar and borders"…). App tự vẽ
@@ -322,13 +340,19 @@ thanh tiêu đề, kéo, đổi cỡ, xếp nửa màn hình… như ở Desktop
 đó, cửa sổ nổi vẫn hiện. Muốn đưa một cửa sổ nổi vào hẳn một desktop: `Super+Shift+1` / `2` / `3`.
 session.log ghi mỗi lần một cửa sổ được cho nổi và vì sao.
 
+**Terminal (`tre-term`).** `Super+Enter` mở tre-term, terminal của TRE ở repo riêng
+[tre-term](https://github.com/PrimarchDatNT/tre-term) (gói `tre-term`): lõi alacritty_terminal và bộ
+giao diện GPUI của Zed, chữ vẽ như terminal trong Zed, font và màu lấy từ thiết lập Zed. Phím tắt và
+cách dựng xem README của repo đó. Không cài tre-term thì `Super+Enter` mở konsole; muốn terminal khác:
+`terminal =` trong cấu hình.
+
 **Menu ứng dụng.** Bấm nút `+` trên thanh bar hoặc phím Super (bấm một mình): ô tìm kiếm và danh sách
 app của máy (file .desktop trong `/usr/share/applications`, `~/.local/share/applications`; app ẩn hay
 dành riêng cho desktop khác thì không hiện). Gõ để tìm mờ như fzf (tên, loại app, từ khoá, tên chương
 trình; không cần dấu: "trinh duyet" ra Trình duyệt; gõ tắt "ffx" ra Firefox, "tlht" ra Thiết lập hệ
 thống; cú pháp của fzf: `^đầu`, `cuối$`, `'đúng-chữ`, `!loại-trừ`), mũi tên hoặc chuột để chọn, Enter
 hoặc bấm để mở, Esc hoặc bấm ra ngoài để đóng. App chỉ chạy một bản (Slack, Telegram, Discord…) đang
-mở thì nhảy về cửa sổ của nó, ở desktop nào cũng vậy; app mở được nhiều cửa sổ (konsole, trình
+mở thì nhảy về cửa sổ của nó, ở desktop nào cũng vậy; app mở được nhiều cửa sổ (tre-term, trình
 duyệt) thì mở thêm cửa sổ mới. App hay mở đứng trước. App dòng lệnh (htop…) mở trong
 terminal. Tìm mờ dùng thư viện nucleo-matcher (cách chấm điểm của fzf), chạy ngay trong thanh bar.
 
@@ -463,7 +487,7 @@ scale = 1.5              # tỉ lệ cho mọi màn hình; "auto" (mặc định
 scale.HDMI-A-1 = 1       # riêng một màn hình (tên màn hình có trong session.log)
 lock-after = 10          # khoá sau chừng này phút không dùng; 0 = không tự khoá
 lock-command = swaylock  # dùng chương trình khoá khác thay cho tre-lock
-terminal = foot          # terminal mở bằng Super+Enter / Ctrl+Alt+T (mặc định konsole), kèm tham số được
+terminal = foot          # terminal mở bằng Super+Enter / Ctrl+Alt+T (mặc định tre-term, rồi konsole), kèm tham số được
 gaps = 4                 # khe giữa các ô ở Desktop 2 (px); mặc định theo cỡ màn hình: ≤1440 px rộng
                          # thì 4, Full HD 6, lớn hơn 8
 mode = auto              # chế độ màn hình; "auto" (mặc định) = độ phân giải màn hình đề nghị, tần số
@@ -594,7 +618,10 @@ code của niri.
 - Bấm chuột vào cửa sổ để chọn.
 - Kéo khe giữa hai ô ở Desktop 2 để đổi tỉ lệ: con trỏ đổi thành mũi tên co giãn, khe hiện vạch
   xanh, cửa sổ hai bên co giãn ngay khi kéo (mỗi ô giữ tối thiểu 120 px). Bấm đúp vào khe để chia
-  đều hai ô đó.
+  đều hai ô đó. Đổi cỡ bằng phím (`layout::TileTree::resize_dir`), đổi chỗ hai ô (`swap_dir`), kéo
+  cửa sổ sang ô khác (`drop_target` / `apply_drop`, kéo bằng `input::grabs::TileMoveGrab`), phóng to
+  tạm một ô (`Desks::zoomed`: app được báo trạng thái maximized), viền quanh ô đang chọn
+  (`render::decorations::TileRing`, vẽ trong khe giữa các ô).
 - Menu của app (chuột phải, menu thả xuống) giữ chuột và bàn phím: bấm ra ngoài thì menu đóng,
   phím mũi tên và Enter đi vào menu.
 - Xin app không tự vẽ thanh tiêu đề và viền (xdg-decoration, chế độ server-side) để các ô gọn.
@@ -790,6 +817,8 @@ không có thì vẫn lấy được từ RobotoMono Nerd Font Propo (font dự 
    Nhiều ô cùng sát cạnh (ô rộng nằm trên hai ô hẹp) thì về ô vừa ở gần đây nhất (lên rồi xuống là về
    đúng chỗ cũ), chưa ở ô nào thì lấy ô nằm giữa. Cửa sổ thành tab trong một ô: chọn bằng `Alt+Tab`
    hay tab trên thanh bar.
+6. `Super+Shift+mũi tên` đổi chỗ với đúng ô mà `Super+mũi tên` sẽ tới; cửa sổ đổi ô, cỡ các ô giữ
+   nguyên.
 
 ## Việc tiếp theo
 

@@ -3,7 +3,7 @@
 # Sau khi cài: đăng xuất, chọn phiên "TRE" ở màn hình đăng nhập.
 
 pkgname=tre-desktop
-pkgver=0.30.1
+pkgver=0.32.0
 pkgrel=1
 pkgdesc="TRE: desktop viết bằng Rust, compositor Wayland tự viết, ba desktop, thanh bar, màn khoá, màn hình đăng nhập"
 arch=('x86_64' 'aarch64')
@@ -20,11 +20,13 @@ depends=(
   'wayland'
   'pam'
   'ttf-roboto-mono-nerd'
-  # Terminal chính của distro (Super+Enter, Ctrl+Alt+T, app dòng lệnh mở từ menu ứng dụng).
+  # Terminal dự phòng khi không có tre-term (terminal chính: Super+Enter, Ctrl+Alt+T, app dòng lệnh mở
+  # từ menu ứng dụng).
   'konsole'
 )
 makedepends=('rust' 'pkgconf')
 optdepends=(
+  'tre-term: terminal chính (repo tre-term riêng); không có thì Super+Enter mở konsole'
   'foot: terminal nhẹ thay cho konsole (đặt terminal = foot trong cấu hình)'
   'xwayland-satellite: chạy app X11'
   'fcitx5: gõ tiếng Việt (cùng fcitx5-unikey hoặc fcitx5-bamboo)'

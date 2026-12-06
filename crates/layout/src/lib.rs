@@ -195,6 +195,20 @@ impl Layout {
     }
 }
 
+/// Chỗ thả khi kéo một cửa sổ ở Desktop 2 (xem [`TileTree::drop_target`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DropTarget {
+    /// Ô dưới con trỏ.
+    pub leaf: NodeId,
+    /// `None`: đổi chỗ với ô đó. `Some(hướng)`: chia ô đó, cửa sổ vào nửa phía `hướng`.
+    pub side: Option<Direction>,
+    /// Vùng cửa sổ sẽ chiếm sau khi thả, để vẽ khung xem trước.
+    pub rect: Rect,
+}
+
+/// Thả trong phần này (tính theo cỡ ô) sát một mép là chia ô ở mép đó; vào sâu hơn là đổi chỗ.
+const DROP_EDGE: f32 = 0.25;
+
 // ---------------------------------------------------------------------------
 // Desktop 1
 // ---------------------------------------------------------------------------
@@ -501,6 +515,151 @@ impl TileTree {
         }
     }
 
+    /// Đổi chỗ cửa sổ đang chọn (cả nhóm tab của ô) với ô kế bên theo hướng `dir`, đúng ô mà
+    /// [`TileTree::focus_dir`] sẽ tới. Các ô giữ nguyên cỡ, chỉ đổi cửa sổ; ô đang chọn đi theo
+    /// cửa sổ. Trả về `false` nếu không có ô nào ở hướng đó.
+    pub fn swap_dir(&mut self, dir: Direction, area: Rect) -> bool {
+        let Some(cur) = self.focused().map(|l| l.id) else {
+            return false;
+        };
+        let lay = self.layout(area);
+        let Some(next) = next_tile(&lay.tiles, cur, dir, &self.recent) else {
+            return false;
+        };
+        self.swap_leaves(cur, next);
+        self.set_focus(next);
+        true
+    }
+
+    /// Đổi cỡ ô đang chọn bằng phím: dời một khe của nó `step` pixel theo hướng `dir`. Ưu tiên khe
+    /// ở cạnh phía `dir` (ô nở ra); cạnh đó là mép vùng thì dời khe ở cạnh đối diện (ô co lại), để
+    /// khe luôn đi theo mũi tên. Khe nằm trong nhóm gần ô nhất được chọn trước. Trả về `false` nếu
+    /// không có khe nào theo chiều đó, hay khe đã chạm mức tối thiểu (`min_drag`).
+    pub fn resize_dir(&mut self, dir: Direction, step: f32, area: Rect) -> bool {
+        let Some(cur) = self.focused().map(|l| l.id) else {
+            return false;
+        };
+        let (axis, forward) = match dir {
+            Direction::Left => (Dir::Row, false),
+            Direction::Right => (Dir::Row, true),
+            Direction::Up => (Dir::Col, false),
+            Direction::Down => (Dir::Col, true),
+        };
+        // Đi từ ô lên gốc, ghi các nhóm chia theo chiều `axis`: (nhóm, khe trước ô, khe sau ô).
+        let mut groups = Vec::new();
+        let mut node = cur;
+        while let Some((pid, idx)) = self.parent_of(node) {
+            let s = self.find_split(pid).expect("nhóm cha");
+            if s.dir == axis {
+                groups.push((pid, idx.checked_sub(1), (idx + 1 < s.children.len()).then_some(idx)));
+            }
+            node = pid;
+        }
+        // `own`: khe ở cạnh phía mũi tên; không thì cạnh đối diện.
+        let pick = |own: bool| {
+            groups.iter().find_map(|&(pid, before, after)| if forward == own { after } else { before }.map(|i| (pid, i)))
+        };
+        let Some((split, index)) = pick(true).or_else(|| pick(false)) else {
+            return false;
+        };
+        let lay = self.layout(area);
+        let Some(d) = lay.dividers.iter().find(|d| d.split == split && d.index == index) else {
+            return false;
+        };
+        let at = match axis {
+            Dir::Row => d.rect.x,
+            Dir::Col => d.rect.y,
+        } + self.params.gap / 2.0;
+        let weights = |t: &Self| t.find_split(split).map(|s| (s.children[index].weight(), s.children[index + 1].weight()));
+        let before = weights(self);
+        self.drag_divider(split, index, if forward { at + step } else { at - step }, area);
+        weights(self) != before
+    }
+
+    /// Chỗ thả khi đang kéo cửa sổ `win` tới điểm (`x`, `y`): vào giữa một ô là đổi chỗ với ô đó;
+    /// sát mép một ô (một phần tư phía ngoài) là chia ô đó, cửa sổ vào nửa phía mép ấy. Ô nhỏ quá
+    /// (mỗi nửa dưới `min_drag`) thì chỉ đổi chỗ được. `None`: con trỏ ở khe, ngoài vùng, hay ở chính
+    /// ô của cửa sổ (trừ khi kéo một tab ra mép ô để tách thành ô riêng).
+    pub fn drop_target(&self, win: WinId, x: f32, y: f32, area: Rect) -> Option<DropTarget> {
+        let from = self.leaf_of(win)?;
+        let lay = self.layout(area);
+        let t = lay.tiles.iter().find(|t| {
+            let r = t.rect;
+            x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+        })?;
+        let r = t.rect;
+        let (fx, fy) = ((x - r.x) / r.w.max(1.0), (y - r.y) / r.h.max(1.0));
+        let (near, side) = [(fx, Direction::Left), (1.0 - fx, Direction::Right), (fy, Direction::Up), (1.0 - fy, Direction::Down)]
+            .into_iter()
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .expect("bốn mép");
+        let Params { gap, min_drag, .. } = self.params;
+        let (half_w, half_h) = ((r.w - gap) / 2.0, (r.h - gap) / 2.0);
+        let fits = match side {
+            Direction::Left | Direction::Right => half_w >= min_drag,
+            Direction::Up | Direction::Down => half_h >= min_drag,
+        };
+        let side = (near < DROP_EDGE && fits).then_some(side);
+        let tabs = self.find_leaf(from).map_or(0, |l| l.wins.len());
+        if t.leaf == from && (side.is_none() || tabs < 2) {
+            return None;
+        }
+        let rect = match side {
+            None => r,
+            Some(Direction::Left) => Rect::new(r.x, r.y, half_w, r.h),
+            Some(Direction::Right) => Rect::new(r.x + r.w - half_w, r.y, half_w, r.h),
+            Some(Direction::Up) => Rect::new(r.x, r.y, r.w, half_h),
+            Some(Direction::Down) => Rect::new(r.x, r.y + r.h - half_h, r.w, half_h),
+        };
+        Some(DropTarget { leaf: t.leaf, side, rect })
+    }
+
+    /// Thả cửa sổ `win` vào chỗ `drop` (xem [`TileTree::drop_target`]): đổi chỗ với ô đó, hoặc rời
+    /// ô của nó, chia ô đó và vào nửa phía `side`. Cửa sổ được chọn sau khi thả.
+    pub fn apply_drop(&mut self, win: WinId, drop: DropTarget) -> bool {
+        let Some(from) = self.leaf_of(win) else {
+            return false;
+        };
+        if self.find_leaf(drop.leaf).is_none() {
+            return false;
+        }
+        let Some(side) = drop.side else {
+            let swapped = self.swap_leaves(from, drop.leaf);
+            self.focus_window(win);
+            return swapped;
+        };
+        if from == drop.leaf && self.find_leaf(from).is_some_and(|l| l.wins.len() < 2) {
+            return false;
+        }
+        // Mã ô không đổi khi cây gom nhóm lại, nên `drop.leaf` vẫn đúng sau khi bỏ cửa sổ ra.
+        self.remove(win);
+        let (dir, before) = match side {
+            Direction::Left => (Dir::Row, true),
+            Direction::Right => (Dir::Row, false),
+            Direction::Up => (Dir::Col, true),
+            Direction::Down => (Dir::Col, false),
+        };
+        self.split_leaf_at(drop.leaf, win, dir, before);
+        true
+    }
+
+    /// Đổi cửa sổ (cả nhóm tab) của hai ô cho nhau; ô giữ nguyên chỗ và cỡ.
+    fn swap_leaves(&mut self, a: NodeId, b: NodeId) -> bool {
+        if a == b {
+            return false;
+        }
+        let (Some(la), Some(lb)) = (self.find_leaf(a).cloned(), self.find_leaf(b).cloned()) else {
+            return false;
+        };
+        if let Some(l) = self.find_leaf_mut(a) {
+            (l.wins, l.active) = (lb.wins, lb.active);
+        }
+        if let Some(l) = self.find_leaf_mut(b) {
+            (l.wins, l.active) = (la.wins, la.active);
+        }
+        true
+    }
+
     /// Chọn ô `id`, nhớ vào [`TileTree::recent`].
     fn set_focus(&mut self, id: NodeId) {
         self.focus = Some(id);
@@ -616,25 +775,31 @@ impl TileTree {
 
     /// Chia ô `target`, cửa sổ mới vào bên phải (`Row`) hoặc bên dưới (`Col`).
     fn split_leaf(&mut self, target: NodeId, win: WinId, dir: Dir) -> NodeId {
+        self.split_leaf_at(target, win, dir, false)
+    }
+
+    /// Chia ô `target`, cửa sổ mới vào bên phải / bên dưới, hoặc bên trái / bên trên nếu `before`.
+    fn split_leaf_at(&mut self, target: NodeId, win: WinId, dir: Dir, before: bool) -> NodeId {
         let id = self.alloc();
         let mut leaf = Leaf { id, wins: vec![win], active: win, weight: 1.0 };
         let same_dir_parent = self
             .parent_of(target)
             .filter(|&(pid, _)| self.find_split(pid).map(|s| s.dir) == Some(dir));
         if let Some((pid, idx)) = same_dir_parent {
-            // Nhóm cha đã chia cùng hướng: chen ô mới ngay sau, chia đôi phần của ô cũ.
+            // Nhóm cha đã chia cùng hướng: chen ô mới ngay cạnh, chia đôi phần của ô cũ.
             let p = self.find_split_mut(pid).expect("nhóm cha");
             let half = p.children[idx].weight() / 2.0;
             p.children[idx].set_weight(half);
             leaf.weight = half;
-            p.children.insert(idx + 1, Node::Leaf(leaf));
+            p.children.insert(if before { idx } else { idx + 1 }, Node::Leaf(leaf));
         } else {
-            // Thay ô cũ bằng một nhóm mới chứa [ô cũ, ô mới].
+            // Thay ô cũ bằng một nhóm mới chứa ô cũ và ô mới.
             let sid = self.alloc();
             self.replace_node(target, |mut old| {
                 let weight = old.weight();
                 old.set_weight(1.0);
-                Node::Split(Split { id: sid, dir, weight, children: vec![old, Node::Leaf(leaf)] })
+                let children = if before { vec![Node::Leaf(leaf), old] } else { vec![old, Node::Leaf(leaf)] };
+                Node::Split(Split { id: sid, dir, weight, children })
             });
         }
         self.set_focus(id);
@@ -1222,5 +1387,171 @@ mod tests {
         d.remove(2);
         assert_eq!(d.active(), None);
         assert!(d.is_empty());
+    }
+
+    /// Vị trí đang hiện của cửa sổ `win` (ô chứa nó).
+    fn rect_of(t: &TileTree, win: WinId, area: Rect) -> Rect {
+        let leaf = t.leaves().iter().find(|l| l.wins.contains(&win)).map(|l| l.id).expect("cửa sổ có ô");
+        t.layout(area).rect(leaf).expect("ô có vị trí")
+    }
+
+    /// Tâm của vùng `r`.
+    fn mid(r: Rect) -> (f32, f32) {
+        r.center()
+    }
+
+    #[test]
+    fn swap_moves_the_window_and_keeps_the_tile_sizes() {
+        let mut t = TileTree::default();
+        for w in 1..=3 {
+            t.insert(w, Policy::Smart, LAPTOP); // 1 | (2 / 3)
+        }
+        // Vừa ở ô 2 rồi sang ô 1: mũi tên phải về ô 2 (ô vừa ở), không phải ô 3.
+        t.focus_window(2);
+        t.focus_window(1);
+        let left = rect_of(&t, 1, LAPTOP);
+        let top_right = rect_of(&t, 2, LAPTOP);
+        assert!(!t.swap_dir(Direction::Left, LAPTOP), "không có ô bên trái");
+        assert!(t.swap_dir(Direction::Right, LAPTOP));
+        assert_eq!(rect_of(&t, 1, LAPTOP), top_right, "cửa sổ 1 sang ô của 2");
+        assert_eq!(rect_of(&t, 2, LAPTOP), left);
+        assert_eq!(t.focused_window(), Some(1), "ô đang chọn đi theo cửa sổ");
+        // Đi tiếp xuống rồi quay lại: cửa sổ 1 về ô trái như cũ.
+        assert!(t.swap_dir(Direction::Down, LAPTOP));
+        assert_eq!(t.focused_window(), Some(1));
+        assert!(t.swap_dir(Direction::Left, LAPTOP));
+        assert_eq!(rect_of(&t, 1, LAPTOP), left);
+    }
+
+    #[test]
+    fn swap_carries_the_whole_tab_group() {
+        let params = Params { min_w: 600.0, min_h: 600.0, ..Params::default() };
+        let mut t = TileTree::new(params);
+        t.insert(1, Policy::Smart, WIDE);
+        t.insert(2, Policy::Smart, WIDE); // 1 | 2
+        t.insert(3, Policy::Smart, WIDE); // hết chỗ: 3 thành tab cạnh 2
+        assert_eq!(t.leaves().len(), 2);
+        assert!(t.swap_dir(Direction::Left, WIDE));
+        let leaves = t.leaves();
+        assert_eq!(leaves[0].wins, vec![2, 3]);
+        assert_eq!(leaves[0].active, 3);
+        assert_eq!(leaves[1].wins, vec![1]);
+    }
+
+    #[test]
+    fn keyboard_resize_moves_the_divider_along_the_arrow() {
+        let mut t = TileTree::default();
+        t.insert(1, Policy::Smart, LAPTOP);
+        t.insert(2, Policy::Smart, LAPTOP); // 1 | 2, ô 2 đang chọn
+        let ratio = |t: &TileTree| t.layout(LAPTOP).dividers[0].ratio;
+        assert!(approx(ratio(&t), 0.5));
+        // Ô bên phải không có khe bên phải: dời khe bên trái của nó, sang phải (ô co lại).
+        assert!(t.resize_dir(Direction::Right, 63.0, LAPTOP));
+        assert!(ratio(&t) > 0.55);
+        assert!(t.resize_dir(Direction::Left, 63.0, LAPTOP));
+        assert!((ratio(&t) - 0.5).abs() < 0.01);
+        // Ô bên trái: khe bên phải của nó, ô nở ra.
+        t.focus_window(1);
+        assert!(t.resize_dir(Direction::Left, 63.0, LAPTOP));
+        assert!(ratio(&t) < 0.45);
+        // Không có khe ngang nào.
+        assert!(!t.resize_dir(Direction::Up, 63.0, LAPTOP));
+        // Chạm mức tối thiểu thì thôi.
+        for _ in 0..20 {
+            t.resize_dir(Direction::Left, 63.0, LAPTOP);
+        }
+        assert!(!t.resize_dir(Direction::Left, 63.0, LAPTOP));
+        assert!(rect_of(&t, 1, LAPTOP).w >= t.params.min_drag - 0.5);
+    }
+
+    #[test]
+    fn keyboard_resize_picks_the_nearest_group() {
+        let mut t = TileTree::default();
+        for w in 1..=3 {
+            t.insert(w, Policy::Smart, LAPTOP); // 1 | (2 / 3)
+        }
+        t.focus_window(2);
+        let h2 = rect_of(&t, 2, LAPTOP).h;
+        let w1 = rect_of(&t, 1, LAPTOP).w;
+        assert!(t.resize_dir(Direction::Down, 50.0, LAPTOP));
+        assert!(approx(rect_of(&t, 2, LAPTOP).h, h2 + 50.0), "khe giữa 2 và 3 xuống 50 px");
+        assert!(approx(rect_of(&t, 1, LAPTOP).w, w1), "cột trái không đổi");
+        assert!(t.resize_dir(Direction::Right, 50.0, LAPTOP));
+        assert!(approx(rect_of(&t, 1, LAPTOP).w, w1 + 50.0), "khe giữa hai cột sang phải");
+    }
+
+    #[test]
+    fn drop_in_the_middle_swaps_and_near_an_edge_splits() {
+        let mut t = TileTree::default();
+        t.insert(1, Policy::Smart, LAPTOP);
+        t.insert(2, Policy::Smart, LAPTOP); // 1 | 2
+        let r2 = rect_of(&t, 2, LAPTOP);
+        let (cx, cy) = mid(r2);
+        // Thả vào chính ô của nó: không làm gì.
+        let (lx, ly) = mid(rect_of(&t, 1, LAPTOP));
+        assert_eq!(t.drop_target(1, lx, ly, LAPTOP), None);
+        // Thả giữa ô 2: đổi chỗ, khung xem trước là cả ô.
+        let d = t.drop_target(1, cx, cy, LAPTOP).expect("đổi chỗ");
+        assert_eq!((d.side, d.rect), (None, r2));
+        // Thả sát mép dưới ô 2: chia ô 2, cửa sổ 1 vào nửa dưới.
+        let d = t.drop_target(1, cx, r2.y + r2.h - 10.0, LAPTOP).expect("chia");
+        assert_eq!(d.side, Some(Direction::Down));
+        assert!(approx(d.rect.h, (r2.h - 8.0) / 2.0) && approx(d.rect.y + d.rect.h, r2.y + r2.h));
+        assert!(t.apply_drop(1, d));
+        // 1 rời cột trái, 2 chiếm cả hàng trên, 1 ở dưới; cửa sổ 1 đang chọn.
+        let (a, b) = (rect_of(&t, 2, LAPTOP), rect_of(&t, 1, LAPTOP));
+        assert!(approx(a.w, LAPTOP.w) && approx(b.w, LAPTOP.w) && b.y > a.y);
+        assert_eq!(t.focused_window(), Some(1));
+        // Ở khe giữa hai ô: không thả được.
+        let gap_y = a.y + a.h + 4.0;
+        assert_eq!(t.drop_target(1, a.x + 50.0, gap_y, LAPTOP), None);
+        // Giữa ô: đổi chỗ.
+        let (cx, cy) = mid(a);
+        let d = t.drop_target(1, cx, cy, LAPTOP).unwrap();
+        assert!(t.apply_drop(1, d));
+        assert!(rect_of(&t, 1, LAPTOP).y < rect_of(&t, 2, LAPTOP).y);
+    }
+
+    #[test]
+    fn drop_on_the_left_edge_puts_the_window_first() {
+        let mut t = TileTree::default();
+        for w in 1..=3 {
+            t.insert(w, Policy::Smart, WIDE); // 1 | 2 | (3) …
+        }
+        let r1 = rect_of(&t, 1, WIDE);
+        let d = t.drop_target(3, r1.x + 5.0, r1.y + r1.h / 2.0, WIDE).unwrap();
+        assert_eq!(d.side, Some(Direction::Left));
+        assert!(t.apply_drop(3, d));
+        let x = |w| rect_of(&t, w, WIDE).x;
+        assert!(x(3) < x(1), "3 nằm bên trái 1");
+    }
+
+    #[test]
+    fn dragging_a_tab_to_the_edge_of_its_own_tile_tears_it_off() {
+        let params = Params { min_w: 2000.0, ..Params::default() };
+        let mut t = TileTree::new(params);
+        t.insert(1, Policy::Smart, LAPTOP);
+        t.insert(2, Policy::Smart, LAPTOP); // tab trong cùng ô
+        let r = rect_of(&t, 2, LAPTOP);
+        let (cx, cy) = mid(r);
+        assert_eq!(t.drop_target(2, cx, cy, LAPTOP), None, "giữa chính ô của nó");
+        let d = t.drop_target(2, r.x + r.w - 5.0, cy, LAPTOP).expect("tách tab");
+        assert!(t.apply_drop(2, d));
+        assert_eq!(t.leaves().len(), 2);
+        assert!(rect_of(&t, 2, LAPTOP).x > rect_of(&t, 1, LAPTOP).x);
+        // Ô chỉ có một cửa sổ: kéo ra mép chính nó không làm gì.
+        let r = rect_of(&t, 2, LAPTOP);
+        assert_eq!(t.drop_target(2, r.x + r.w - 5.0, r.y + r.h / 2.0, LAPTOP), None);
+    }
+
+    #[test]
+    fn tiny_tiles_only_swap() {
+        let params = Params { min_drag: 1000.0, ..Params::default() };
+        let mut t = TileTree::new(params);
+        t.insert(1, Policy::Smart, LAPTOP);
+        t.insert(2, Policy::Smart, LAPTOP);
+        let r2 = rect_of(&t, 2, LAPTOP);
+        let d = t.drop_target(1, r2.x + r2.w - 5.0, r2.y + r2.h / 2.0, LAPTOP).unwrap();
+        assert_eq!(d.side, None, "nửa ô sẽ nhỏ hơn mức tối thiểu");
     }
 }

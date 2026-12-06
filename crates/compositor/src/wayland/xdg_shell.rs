@@ -20,7 +20,7 @@ use smithay::wayland::shell::xdg::{
 };
 use smithay::delegate_xdg_shell;
 
-use crate::state::desks::float_area;
+use crate::state::desks::{Desk, float_area};
 use crate::input::grabs::Edges;
 use crate::state::Comp;
 use layout::WinId;
@@ -131,12 +131,21 @@ impl XdgShellHandler for Comp {
         }
     }
 
-    /// Người dùng kéo thanh tiêu đề do app vẽ. Chỉ cửa sổ tự do (Desktop 3) mới di chuyển được;
-    /// ở Desktop 1 và 2 compositor xếp cửa sổ nên bỏ qua.
+    /// Người dùng kéo thanh tiêu đề do app vẽ: cửa sổ tự do (Desktop 3, lớp nổi) di chuyển theo
+    /// chuột; ô ở Desktop 2 được kéo sang ô khác (thả vào giữa ô để đổi chỗ, sát mép để chia ô đó).
+    /// Desktop 1 bỏ qua.
     fn move_request(&mut self, surface: ToplevelSurface, _seat: wl_seat::WlSeat, serial: Serial) {
-        let Some(id) = self.floating_id(&surface) else { return };
+        if self.lock.active() {
+            return;
+        }
+        let Some(id) = self.desks.id_of(surface.wl_surface()) else { return };
         let Some(start) = self.client_grab_start(&surface, serial) else { return };
-        self.start_move(id, start, serial);
+        if self.desks.is_floating(id) {
+            self.start_move(id, start, serial);
+        } else if self.desks.can_drag_tile(id) {
+            // Desktop 2: kéo thanh tiêu đề của app (Brave, app GTK…) để chuyển nó sang ô khác.
+            self.start_tile_move(id, start, serial);
+        }
     }
 
     /// Người dùng kéo mép cửa sổ do app vẽ (chỉ cửa sổ tự do).
@@ -222,6 +231,17 @@ impl Comp {
             if let Some(f) = self.desks.float_of_mut(id) {
                 f.set_maximized(id, on, area);
                 self.arrange();
+            } else if self.desks.desk == Desk::Two && self.desks.tree.contains(id) && !self.lock.active() {
+                // Nút phóng to (hay bấm đúp thanh tiêu đề) của app ở Desktop 2: ô của nó tạm chiếm
+                // cả vùng, như `Super+F`. Nút thu lại thì về các ô như cũ.
+                if on {
+                    self.desks.focus(id);
+                    self.desks.set_zoom(true);
+                    self.arrange();
+                } else if self.desks.zoomed() == Some(id) {
+                    self.desks.set_zoom(false);
+                    self.arrange();
+                }
             }
         }
         // Giao thức đòi một configure trả lời, kể cả khi không đổi gì (Desktop 1, 2).
