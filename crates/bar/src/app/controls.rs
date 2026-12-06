@@ -404,6 +404,7 @@ impl Bar {
     }
 
     pub(super) fn system_changed(&mut self, mut system: System) {
+        self.startup_done(Part::System);
         // Vừa bấm phím âm lượng / độ sáng: mức đọc được lúc này có thể là mức trước khi đổi.
         if self.media_hold.is_some_and(|t| Instant::now() < t) {
             system.audio = self.system.audio.clone();
@@ -426,6 +427,7 @@ impl Bar {
     pub(super) fn tray_changed(&mut self, update: TrayUpdate) {
         match update {
             TrayUpdate::Items(items) => {
+                self.startup_done(Part::Tray);
                 // App đang xem menu vừa thoát: về trang chính.
                 if let Some(key) = &self.ui.tray_key {
                     if !items.iter().any(|t| t.key == *key) {

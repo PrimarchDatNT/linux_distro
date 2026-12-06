@@ -176,12 +176,21 @@ pub struct Frame<'a> {
     /// không (cửa sổ vừa đổi).
     pub tab_scroll: usize,
     pub reveal_focused: bool,
+    /// Lúc vừa vào phiên: độ sáng từng ô vuông chờ các phần của bar đọc xong (`model::startup`);
+    /// `None` khi đã xong.
+    pub startup: Option<&'a [f32]>,
 }
 
 /// Cỡ biểu tượng app trên tab cửa sổ (pixel logic).
 pub const TAB_ICON: f32 = 16.0;
 
 
+
+/// Màu giữa `a` (`t` = 0) và `b` (`t` = 1).
+fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
+    std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
+}
 
 /// Chữ nằm giữa theo chiều dọc của thanh bar (đường chân chữ làm tròn theo pixel thật để mọi chữ
 /// trên bar thẳng hàng); trả về bề rộng (pixel logic).
@@ -340,6 +349,16 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         }
         regions.push(Region::span(x, x + slot, Hit::Tray(i)));
         tx_end = x;
+    }
+    // Hàng ô vuông chờ các phần của bar đọc xong, lúc vừa vào phiên.
+    if let Some(levels) = f.startup {
+        let (size, gap) = (5.0, 3.0);
+        let x0 = tx_end - 8.0 - (levels.len() as f32 * (size + gap) - gap);
+        let y = (HEIGHT as f32 - 1.0 - size) / 2.0;
+        for (i, level) in levels.iter().enumerate() {
+            p.round_rect(x0 + i as f32 * (size + gap), y, size, size, 1.5, mix(PAGE, accent(), *level));
+        }
+        tx_end = x0 - 2.0;
     }
     let tabs_end = tx_end - 10.0;
 

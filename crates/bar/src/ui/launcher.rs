@@ -105,7 +105,8 @@ pub fn draw(fonts: &mut Fonts, apps: &[App], l: &Launcher, icons: &HashMap<Strin
     }
     // Danh sách.
     if l.results.is_empty() {
-        let msg = "No apps found";
+        // máy nào cũng có app: danh sách rỗng là lần đọc đầu tiên lúc bar mở chưa xong
+        let msg = if apps.is_empty() { "Loading apps…" } else { "No apps found" };
         let w = p.measure(r, msg, 13.0);
         p.text_mid(r, msg, 13.0, (WIDTH - w) / 2.0, LIST_Y + ROWS as f32 * ROW_H / 2.0, MUTED);
         return c;

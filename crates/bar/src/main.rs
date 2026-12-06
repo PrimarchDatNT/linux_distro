@@ -57,6 +57,7 @@ fn preview(path: &str, width: u32, scale: f32, desk: u8, extra_windows: usize) {
         clipboard: Some(false),
         tab_scroll: 0,
         reveal_focused: true,
+        startup: None,
         names: &model::apps::name_map(&model::apps::sample_apps()),
         tab_icons: &tab_icons,
     };

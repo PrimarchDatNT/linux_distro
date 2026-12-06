@@ -62,8 +62,10 @@ pub fn spawn() -> (Tray, Channel<TrayUpdate>) {
     let (out, ch) = channel::channel();
     let tx2 = tx.clone();
     std::thread::spawn(move || {
-        if let Err(e) = run(tx2, rx, out) {
+        if let Err(e) = run(tx2, rx, out.clone()) {
             eprintln!("Khay ứng dụng chạy nền không chạy được (D-Bus): {e}");
+            // khay trống, nhưng bar không phải chờ nó (hàng ô vuông lúc vào phiên)
+            let _ = out.send(TrayUpdate::Items(Vec::new()));
         }
     });
     (Tray { tx }, ch)
@@ -170,9 +172,10 @@ fn run(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Msg>, out: channel::Sender<Tray
     if !own {
         dbus::listen(&conn, "type='signal',interface='org.kde.StatusNotifierWatcher'", tx.clone(), |_| Some(Msg::ItemsChanged))?;
     }
-    let _ = tx.send(Msg::ItemsChanged);
-
     let mut state = State { conn, own, shared, known: Vec::new(), finder: IconFinder::new() };
+    // Danh sách đầu tiên luôn gửi, kể cả khi trống: bar biết khay đã sẵn sàng.
+    state.sync_items();
+    let _ = out.send(TrayUpdate::Items(state.known.iter().map(|k| k.item.clone()).collect()));
     for msg in rx {
         state.handle(msg, &out);
     }

@@ -119,6 +119,7 @@ impl Bar {
     pub(super) fn clip_event(&mut self, event: ClipEvent) {
         match event {
             ClipEvent::Loaded(items) => {
+                self.startup_done(crate::model::startup::Part::Clipboard);
                 // Mục chép trong lúc đang đọc đứng trước mục đã lưu.
                 let fresh = std::mem::take(&mut self.clip.history.items);
                 self.clip.history.items = items;

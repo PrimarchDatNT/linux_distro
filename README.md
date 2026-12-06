@@ -355,6 +355,16 @@ hoặc bấm để mở, Esc hoặc bấm ra ngoài để đóng. App chỉ ch�
 mở thì nhảy về cửa sổ của nó, ở desktop nào cũng vậy; app mở được nhiều cửa sổ (tre-term, trình
 duyệt) thì mở thêm cửa sổ mới. App hay mở đứng trước. App dòng lệnh (htop…) mở trong
 terminal. Tìm mờ dùng thư viện nucleo-matcher (cách chấm điểm của fzf), chạy ngay trong thanh bar.
+Menu mở ngay, không đọc đĩa lúc bấm: danh sách app đọc ở luồng nền lúc thanh bar mở (mỗi lần mở menu
+đọc lại ở nền, app vừa cài hiện sau một chút), biểu tượng của mọi app cũng tìm trước ở nền, chỉ đọc
+đĩa khi đĩa rảnh (bấm Super lúc nó chưa xong thì nó được đọc như thường; dòng nào chưa có biểu tượng
+thì tạm hiện chữ cái đầu). Trên ổ cứng quay, lần bấm Super đầu tiên sau khi vào phiên trước đây phải
+đợi vài giây.
+
+**Hàng ô vuông trên thanh bar lúc vừa vào phiên.** Bên trái khay ứng dụng, năm ô vuông nhỏ là năm phần
+thanh bar đọc lúc mở: trạng thái máy (mạng, Bluetooth, âm lượng, pin), khay ứng dụng, danh sách app,
+biểu tượng của menu ứng dụng, lịch sử clipboard. Phần nào xong thì ô đó sáng hẳn, các ô còn chờ có
+vệt sáng chạy qua; xong hết thì hàng ô tắt (quá một phút thì cũng tắt).
 
 **Trung tâm điều khiển.** Bấm nhóm biểu tượng trạng thái hoặc đồng hồ ở góc phải thanh bar:
 

@@ -284,7 +284,7 @@ fn is_generic_app_icon(path: &Path) -> bool {
 
 /// Đọc ảnh biểu tượng; biểu tượng "-symbolic" (vẽ một màu, theme để màu xám đậm cho nền sáng) được
 /// tô lại bằng màu chữ của thanh để đọc được trên nền tối.
-fn load_path(path: &Path, want: u32) -> Option<Icon> {
+pub fn load_path(path: &Path, want: u32) -> Option<Icon> {
     let mut icon = load_file(path, want)?;
     if path.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.ends_with("-symbolic")) {
         tint(&mut icon, SYMBOLIC_RGB);

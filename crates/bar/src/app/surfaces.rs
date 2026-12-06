@@ -2,6 +2,7 @@
 //! vẽ rồi gắn ảnh vào bề mặt (wl_shm, tỉ lệ lẻ qua viewport).
 
 use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::compositor::Region as WlRegionObj;
@@ -22,12 +23,26 @@ use ui_kit::wl::{self, NoEvents};
 use crate::model::apps;
 use crate::services::apps as app_files;
 use crate::ui::bar::{self as bar_ui, Frame, HEIGHT};
-use crate::services::icons::IconFinder;
+use crate::services::icons::{self, IconFinder};
 use crate::ui::launcher::{self, Launcher};
 use crate::ui::osd::{self, Osd};
 use crate::ui::panel::{self};
 
 use super::*;
+
+/// Mức ưu tiên đọc đĩa: lớp "idle" chỉ được phục vụ khi không ai khác cần đĩa; lớp thường, mức giữa
+/// như mọi chương trình. BFQ (bộ lập lịch CachyOS đặt cho ổ quay) và mq-deadline đều theo các lớp này.
+const IO_IDLE: libc::c_long = 3 << 13;
+const IO_NORMAL: libc::c_long = 2 << 13 | 4;
+
+/// Đặt mức ưu tiên đọc đĩa cho luồng `tid` (0: luồng đang chạy).
+fn set_io_priority(tid: libc::pid_t, prio: libc::c_long) {
+    const IOPRIO_WHO_PROCESS: libc::c_long = 1;
+    // An toàn: lời gọi hệ thống chỉ đổi mức ưu tiên đọc đĩa của một luồng, không đụng tới bộ nhớ nào.
+    unsafe {
+        libc::syscall(libc::SYS_ioprio_set, IOPRIO_WHO_PROCESS, tid as libc::c_long, prio);
+    }
+}
 
 /// Vẽ bề mặt trong suốt (bấm ra ngoài bảng/menu là đóng): một điểm ảnh trong suốt giãn ra cả màn
 /// hình nếu có viewport, không thì ảnh trong suốt đúng cỡ.
@@ -79,6 +94,11 @@ impl Bar {
         }
     }
 
+    /// Một phần bar đọc lúc mở đã xong (hàng ô vuông trên bar; bộ hẹn giờ của nó vẽ lại).
+    pub(super) fn startup_done(&mut self, part: Part) {
+        self.startup.mark(part, self.started.elapsed());
+    }
+
     /// Đọc lại danh sách app ở luồng nền (xong thì `apps_loaded`), nhiều nhất 10 giây một lần.
     fn reload_apps(&mut self) {
         let now = Instant::now();
@@ -86,9 +106,9 @@ impl Bar {
             return;
         }
         self.apps_reload_at = Some(now);
-        let tx = self.apps_tx.clone();
+        let tx = self.loaded_tx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(app_files::load_all());
+            let _ = tx.send(Loaded::Apps(app_files::load_all()));
         });
     }
 
@@ -123,6 +143,8 @@ impl Bar {
         self.load_tab_icons();
         // Nút clipboard tô nền khi trang Clipboard đang mở (`draw_panel` vẽ lại bar khi đổi).
         self.clip_button_open = self.panel.is_some() && self.ui.page == panel::Page::Clipboard;
+        let now = self.started.elapsed();
+        let startup = self.startup.visible(now).then(|| self.startup.levels(now));
         let frame = Frame {
             state: &self.state,
             clock: &self.clock,
@@ -135,6 +157,7 @@ impl Bar {
             reveal_focused: self.reveal_focused,
             names: &self.app_names,
             tab_icons: &self.tab_icons,
+            startup: startup.as_ref().map(|l| l.as_slice()),
         };
         let (canvas, regions, layout) = bar_ui::draw(&mut self.fonts, &frame, self.width, self.scale);
         self.regions = regions;
@@ -274,27 +297,93 @@ impl Bar {
         self.draw();
     }
 
-    /// Danh sách app đọc xong ở luồng nền (lúc bar vừa mở): tên và biểu tượng cho tab. Tab đã vẽ
-    /// trước đó (chưa biết tên biểu tượng của app) thì tìm lại biểu tượng.
-    pub(super) fn apps_loaded(&mut self, all: &[App]) {
-        self.app_names = apps::name_map(all);
-        self.app_icon_names = apps::icon_map(all);
+    /// Danh sách app đọc xong ở luồng nền (lúc bar mở, lúc mở menu ứng dụng, lúc tìm lại biểu tượng
+    /// tab): tên và biểu tượng cho tab, danh sách cho menu. Tab đã vẽ trước đó thì tìm lại biểu tượng
+    /// (app vừa cài hiện đúng hình); menu đang mở thì lọc lại, giữ dòng đang chọn.
+    pub(super) fn apps_loaded(&mut self, all: Vec<App>) {
+        self.startup_done(Part::Apps);
+        self.app_names = apps::name_map(&all);
+        self.app_icon_names = apps::icon_map(&all);
+        if !self.menu_icons_warming {
+            self.menu_icons_warming = true;
+            self.warm_menu_icons(&all);
+        }
+        let selected = self.menu.results.get(self.menu.selected).and_then(|&i| self.apps.get(i)).map(|a| a.id.clone());
+        self.apps = all;
+        // `results` trỏ vào danh sách app: đổi danh sách là lọc lại, kể cả khi menu đang đóng
+        self.menu.refresh(&self.apps, &self.app_counts);
+        if let Some(pos) = selected.and_then(|id| self.menu.results.iter().position(|&i| self.apps[i].id == id)) {
+            self.menu.move_by(pos as i32);
+        }
+        self.draw_launcher();
         self.reset_tab_icons();
         self.draw();
     }
 
-    /// Mở menu ứng dụng: đọc lại danh sách app (app vừa cài cũng có), đóng trung tâm điều khiển.
+    /// Tìm trước biểu tượng menu của mọi app ở luồng nền, theo thứ tự menu hiện lúc mở, và đọc luôn
+    /// file ảnh vào bộ nhớ đệm của hệ thống: lần bấm Super đầu tiên sau khi vào phiên không phải duyệt
+    /// theme biểu tượng trên đĩa còn nguội (vài giây trên ổ cứng quay). Kết quả gửi về từng đợt, trang
+    /// đầu của menu trước. Luồng này chỉ đọc đĩa khi đĩa rảnh, không làm chậm app người dùng đang mở;
+    /// menu mở lúc nó chưa xong thì được đọc như thường (`open_launcher`). Ảnh chỉ được vẽ khi dòng đó
+    /// hiện trên menu.
+    fn warm_menu_icons(&self, all: &[App]) {
+        let mut seen = HashSet::new();
+        let names: Vec<String> = apps::search(all, "", &self.app_counts)
+            .into_iter()
+            .map(|i| all[i].icon.clone())
+            .filter(|n| !n.is_empty() && seen.insert(n.clone()))
+            .collect();
+        let want = (launcher::ICON * ui_kit::scale::buffer_scale(self.scale, self.viewport.is_some())).round() as u32;
+        let (tx, tid) = (self.loaded_tx.clone(), self.menu_icons_tid.clone());
+        std::thread::spawn(move || {
+            // An toàn: gettid chỉ trả về mã của luồng này.
+            tid.store(unsafe { libc::gettid() }, Ordering::Relaxed);
+            set_io_priority(0, IO_IDLE);
+            let mut finder = IconFinder::for_menu();
+            let mut found = Vec::new();
+            for (n, name) in names.into_iter().enumerate() {
+                let path = finder.find(&name, None, want);
+                if let Some(path) = &path {
+                    let _ = std::fs::read(path);
+                }
+                found.push((name, path));
+                if n + 1 == launcher::ROWS || found.len() == 32 {
+                    let _ = tx.send(Loaded::MenuIcons(std::mem::take(&mut found), None));
+                }
+            }
+            tid.store(0, Ordering::Relaxed);
+            let _ = tx.send(Loaded::MenuIcons(found, Some(finder)));
+        });
+    }
+
+    /// Một đợt biểu tượng menu luồng nền tìm ra (đợt cuối kèm bộ tìm): menu đang mở thì vẽ lại.
+    pub(super) fn menu_icons_found(&mut self, found: Vec<(String, Option<PathBuf>)>, finder: Option<IconFinder>) {
+        self.menu_icon_paths.extend(found);
+        if finder.is_some() {
+            self.icon_finder = finder;
+            self.startup_done(Part::AppIcons);
+        }
+        self.draw_launcher();
+    }
+
+    /// Mở menu ứng dụng ngay với danh sách app đã có, đóng trung tâm điều khiển. Danh sách được đọc
+    /// lại ở luồng nền (app vừa cài cũng có, xong thì menu tự cập nhật): đọc lại ngay lúc bấm thì lần
+    /// bấm đầu sau khi vào phiên phải đợi vài giây trên ổ cứng quay.
     pub(super) fn open_launcher(&mut self) {
         if self.launcher.is_some() {
             return;
         }
         self.close_panel();
-        self.apps = app_files::load_all();
-        self.app_names = apps::name_map(&self.apps);
-        // biểu tượng tab cũng theo danh sách mới (trước chỉ đổi tên): app vừa cài hiện đúng hình
-        self.app_icon_names = apps::icon_map(&self.apps);
-        self.reset_tab_icons();
-        self.app_counts = app_files::load_counts();
+        // Chưa có danh sách: lần đọc đầu tiên lúc bar mở còn đang chạy, menu báo đang tải. Nó gửi số
+        // lần mở trước danh sách app, nên lúc mở được app thì đã có số lần mở (không ghi đè file).
+        if !self.apps.is_empty() {
+            self.reload_apps();
+        }
+        // Luồng nền còn đang tìm biểu tượng (chỉ đọc đĩa khi đĩa rảnh): giờ người dùng đang đợi nó.
+        let tid = self.menu_icons_tid.load(Ordering::Relaxed);
+        if tid > 0 {
+            set_io_priority(tid, IO_NORMAL);
+        }
         self.menu = Launcher::default();
         self.menu.refresh(&self.apps, &self.app_counts);
         let qh = self.qh.clone();
@@ -343,15 +432,26 @@ impl Bar {
         if !view.configured {
             return;
         }
-        // Biểu tượng của các dòng đang thấy: lần đầu phải duyệt theme, sau đó nhớ lại.
+        // Biểu tượng của các dòng đang thấy, nhớ lại theo tên. File ảnh do luồng nền tìm trước (đã nằm
+        // trong bộ nhớ đệm); tên nó chưa tìm tới thì tạm vẽ chữ cái đầu, không duyệt theme trên luồng
+        // này (menu đứng hình vài giây khi đĩa còn nguội), nó tìm ra thì vẽ lại. App có sau lần tìm đó
+        // thì dùng bộ tìm nó gửi về lúc xong (đã nhớ thư mục các theme).
         let want = (launcher::ICON * scale).round() as u32;
-        let finder = self.icon_finder.get_or_insert_with(IconFinder::for_menu);
         for i in self.menu.visible() {
             let app = &self.apps[self.menu.results[i]];
-            if !self.app_icons.contains_key(&app.icon) {
-                let icon = if app.icon.is_empty() { None } else { finder.load(&app.icon, None, want) };
-                self.app_icons.insert(app.icon.clone(), icon);
+            if self.app_icons.contains_key(&app.icon) {
+                continue;
             }
+            let icon = if app.icon.is_empty() {
+                None
+            } else if let Some(path) = self.menu_icon_paths.get(&app.icon) {
+                path.as_deref().and_then(|p| icons::load_path(p, want))
+            } else if let Some(finder) = self.icon_finder.as_mut() {
+                finder.load(&app.icon, None, want)
+            } else {
+                continue;
+            };
+            self.app_icons.insert(app.icon.clone(), icon);
         }
         let canvas = launcher::draw(&mut self.fonts, &self.apps, &self.menu, &self.app_icons, scale);
         let argb = crate::ui::popup_argb(&canvas, scale, launcher::RADIUS);

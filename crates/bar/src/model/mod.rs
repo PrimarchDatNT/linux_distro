@@ -10,5 +10,6 @@ pub mod editor;
 pub mod player;
 pub mod qr;
 pub mod scroll;
+pub mod startup;
 pub mod system;
 pub mod tray;

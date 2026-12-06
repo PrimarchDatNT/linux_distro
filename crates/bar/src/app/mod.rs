@@ -30,6 +30,9 @@ mod surfaces;
 mod wayland;
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicI32;
 use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::compositor::CompositorState;
@@ -73,11 +76,27 @@ use crate::ui::panel::{self, PRegion};
 use crate::model::system::System;
 use crate::services::tray::{self, Tray};
 use crate::model::scroll::ScrollAcc;
+use crate::model::startup::{Part, Startup};
 use crate::model::tray::{MenuItem, TrayItem};
 use ui_kit::Icon;
 
 /// Bảng điều khiển cách mép dưới thanh bar và mép phải màn hình chừng này pixel.
 const PANEL_GAP: i32 = 6;
+
+/// Hàng ô vuông lúc vừa vào phiên (`model::startup`) vẽ lại chừng này một lần (khoảng 14 khung hình
+/// một giây: đủ mượt cho vệt sáng chạy, ít tốn CPU).
+const STARTUP_FRAME: Duration = Duration::from_millis(70);
+
+/// Kết quả đọc đĩa ở luồng nền, gửi về vòng lặp chính.
+enum Loaded {
+    /// Danh sách app (`apps_loaded`).
+    Apps(Vec<App>),
+    /// Số lần mở từng app, đọc một lần lúc bar mở, trước danh sách app đầu tiên.
+    Counts(HashMap<String, u32>),
+    /// Biểu tượng menu luồng nền vừa tìm ra (tên → file ảnh, `None`: không có), theo thứ tự menu; đợt
+    /// cuối kèm bộ tìm biểu tượng, cho app có sau này (`menu_icons_found`).
+    MenuIcons(Vec<(String, Option<PathBuf>)>, Option<IconFinder>),
+}
 const PANEL_RIGHT: i32 = 8;
 
 /// Bảng mức hiện bao lâu sau lần bấm phím cuối (như KDE).
@@ -181,11 +200,16 @@ struct Bar {
 
     launcher: Option<LauncherView>,
     menu: Launcher,
-    /// Các app (đọc lại mỗi lần mở menu) và số lần mở từng app.
+    /// Các app (đọc ở luồng nền lúc bar mở, đọc lại mỗi lần mở menu) và số lần mở từng app.
     apps: Vec<App>,
     app_counts: HashMap<String, u32>,
-    /// Biểu tượng app đã đọc theo tên (`None`: không tìm thấy), và bộ tìm biểu tượng trong theme.
+    /// Biểu tượng app đã đọc theo tên (`None`: không tìm thấy).
     app_icons: HashMap<String, Option<Icon>>,
+    /// Luồng nền tìm trước biểu tượng menu (`warm_menu_icons`, một lần): đã bắt đầu chưa, mã luồng khi
+    /// đang chạy (0: chưa chạy hoặc đã xong), file ảnh nó tìm ra theo tên, và bộ tìm nó gửi về lúc xong.
+    menu_icons_warming: bool,
+    menu_icons_tid: Arc<AtomicI32>,
+    menu_icon_paths: HashMap<String, Option<PathBuf>>,
     icon_finder: Option<IconFinder>,
     /// Phần lẻ của lần cuộn bàn di chuột trên menu.
     menu_scroll: f64,
@@ -204,12 +228,15 @@ struct Bar {
     tab_icon_seen: HashSet<u64>,
     /// Lần gần nhất đọc lại danh sách app cho biểu tượng tab (không đọc dồn dập).
     apps_reload_at: Option<Instant>,
-    /// Gửi danh sách app đọc ở luồng nền về vòng lặp chính (`apps_loaded`).
-    apps_tx: channel::Sender<Vec<App>>,
+    /// Gửi kết quả đọc ở luồng nền (danh sách app, biểu tượng menu) về vòng lặp chính.
+    loaded_tx: channel::Sender<Loaded>,
     /// Lịch sử clipboard.
     clip: clipboard::Clip,
     /// Phần lẻ của lần cuộn bàn di chuột trên danh sách clipboard.
     clip_scroll_acc: f64,
+    /// Các phần bar đọc lúc mở đã xong chưa (hàng ô vuông trên bar), tính từ lúc `started`.
+    startup: Startup,
+    started: Instant,
     /// Màn hình compositor báo (trang Display), lúc hết giờ giữ chế độ vừa đổi, đang đếm ngược.
     outputs: Vec<ipc::OutputInfo>,
     display_deadline: Option<Instant>,
@@ -267,13 +294,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (clip_tx, clip_channel) = channel::channel();
     let clip = clipboard::Clip::new(&globals, &qh, clip_tx);
 
-    // Danh sách app (tên và biểu tượng cho tab) đọc ở luồng nền: lúc vừa vào phiên, đĩa còn nguội,
-    // đọc hai trăm file .desktop mất vài giây trên ổ cứng quay, mà khung đầu tiên của thanh bar không
-    // cần tới (vào phiên chưa có cửa sổ nào).
-    let (apps_tx, apps_channel) = channel::channel();
-    let first_load = apps_tx.clone();
+    // Danh sách app (tên và biểu tượng cho tab, menu ứng dụng) và số lần mở từng app đọc ở luồng nền:
+    // lúc vừa vào phiên, đĩa còn nguội, đọc hai trăm file .desktop mất vài giây trên ổ cứng quay, mà
+    // khung đầu tiên của thanh bar không cần tới (vào phiên chưa có cửa sổ nào).
+    let (loaded_tx, loaded_channel) = channel::channel();
+    let first_load = loaded_tx.clone();
     std::thread::spawn(move || {
-        let _ = first_load.send(app_files::load_all());
+        let _ = first_load.send(Loaded::Counts(app_files::load_counts()));
+        let _ = first_load.send(Loaded::Apps(app_files::load_all()));
     });
     let mut bar = Bar {
         registry_state: RegistryState::new(&globals),
@@ -321,6 +349,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         apps: Vec::new(),
         app_counts: HashMap::new(),
         app_icons: HashMap::new(),
+        menu_icons_warming: false,
+        menu_icons_tid: Arc::new(AtomicI32::new(0)),
+        menu_icon_paths: HashMap::new(),
         icon_finder: None,
         menu_scroll: 0.0,
         app_names: HashMap::new(),
@@ -331,9 +362,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         tab_icon_misses: HashSet::new(),
         tab_icon_seen: HashSet::new(),
         apps_reload_at: None,
-        apps_tx,
+        loaded_tx,
         clip,
         clip_scroll_acc: 0.0,
+        startup: Startup::default(),
+        started: Instant::now(),
         outputs: Vec::new(),
         display_deadline: None,
         display_ticking: false,
@@ -413,9 +446,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| e.error)?;
     event_loop
         .handle()
-        .insert_source(apps_channel, |event, _, bar| {
-            if let channel::Event::Msg(all) = event {
-                bar.apps_loaded(&all);
+        .insert_source(loaded_channel, |event, _, bar| {
+            if let channel::Event::Msg(loaded) = event {
+                match loaded {
+                    Loaded::Apps(all) => bar.apps_loaded(all),
+                    Loaded::Counts(counts) => bar.app_counts = counts,
+                    Loaded::MenuIcons(found, finder) => bar.menu_icons_found(found, finder),
+                }
             }
         })
         .map_err(|e| e.error)?;
@@ -445,6 +482,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 bar.draw_panel();
             }
             TimeoutAction::ToDuration(Duration::from_secs(5))
+        })
+        .map_err(|e| e.error)?;
+    // Hàng ô vuông chờ các phần của bar đọc xong: vẽ lại bar tới khi nó tắt.
+    event_loop
+        .handle()
+        .insert_source(Timer::immediate(), |_, _, bar| {
+            bar.draw();
+            if bar.startup.visible(bar.started.elapsed()) {
+                TimeoutAction::ToDuration(STARTUP_FRAME)
+            } else {
+                TimeoutAction::Drop
+            }
         })
         .map_err(|e| e.error)?;
 
