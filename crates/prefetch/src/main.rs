@@ -1,0 +1,289 @@
+//! Đọc trước các file lúc vào phiên (`tre-prefetch`), cho máy có ổ cứng quay.
+//!
+//! Lần khởi động đầu vào phiên chậm vì đĩa còn nguội: compositor, thanh bar, app tự khởi động, font…
+//! mỗi thứ đọc vài chục file rải khắp đĩa, ổ quay mất ~10–20 ms seek cho mỗi lần nhảy. Còn lúc màn đăng
+//! nhập chờ gõ mật khẩu thì đĩa rảnh. tre-prefetch ghi lại phiên đã đọc những gì, lần khởi động sau đọc
+//! trước các thứ đó trong lúc màn đăng nhập chờ, theo thứ tự trên đĩa (đầu đọc đi một chiều) và ở mức
+//! ưu tiên đọc đĩa thấp nhất (không làm chậm việc khác). Vào phiên là mọi thứ đã nằm sẵn trong RAM.
+//!
+//! ```sh
+//! tre-prefetch boot      # dịch vụ tre-prefetch.service chạy lúc màn đăng nhập lên: có gói thì đọc trước,
+//!                        # chưa có (hay gói đã cũ) thì ghi; ổ không quay (SSD) thì không làm gì
+//! tre-prefetch record [--now] [--window GIÂY]   # ghi tới GIÂY (90) giây sau khi vào phiên
+//! tre-prefetch replay    # đọc trước theo gói
+//! tre-prefetch status    # xem gói và lần đọc trước gần nhất
+//! tre-prefetch forget    # xoá gói: lần khởi động sau ghi lại
+//! ```
+//!
+//! Gói ở /var/lib/tre/prefetch/pack (chỉ root đọc được: có đường dẫn file trong thư mục nhà).
+
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
+mod pack;
+mod system;
+#[cfg(target_os = "linux")]
+mod record;
+#[cfg(target_os = "linux")]
+mod replay;
+
+use std::time::Duration;
+
+const STATE_DIR: &str = "/var/lib/tre/prefetch";
+const PACK: &str = "/var/lib/tre/prefetch/pack";
+const LAST_REPLAY: &str = "/var/lib/tre/prefetch/last-replay";
+/// Gói cũ hơn chừng này thì ghi lại (thói quen, app tự khởi động đổi dần).
+const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 3600);
+/// Lúc đọc trước mà quá chừng này file đã đổi (sau khi cập nhật máy) thì lần khởi động sau ghi lại.
+const MAX_STALE: f64 = 0.25;
+const WINDOW: Duration = Duration::from_secs(90);
+const GIVE_UP: Duration = Duration::from_secs(20 * 60);
+
+const USAGE: &str = "Cách dùng: tre-prefetch boot | record [--now] [--window GIÂY] | replay | status | forget";
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let code = match args.first().map(String::as_str) {
+        Some("boot") => boot(),
+        Some("record") => record_cmd(&args[1..]),
+        Some("replay") => replay_cmd(),
+        Some("status") => status(),
+        Some("forget") => forget(),
+        Some("-h" | "--help") => {
+            println!("{USAGE}");
+            0
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            2
+        }
+    };
+    std::process::exit(code);
+}
+
+#[cfg(target_os = "linux")]
+fn boot() -> i32 {
+    if !system::root_is_rotational() {
+        println!("Ổ chứa / không phải ổ quay: không cần đọc trước.");
+        return 0;
+    }
+    match load_pack() {
+        Some((entries, age)) if age < MAX_AGE => {
+            let report = run_replay(&entries);
+            if report.stale + report.missing > (entries.len() as f64 * MAX_STALE) as usize {
+                println!("Nhiều file đã đổi kể từ lúc ghi: lần khởi động sau ghi lại.");
+                let _ = std::fs::remove_file(PACK);
+            }
+            0
+        }
+        Some(_) => {
+            println!("Gói đã cũ: ghi lại.");
+            run_record(false, WINDOW)
+        }
+        None => run_record(false, WINDOW),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn record_cmd(args: &[String]) -> i32 {
+    let mut now = false;
+    let mut window = WINDOW;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--now" => now = true,
+            "--window" => match it.next().and_then(|v| v.parse().ok()) {
+                Some(secs) => window = Duration::from_secs(secs),
+                None => {
+                    eprintln!("--window cần số giây");
+                    return 2;
+                }
+            },
+            other => {
+                eprintln!("Không hiểu tham số: {other}\n{USAGE}");
+                return 2;
+            }
+        }
+    }
+    run_record(now, window)
+}
+
+#[cfg(target_os = "linux")]
+fn replay_cmd() -> i32 {
+    match load_pack() {
+        Some((entries, _)) => {
+            run_replay(&entries);
+            0
+        }
+        None => {
+            eprintln!("Chưa có gói đọc trước ({PACK}).");
+            1
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn run_record(now: bool, window: Duration) -> i32 {
+    set_idle_io_priority();
+    let opts = record::Options { now, window, give_up: GIVE_UP, skip_dir: STATE_DIR.into() };
+    println!("Ghi lại các file được đọc tới {} giây sau khi vào phiên.", window.as_secs());
+    let mut entries = match record::record(&opts) {
+        Ok(e) => e,
+        Err(e) => {
+            println!("{e}");
+            return 1;
+        }
+    };
+    let before = entries.len();
+    pack::cap(&mut entries, max_bytes());
+    if entries.len() < before {
+        println!("Gói giới hạn ở {} MB: bỏ {} file cần tới muộn nhất.", max_bytes() >> 20, before - entries.len());
+    }
+    if let Err(e) = save_pack(&entries) {
+        println!("Không ghi được {PACK}: {e}");
+        return 1;
+    }
+    let bytes: u64 = entries.iter().map(|e| e.bytes()).sum();
+    println!("Đã ghi {} file, {:.1} MB. Lần khởi động sau sẽ đọc trước.", entries.len(), mb(bytes));
+    0
+}
+
+#[cfg(target_os = "linux")]
+fn run_replay(entries: &[pack::Entry]) -> replay::Report {
+    set_idle_io_priority();
+    let r = replay::replay(entries);
+    let line = format!(
+        "{}\t{}\t{}\t{}\t{}\t{:.2}\n",
+        unix_now(),
+        r.files,
+        r.stale,
+        r.missing,
+        r.bytes,
+        r.secs
+    );
+    let _ = std::fs::write(LAST_REPLAY, line);
+    println!(
+        "Đã đọc trước {} file, {:.1} MB trong {:.1} giây ({} file đã đổi, {} file không còn).",
+        r.files,
+        mb(r.bytes),
+        r.secs,
+        r.stale,
+        r.missing
+    );
+    r
+}
+
+#[cfg(not(target_os = "linux"))]
+fn boot() -> i32 {
+    eprintln!("tre-prefetch chỉ chạy trên Linux.");
+    1
+}
+#[cfg(not(target_os = "linux"))]
+fn record_cmd(_: &[String]) -> i32 {
+    boot()
+}
+#[cfg(not(target_os = "linux"))]
+fn replay_cmd() -> i32 {
+    boot()
+}
+
+fn status() -> i32 {
+    match load_pack() {
+        None => println!("Chưa có gói đọc trước: lần khởi động sau (ổ quay) sẽ ghi."),
+        Some((entries, age)) => {
+            println!("Gói {PACK}, ghi {} trước.", ago(age));
+            let names = ["tới 10 giây sau khi vào phiên", "10–30 giây", "30 giây trở đi"];
+            for (phase, name) in (0..pack::PHASES).zip(names) {
+                let list: Vec<&pack::Entry> = entries.iter().filter(|e| e.phase == phase).collect();
+                let bytes: u64 = list.iter().map(|e| e.bytes()).sum();
+                println!("  {name}: {} file, {:.1} MB", list.len(), mb(bytes));
+            }
+        }
+    }
+    if let Ok(line) = std::fs::read_to_string(LAST_REPLAY) {
+        let f: Vec<&str> = line.trim().split('\t').collect();
+        if let [at, files, stale, missing, bytes, secs] = f[..] {
+            let age = at.parse::<u64>().ok().map(|t| Duration::from_secs(unix_now().saturating_sub(t)));
+            println!(
+                "Lần đọc trước gần nhất ({} trước): {files} file, {:.1} MB trong {secs} giây; {stale} file đã đổi, {missing} file không còn.",
+                age.map_or("?".into(), ago),
+                mb(bytes.parse().unwrap_or(0))
+            );
+        }
+    }
+    0
+}
+
+fn forget() -> i32 {
+    match std::fs::remove_file(PACK) {
+        Ok(()) => {
+            println!("Đã xoá gói: lần khởi động sau ghi lại.");
+            0
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            println!("Chưa có gói.");
+            0
+        }
+        Err(e) => {
+            eprintln!("Không xoá được {PACK}: {e}");
+            1
+        }
+    }
+}
+
+/// Gói và tuổi của nó.
+fn load_pack() -> Option<(Vec<pack::Entry>, Duration)> {
+    let text = std::fs::read_to_string(PACK).ok()?;
+    let age = std::fs::metadata(PACK).ok()?.modified().ok()?.elapsed().unwrap_or_default();
+    Some((pack::parse(&text)?, age))
+}
+
+/// Ghi gói (ghi ra file tạm rồi đổi tên), chỉ root đọc được.
+#[cfg(target_os = "linux")]
+fn save_pack(entries: &[pack::Entry]) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    // /var/lib/tre mở như mọi thư mục của systemd, chỉ thư mục của gói là riêng của root.
+    if let Some(parent) = std::path::Path::new(STATE_DIR).parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(STATE_DIR)?;
+    let tmp = std::path::Path::new(STATE_DIR).join("pack.tmp");
+    let note = format!("ghi lúc {} (giây unix)", unix_now());
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    std::io::Write::write_all(&mut f, pack::to_text(entries, &note).as_bytes())?;
+    std::fs::rename(&tmp, PACK)
+}
+
+/// Gói lớn nhất: một phần tư RAM, không quá 1,5 GB.
+#[cfg(target_os = "linux")]
+fn max_bytes() -> u64 {
+    // An toàn: chỉ hỏi con số.
+    let ram = unsafe { libc::sysconf(libc::_SC_PHYS_PAGES) as u64 * libc::sysconf(libc::_SC_PAGESIZE) as u64 };
+    (ram / 4).clamp(64 << 20, 1536 << 20)
+}
+
+/// Luồng này (cả tiến trình, vì chỉ có một luồng) đọc đĩa ở lớp "idle": chỉ khi không ai khác cần đĩa.
+#[cfg(target_os = "linux")]
+fn set_idle_io_priority() {
+    const IOPRIO_WHO_PROCESS: libc::c_long = 1;
+    const IOPRIO_IDLE: libc::c_long = 3 << 13;
+    // An toàn: chỉ đổi mức ưu tiên đọc đĩa của chính mình.
+    unsafe { libc::syscall(libc::SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0 as libc::c_long, IOPRIO_IDLE) };
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn mb(bytes: u64) -> f64 {
+    bytes as f64 / (1u64 << 20) as f64
+}
+
+fn ago(d: Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        0..120 => format!("{s} giây"),
+        120..7200 => format!("{} phút", s / 60),
+        7200..172_800 => format!("{} giờ", s / 3600),
+        _ => format!("{} ngày", s / 86400),
+    }
+}

@@ -1,5 +1,17 @@
 # Màn hình đăng nhập TRE đang bật (greetd chạy /usr/lib/tre/greeter-session): gỡ gói thì greetd mất
 # chương trình đó và máy không còn màn hình đăng nhập, nên trả lại màn hình đăng nhập cũ trước.
+# Đọc trước lúc vào phiên bật sẵn (theo 80-tre.preset; máy dùng SSD thì dịch vụ tự thôi ngay). Chỉ
+# lúc mới cài, hay lần đầu nâng lên bản có nó: người dùng đã tắt thì lần nâng cấp sau không bật lại.
+post_install() {
+    systemctl preset tre-prefetch.service >/dev/null 2>&1 || true
+}
+
+post_upgrade() {
+    if [ "$(vercmp "$2" 0.34.0)" -lt 0 ]; then
+        systemctl preset tre-prefetch.service >/dev/null 2>&1 || true
+    fi
+}
+
 pre_remove() {
     if grep -qs '/usr/lib/tre/greeter-session' /etc/greetd/config.toml && [ -x /usr/bin/tre-greeter-setup ]; then
         /usr/bin/tre-greeter-setup --undo ||

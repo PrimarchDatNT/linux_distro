@@ -1,11 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/layout", "crates/textrender", "crates/font-lab", "crates/compositor", "crates/ipc", "crates/bar", "crates/lock", "crates/perf", "crates/platform", "crates/ui-kit", "crates/greeter"]
+members = ["crates/layout", "crates/textrender", "crates/font-lab", "crates/compositor", "crates/ipc", "crates/bar", "crates/lock", "crates/perf", "crates/prefetch", "crates/platform", "crates/ui-kit", "crates/greeter"]
 # Công cụ chạy thử trong máy ảo Linux (tools/README.md), dựng riêng.
 exclude = ["tools"]
 
 [workspace.package]
-version = "0.33.0"
+version = "0.34.0"
 edition = "2024"
 
 [workspace.dependencies]

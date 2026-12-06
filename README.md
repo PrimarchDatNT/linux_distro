@@ -361,6 +361,23 @@ Menu mở ngay, không đọc đĩa lúc bấm: danh sách app đọc ở luồn
 thì tạm hiện chữ cái đầu). Trên ổ cứng quay, lần bấm Super đầu tiên sau khi vào phiên trước đây phải
 đợi vài giây.
 
+**Đọc trước lúc vào phiên** (`tre-prefetch`, dịch vụ `tre-prefetch.service`, bật sẵn). Máy có ổ cứng
+quay vào phiên lần đầu sau khi bật chậm vì đĩa còn nguội: compositor, thanh bar, app tự khởi động, font…
+mỗi thứ đọc vài chục file rải khắp đĩa, mỗi lần nhảy đầu đọc mất 10–20 ms. Còn lúc màn đăng nhập chờ
+gõ mật khẩu thì đĩa rảnh. Lần khởi động đầu, dịch vụ ghi lại (fanotify) các file được mở từ lúc màn
+đăng nhập lên tới 90 giây sau khi vào phiên, rồi hỏi `mincore` đoạn nào của mỗi file đã thật sự được
+đọc. Các lần sau, lúc màn đăng nhập lên, nó đọc trước các đoạn đó: file cần sớm trước (tới 10 giây,
+10–30 giây, sau đó), trong mỗi phần thì mở file theo thứ tự inode và đọc theo vị trí trên đĩa (FIEMAP),
+để đầu đọc đi một chiều; ở mức ưu tiên đọc đĩa thấp nhất, từng đợt nhỏ, nên không làm chậm việc khác.
+File đã đổi thì bỏ qua; đổi quá một phần tư (sau khi cập nhật máy), hay gói cũ hơn 30 ngày, thì lần
+khởi động sau ghi lại. Gói lớn nhất một phần tư RAM (tối đa 1,5 GB), ở `/var/lib/tre/prefetch` (chỉ
+root đọc được). Ổ chứa `/` không phải ổ quay (SSD) thì dịch vụ thôi ngay. `sudo tre-prefetch status`
+xem gói và lần đọc trước gần nhất, `sudo tre-prefetch forget` để lần sau ghi lại; tắt hẳn:
+`sudo systemctl disable tre-prefetch`. Trên lapHP (ổ 5400 vòng), giả lập vào phiên với đĩa nguội:
+thanh bar hiện sau 12,1 giây, có đọc trước thì 2,0 giây; tre-term mở xong lúc 9,2 giây, có đọc trước
+thì 2,6 giây. Đọc trước 1 GB mất khoảng 30 giây. Cách này trước đây có ở systemd-readahead, ureadahead
+(Ubuntu), Windows Prefetch.
+
 **Hàng ô vuông trên thanh bar lúc vừa vào phiên.** Bên trái khay ứng dụng, năm ô vuông nhỏ là năm phần
 thanh bar đọc lúc mở: trạng thái máy (mạng, Bluetooth, âm lượng, pin), khay ứng dụng, danh sách app,
 biểu tượng của menu ứng dụng, lịch sử clipboard. Phần nào xong thì ô đó sáng hẳn, các ô còn chờ có

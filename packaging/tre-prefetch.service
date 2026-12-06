@@ -1,0 +1,25 @@
+# Đọc trước các file lúc vào phiên (tre-prefetch, README mục "Đọc trước lúc vào phiên"). Chạy cùng lúc
+# màn đăng nhập lên: lần đầu ghi lại phiên đã đọc những gì, các lần sau đọc trước trong lúc màn đăng
+# nhập chờ gõ mật khẩu. Ổ chứa / không phải ổ quay (SSD) thì thôi ngay.
+[Unit]
+Description=TRE: đọc trước file lúc vào phiên (ổ cứng quay)
+Documentation=file:///usr/share/doc/tre/README.md
+After=display-manager.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/tre-prefetch boot
+# Chỉ đọc đĩa khi không ai khác cần (chương trình cũng tự đặt), ít CPU.
+IOSchedulingClass=idle
+Nice=10
+StateDirectory=tre/prefetch
+StateDirectoryMode=0700
+# Đọc mọi file (cả thư mục nhà, để đọc trước), chỉ ghi vào thư mục của nó, không cần mạng.
+ProtectSystem=strict
+PrivateNetwork=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical.target
