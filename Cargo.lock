@@ -249,7 +249,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "bar"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "chrono",
  "ipc",
@@ -343,6 +343,12 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "byteorder-lite"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
 
 [[package]]
 name = "bytes"
@@ -446,6 +452,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "color_quant"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
+
+[[package]]
 name = "combine"
 version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -457,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "compositor"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "chrono",
  "ipc",
@@ -766,7 +778,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "font-lab"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "png 0.18.1",
  "textrender",
@@ -919,6 +931,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gif"
+version = "0.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ae047235e33e2829703574b54fdec96bfbad892062d97fed2f76022287de61b"
+dependencies = [
+ "color_quant",
+ "weezl",
+]
+
+[[package]]
 name = "gl_generator"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -931,7 +953,7 @@ dependencies = [
 
 [[package]]
 name = "greeter"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "platform",
  "serde",
@@ -1003,6 +1025,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "image-webp"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "525e9ff3e1a4be2fbea1fdf0e98686a6d98b4d8f937e1bf7402245af1909e8c3"
+dependencies = [
+ "byteorder-lite",
+ "quick-error",
+]
+
+[[package]]
 name = "imagesize"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1049,7 +1081,7 @@ dependencies = [
 
 [[package]]
 name = "ipc"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1165,7 +1197,7 @@ dependencies = [
 
 [[package]]
 name = "layout"
-version = "0.37.0"
+version = "0.37.1"
 
 [[package]]
 name = "lazy_static"
@@ -1251,7 +1283,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "lock"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "libc",
  "platform",
@@ -1642,7 +1674,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "perf"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "chrono",
  "ipc",
@@ -1709,7 +1741,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "platform"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "chrono",
 ]
@@ -1765,7 +1797,7 @@ dependencies = [
 
 [[package]]
 name = "prefetch"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "libc",
 ]
@@ -1812,6 +1844,12 @@ name = "qrcodegen"
 version = "1.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
+
+[[package]]
+name = "quick-error"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
 
 [[package]]
 name = "quick-xml"
@@ -1933,12 +1971,15 @@ version = "0.45.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a8928798c0a55e03c9ca6c4c6846f76377427d2c1e1f7e6de3c06ae57942df43"
 dependencies = [
+ "gif",
+ "image-webp",
  "log",
  "pico-args",
  "rgb",
  "svgtypes",
  "tiny-skia",
  "usvg",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2360,7 +2401,7 @@ dependencies = [
 
 [[package]]
 name = "textrender"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "harfrust",
  "skrifa",
@@ -2574,7 +2615,7 @@ dependencies = [
 
 [[package]]
 name = "ui-kit"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "platform",
  "png 0.18.1",
@@ -2893,6 +2934,12 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "weezl"
+version = "0.1.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "winapi-util"
@@ -3419,6 +3466,21 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zune-core"
+version = "0.4.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f423a2c17029964870cfaabb1f13dfab7d092a62a29a89264f4d36990ca414a"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.4.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29ce2c8a9384ad323cf564b67da86e21d3cfdff87908bc1223ed5c99bc792713"
+dependencies = [
+ "zune-core",
+]
 
 [[package]]
 name = "zvariant"

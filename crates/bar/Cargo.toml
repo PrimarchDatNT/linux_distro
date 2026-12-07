@@ -14,8 +14,9 @@ ui-kit = { workspace = true, features = ["wayland"] }
 chrono.workspace = true
 # Ảnh xem trước (`bar --preview anh.png`, chạy cả trên macOS) và biểu tượng PNG của khay.
 png.workspace = true
-# Biểu tượng SVG của khay ứng dụng chạy nền (theme biểu tượng).
-resvg = { version = "0.45", default-features = false }
+# Biểu tượng SVG của khay ứng dụng chạy nền (theme biểu tượng). raster-images: SVG có ảnh PNG/JPEG nhúng
+# (nhiều app chỉ bọc PNG trong SVG), thiếu nó thì ảnh trống trơn.
+resvg = { version = "0.45", default-features = false, features = ["raster-images"] }
 # Đọc giá trị D-Bus (menu, ảnh biểu tượng) của khay; cùng bản với zbus.
 zvariant.workspace = true
 # Ảnh bìa bài hát (trình phát nhạc thường gửi JPEG).

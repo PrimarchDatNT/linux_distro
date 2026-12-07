@@ -392,6 +392,25 @@ mod tests {
     }
 
     #[test]
+    fn an_svg_that_only_wraps_a_png_is_drawn() {
+        // Như biểu tượng nhiều app (Electron, AppImage, Claude Sessions): SVG chỉ có một ảnh PNG nhúng
+        // (data:image/png;base64), ở đây PNG 2×2 màu đỏ. Thiếu tính năng raster-images của resvg thì
+        // ảnh trống trơn.
+        let dir = std::env::temp_dir().join(format!("icons-raster-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("app.svg");
+        std::fs::write(
+            &path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="2" height="2"><image width="2" height="2" xlink:href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR42mN45uf0H4QZYAwAWAgJ1UdUWikAAAAASUVORK5CYII="/></svg>"##,
+        )
+        .unwrap();
+        let icon = load_file(&path, 16).unwrap();
+        let mid = ((8 * 16 + 8) * 4) as usize;
+        assert_eq!(&icon.rgba[mid..mid + 4], &[0xe6, 0x4e, 0x42, 0xff]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn follows_index_theme_and_prefers_the_closest_svg() {
         let dir = std::env::temp_dir().join(format!("icons-theme-test-{}", std::process::id()));
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"##;
