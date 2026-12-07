@@ -194,8 +194,16 @@ fn text(p: &mut Painter, r: &mut Renderer, s: &str, size: f32, x: f32, color: Rg
     p.text_in_row(r, s, size, x, center, color)
 }
 
+/// Nút chỉ có một biểu tượng (khoá màn hình, `+`, clipboard), và ô của một app trong khay.
+const BUTTON_W: f32 = 26.0;
+const TRAY_SLOT: f32 = 26.0;
+
 /// Vẽ thanh bar rộng `width` pixel logic ở tỉ lệ `scale`. Trả về ảnh, các vùng bấm được, và cách đã
 /// vẽ dải tab (để nhớ chỗ đang cuộn).
+///
+/// Từ trái sang: nút desktop, rồi dải tab lấy hết chỗ còn lại. Từ phải sang: nhóm trạng thái và đồng
+/// hồ, nút khoá, `+`, clipboard, khay ứng dụng, spinner lúc vừa vào phiên. Vùng bấm theo đúng thứ tự
+/// vẽ: `hit_test` lấy vùng đầu tiên chứa chỗ bấm.
 pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Vec<Region>, TabLayout) {
     let w_px = (width as f32 * scale).round() as u32;
     let h_px = (HEIGHT as f32 * scale).round() as u32;
@@ -206,7 +214,21 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
     let Fonts { regular, .. } = fonts;
     let mut regions = Vec::new();
 
-    // Nút Desktop 1, 2, 3: chỉ biểu tượng kiểu xếp cửa sổ (tab, chia ô, tự do).
+    let tabs_start = desk_buttons(&mut p, regular, f, &mut regions);
+    let group_x = controls_group(&mut p, regular, f, width, &mut regions);
+    let mut tx_end = buttons(&mut p, regular, f, group_x, &mut regions);
+    tx_end = tray_icons(&mut p, regular, f, tx_end, &mut regions);
+    if let Some(bits) = f.startup {
+        tx_end = startup_spinner(&mut p, bits, tx_end);
+    }
+    let layout = tabs(&mut p, regular, f, tabs_start, tx_end - 10.0, &mut regions);
+
+    (canvas, regions, layout)
+}
+
+/// Nút Desktop 1, 2, 3: chỉ biểu tượng kiểu xếp cửa sổ (tab, chia ô, tự do). Trả về chỗ dải tab bắt
+/// đầu.
+fn desk_buttons(p: &mut Painter, regular: &mut Renderer, f: &Frame, regions: &mut Vec<Region>) -> f32 {
     let mut x = 8.0;
     for d in [1u8, 2, 3] {
         let active = f.state.desk == d;
@@ -226,16 +248,16 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         if let Some(bg) = bg {
             p.round_rect(x, PILL_Y, w, PILL_H, 5.0, bg);
         }
-        text(&mut p, regular, icon, DESK_ICON, x + (w - icon_w) / 2.0, fg);
+        text(p, regular, icon, DESK_ICON, x + (w - icon_w) / 2.0, fg);
         regions.push(Region::span(x, x + w, Hit::Desk(d)));
         x += w + 3.0;
     }
-    x += 7.0;
+    x + 7.0
+}
 
-    // Bên phải: nhóm biểu tượng trạng thái + đồng hồ (mở trung tâm điều khiển), nút khoá màn
-    // hình, nút mở terminal.
-    let sys = f.system;
-    let mut icons: Vec<(&str, Rgb, Option<String>)> = Vec::new();
+/// Biểu tượng trạng thái trong nhóm bên phải: Wi-Fi, Bluetooth, âm lượng, pin (kèm phần trăm).
+fn status_icons(sys: &System) -> Vec<(&'static str, Rgb, Option<String>)> {
+    let mut icons = Vec::new();
     if let Some(w) = &sys.wifi {
         match (w.enabled, w.active()) {
             (false, _) => icons.push((I_WIFI_OFF, DIM, None)),
@@ -256,6 +278,13 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         let color = if bat.percent <= 15 && !bat.charging { RED } else if bat.charging { accent() } else { FG };
         icons.push((battery_icon(bat.percent), color, Some(format!("{}%", bat.percent))));
     }
+    icons
+}
+
+/// Nhóm biểu tượng trạng thái và đồng hồ sát mép phải; bấm vào thì mở / đóng trung tâm điều khiển.
+/// Trả về mép trái của nhóm.
+fn controls_group(p: &mut Painter, regular: &mut Renderer, f: &Frame, width: u32, regions: &mut Vec<Region>) -> f32 {
+    let icons = status_icons(f.system);
     let clock_w = p.measure(regular, f.clock, 12.0);
     let icons_w: f32 = icons
         .iter()
@@ -274,94 +303,97 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
     let mut ix = group_x + 10.0;
     for (icon, color, label) in &icons {
         if wifi_partial(icon) {
-            text(&mut p, regular, I_WIFI, 13.0, ix, CONTROL);
+            text(p, regular, I_WIFI, 13.0, ix, CONTROL);
         }
-        ix += text(&mut p, regular, icon, 13.0, ix, *color);
+        ix += text(p, regular, icon, 13.0, ix, *color);
         if let Some(l) = label {
-            ix += 4.0 + text(&mut p, regular, l, 11.0, ix + 4.0, MUTED);
+            ix += 4.0 + text(p, regular, l, 11.0, ix + 4.0, MUTED);
         }
         ix += 10.0;
     }
-    let clock_x = ix;
-    text(&mut p, regular, f.clock, 12.0, clock_x, if f.panel_open || group_hover { FG } else { MUTED });
+    text(p, regular, f.clock, 12.0, ix, if f.panel_open || group_hover { FG } else { MUTED });
     regions.push(Region::span(group_x, group_x + group_w, Hit::Controls));
-    let lock_w = 26.0;
-    let lock_x = group_x - 4.0 - lock_w;
+    group_x
+}
+
+/// Nút khoá màn hình, nút `+` (menu ứng dụng) và nút clipboard (lịch sử clipboard, như Klipper của
+/// KDE; chỉ khi bar đọc được clipboard), xếp từ phải sang trái, bên trái nhóm trạng thái ở `group_x`.
+/// Trả về chỗ khay ứng dụng kết thúc bên phải.
+fn buttons(p: &mut Painter, regular: &mut Renderer, f: &Frame, group_x: f32, regions: &mut Vec<Region>) -> f32 {
+    let lock_x = group_x - 4.0 - BUTTON_W;
     let lock_hover = f.hover == Some(Hit::Lock);
-    if lock_hover {
-        p.round_rect(lock_x, PILL_Y, lock_w, PILL_H, 5.0, HOVER);
-    }
-    let lock_text_w = p.measure(regular, I_LOCK, 12.0);
-    text(&mut p, regular, I_LOCK, 12.0, lock_x + (lock_w - lock_text_w) / 2.0, if lock_hover { FG } else { MUTED });
-    regions.push(Region::span(lock_x, lock_x + lock_w, Hit::Lock));
-    let plus_w = 26.0;
-    let plus_x = lock_x - 2.0 - plus_w;
-    if f.hover == Some(Hit::Apps) {
-        p.round_rect(plus_x, PILL_Y, plus_w, PILL_H, 5.0, HOVER);
-    }
-    let plus_text_w = p.measure(regular, "+", 16.0);
-    text(&mut p, regular, "+", 16.0, plus_x + (plus_w - plus_text_w) / 2.0, FG);
-    regions.push(Region::span(plus_x, plus_x + plus_w, Hit::Apps));
+    icon_button(p, regular, lock_x, (I_LOCK, 12.0), lock_hover.then_some(HOVER), if lock_hover { FG } else { MUTED });
+    regions.push(Region::span(lock_x, lock_x + BUTTON_W, Hit::Lock));
+    let plus_x = lock_x - 2.0 - BUTTON_W;
+    icon_button(p, regular, plus_x, ("+", 16.0), (f.hover == Some(Hit::Apps)).then_some(HOVER), FG);
+    regions.push(Region::span(plus_x, plus_x + BUTTON_W, Hit::Apps));
+    let Some(open) = f.clipboard else { return plus_x - 6.0 };
+    let clip_x = plus_x - 2.0 - BUTTON_W;
+    let hover = f.hover == Some(Hit::Clipboard);
+    let bg = if open { Some(RAISE) } else if hover { Some(HOVER) } else { None };
+    icon_button(p, regular, clip_x, (I_CLIP, 13.0), bg, if open || hover { FG } else { MUTED });
+    regions.push(Region::span(clip_x, clip_x + BUTTON_W, Hit::Clipboard));
+    clip_x - 6.0
+}
 
-    // Nút clipboard (lịch sử clipboard, như Klipper của KDE), bên trái nút `+`.
-    let mut tx_end = plus_x - 6.0;
-    if let Some(open) = f.clipboard {
-        let clip_w = 26.0;
-        let clip_x = plus_x - 2.0 - clip_w;
-        let hover = f.hover == Some(Hit::Clipboard);
-        if open {
-            p.round_rect(clip_x, PILL_Y, clip_w, PILL_H, 5.0, RAISE);
-        } else if hover {
-            p.round_rect(clip_x, PILL_Y, clip_w, PILL_H, 5.0, HOVER);
-        }
-        let clip_text_w = p.measure(regular, I_CLIP, 13.0);
-        text(&mut p, regular, I_CLIP, 13.0, clip_x + (clip_w - clip_text_w) / 2.0, if open || hover { FG } else { MUTED });
-        regions.push(Region::span(clip_x, clip_x + clip_w, Hit::Clipboard));
-        tx_end = clip_x - 6.0;
+/// Nút rộng [`BUTTON_W`] chỉ có một biểu tượng ở giữa: `glyph` là (chữ, cỡ chữ); `bg`: nền khi đang
+/// mở hay rê chuột.
+fn icon_button(p: &mut Painter, regular: &mut Renderer, x: f32, (glyph, size): (&str, f32), bg: Option<Rgb>, color: Rgb) {
+    if let Some(bg) = bg {
+        p.round_rect(x, PILL_Y, BUTTON_W, PILL_H, 5.0, bg);
     }
+    let w = p.measure(regular, glyph, size);
+    text(p, regular, glyph, size, x + (BUTTON_W - w) / 2.0, color);
+}
 
-    // Khay ứng dụng chạy nền: app đang hoạt động (app chỉ chạy nền im lặng thì xem trong bảng).
-    let slot = 26.0;
+/// Khay ứng dụng chạy nền, xếp từ phải sang trái kết thúc ở `end`: chỉ app đang hoạt động (app chạy
+/// nền im lặng thì xem trong bảng). Trả về mép trái của khay.
+fn tray_icons(p: &mut Painter, regular: &mut Renderer, f: &Frame, mut end: f32, regions: &mut Vec<Region>) -> f32 {
     for (i, item) in f.tray.iter().enumerate().rev() {
         if item.status == Status::Passive {
             continue;
         }
-        let x = tx_end - slot;
+        let x = end - TRAY_SLOT;
         if f.hover == Some(Hit::Tray(i)) {
-            p.round_rect(x, PILL_Y, slot, PILL_H, 5.0, HOVER);
+            p.round_rect(x, PILL_Y, TRAY_SLOT, PILL_H, 5.0, HOVER);
         }
         match &item.icon {
-            Some(icon) => p.icon(icon, x + (slot - 16.0) / 2.0, (HEIGHT as f32 - 1.0) / 2.0 - 8.0, 16.0),
+            Some(icon) => p.icon(icon, x + (TRAY_SLOT - 16.0) / 2.0, (HEIGHT as f32 - 1.0) / 2.0 - 8.0, 16.0),
             None => {
                 let letter: String = item.name().chars().next().unwrap_or('?').to_uppercase().collect();
                 let lw = p.measure(regular, &letter, 11.0);
-                p.round_rect(x + (slot - 16.0) / 2.0, PILL_Y + 4.0, 16.0, 16.0, 4.0, RAISE);
-                text(&mut p, regular, &letter, 11.0, x + (slot - lw) / 2.0, FG);
+                p.round_rect(x + (TRAY_SLOT - 16.0) / 2.0, PILL_Y + 4.0, 16.0, 16.0, 4.0, RAISE);
+                text(p, regular, &letter, 11.0, x + (TRAY_SLOT - lw) / 2.0, FG);
             }
         }
         if item.status == Status::NeedsAttention {
-            p.round_rect(x + slot - 9.0, PILL_Y + 3.0, 5.0, 5.0, 2.5, accent());
+            p.round_rect(x + TRAY_SLOT - 9.0, PILL_Y + 3.0, 5.0, 5.0, 2.5, accent());
         }
-        regions.push(Region::span(x, x + slot, Hit::Tray(i)));
-        tx_end = x;
+        regions.push(Region::span(x, x + TRAY_SLOT, Hit::Tray(i)));
+        end = x;
     }
-    // Spinner chờ các phần của bar đọc xong, lúc vừa vào phiên: chữ braille của spinner `dots` (ora),
-    // vẽ từng chấm (lưới 2×3, toạ độ nguyên để chấm sắc nét).
-    if let Some(bits) = f.startup {
-        let (dot, gap) = (3.0, 2.0);
-        let (w, h) = (2.0 * dot + gap, 3.0 * dot + 2.0 * gap);
-        let x0 = (tx_end - 8.0 - w).round();
-        let y0 = ((HEIGHT as f32 - 1.0 - h) / 2.0).round();
-        let lit = DOTS.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0);
-        for (_, &(col, row)) in lit {
-            let (x, y) = (x0 + col as f32 * (dot + gap), y0 + row as f32 * (dot + gap));
-            p.round_rect(x, y, dot, dot, dot / 2.0, accent());
-        }
-        tx_end = x0 - 4.0;
-    }
-    let tabs_end = tx_end - 10.0;
+    end
+}
 
-    // Tab các cửa sổ của desktop đang xem; không đủ chỗ thì rút gọn (`tab_layout`).
+/// Spinner chờ các phần của bar đọc xong, lúc vừa vào phiên, bên trái `end`: chữ braille của spinner
+/// `dots` (ora), vẽ từng chấm đang sáng trong `bits` (lưới 2×3, toạ độ nguyên để chấm sắc nét). Trả về
+/// chỗ dải tab phải dừng.
+fn startup_spinner(p: &mut Painter, bits: u8, end: f32) -> f32 {
+    let (dot, gap) = (3.0, 2.0);
+    let (w, h) = (2.0 * dot + gap, 3.0 * dot + 2.0 * gap);
+    let x0 = (end - 8.0 - w).round();
+    let y0 = ((HEIGHT as f32 - 1.0 - h) / 2.0).round();
+    let lit = DOTS.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0);
+    for (_, &(col, row)) in lit {
+        let (x, y) = (x0 + col as f32 * (dot + gap), y0 + row as f32 * (dot + gap));
+        p.round_rect(x, y, dot, dot, dot / 2.0, accent());
+    }
+    x0 - 4.0
+}
+
+/// Tab các cửa sổ của desktop đang xem, từ `x` tới `end`; không đủ chỗ thì rút gọn (`tab_layout`),
+/// phải cuộn thì hai đầu có nút `‹ N` / `N ›` (N tab ẩn phía đó).
+fn tabs(p: &mut Painter, regular: &mut Renderer, f: &Frame, mut x: f32, end: f32, regions: &mut Vec<Region>) -> TabLayout {
     let wins: Vec<&WindowInfo> = f.state.current().collect();
     let names: Vec<String> = wins.iter().map(|w| crate::model::apps::app_display_name(&w.app_id, f.names)).collect();
     let close_w = p.measure(regular, ICON_CLOSE, 11.0);
@@ -378,88 +410,110 @@ pub fn draw(fonts: &mut Fonts, f: &Frame, width: u32, scale: f32) -> (Canvas, Ve
         })
         .collect();
     let focused = wins.iter().position(|w| f.state.focused == Some(w.id));
-    let layout = tab_layout(tabs_end - x, &sizes, focused, f.tab_scroll, f.reveal_focused);
+    let layout = tab_layout(end - x, &sizes, focused, f.tab_scroll, f.reveal_focused);
     let order: Vec<usize> = match layout {
         TabLayout::Scroll { first, count } => (first..first + count).collect(),
         _ => (0..wins.len()).collect(),
     };
-    // Dải tab cuộn được: nút `‹ N` bên trái (N tab ẩn bên trái).
     if let TabLayout::Scroll { first, .. } = layout {
-        let w = chip(&mut p, regular, f, x, Hit::TabsBack, first);
+        let w = chip(p, regular, f, x, Hit::TabsBack, first);
         regions.push(Region::span(x, x + w, Hit::TabsBack));
         x += w + TAB_GAP;
     }
     for i in order {
-        let (win, name) = (wins[i], &names[i]);
-        let on = f.state.focused == Some(win.id);
-        let hovered = matches!(f.hover, Some(Hit::Tab(id)) | Some(Hit::Close(id)) if id == win.id);
+        let tab = (wins[i], names[i].as_str());
         // Tab đang chọn luôn vẽ đủ; các tab khác theo cách thu gọn đã chọn.
         let standard = matches!(layout, TabLayout::Full) || Some(i) == focused;
-        let icon_only = !standard && matches!(layout, TabLayout::IconsOnly | TabLayout::Scroll { .. });
-        if icon_only {
-            let w = ICON_TAB_W;
-            match (on, hovered) {
-                (true, _) => p.round_rect(x, PILL_Y, w, PILL_H, 5.0, RAISE),
-                (false, true) => p.round_rect(x, PILL_Y, w, PILL_H, 5.0, HOVER),
-                _ => {}
-            }
-            if on {
-                p.round_rect(x + 6.0, PILL_Y + PILL_H - 2.0, w - 12.0, 2.0, 1.0, accent());
-            }
-            tab_icon(&mut p, regular, f, win, name, x + 9.0);
-            regions.push(Region::span(x, x + w, Hit::Tab(win.id)));
-            x += w + TAB_GAP;
-            continue;
-        }
-        // Tab ghi tên app và PID (tiêu đề cửa sổ hay dài và đổi liên tục: tên thư mục, trang web…);
-        // rút gọn thì bỏ PID, tên app cắt ngắn hơn.
-        let max_title = match layout {
-            TabLayout::Shrunk(t) if !standard => t,
-            _ => TITLE_MAX,
+        let w = if !standard && matches!(layout, TabLayout::IconsOnly | TabLayout::Scroll { .. }) {
+            icon_tab(p, regular, f, tab, x, regions)
+        } else {
+            let max_title = match layout {
+                TabLayout::Shrunk(t) if !standard => t,
+                _ => TITLE_MAX,
+            };
+            let named = NamedTab { max_title, pid: standard, close_w, end };
+            let Some(w) = named_tab(p, regular, f, tab, x, named, regions) else { break };
+            w
         };
-        let title = p.fit(regular, name, 12.0, max_title);
-        let pid = if standard { win.pid.map(|p| p.to_string()).unwrap_or_default() } else { String::new() };
-        let title_w = p.measure(regular, &title, 12.0);
-        let pid_w = if pid.is_empty() { 0.0 } else { 5.0 + p.measure(regular, &pid, 10.0) };
-        let w = 9.0 + TAB_ICON + 7.0 + title_w + pid_w + 9.0 + close_w + 7.0;
-        if x + w > tabs_end + 0.5 {
-            break; // phòng sai số khi đo lại
-        }
-        match (on, hovered) {
-            (true, _) => p.round_rect(x, PILL_Y, w, PILL_H, 5.0, RAISE),
-            (false, true) => p.round_rect(x, PILL_Y, w, PILL_H, 5.0, HOVER),
-            _ => {}
-        }
-        if on {
-            p.round_rect(x + 6.0, PILL_Y + PILL_H - 2.0, w - 12.0, 2.0, 1.0, accent());
-        }
-        let mut tx = x + 9.0;
-        tab_icon(&mut p, regular, f, win, name, tx);
-        tx += TAB_ICON + 7.0;
-        let title_color = match (on || hovered, win.minimized) {
-            (true, _) => FG,
-            (false, true) => DIM,
-            (false, false) => MUTED,
-        };
-        tx += text(&mut p, regular, &title, 12.0, tx, title_color);
-        if !pid.is_empty() {
-            tx += 5.0 + text(&mut p, regular, &pid, 10.0, tx + 5.0, DIM);
-        }
-        tx += 9.0;
-        let close_hover = f.hover == Some(Hit::Close(win.id));
-        text(&mut p, regular, ICON_CLOSE, 11.0, tx, if close_hover { FG } else { MUTED });
-        // Vùng nút đóng đứng trước để được bắt trước vùng tab.
-        regions.push(Region::span(tx - 4.0, tx + close_w + 4.0, Hit::Close(win.id)));
-        regions.push(Region::span(x, x + w, Hit::Tab(win.id)));
         x += w + TAB_GAP;
     }
-    // Nút `N ›` bên phải (N tab ẩn bên phải).
     if let TabLayout::Scroll { first, count } = layout {
-        let w = chip(&mut p, regular, f, x, Hit::TabsForward, wins.len() - first - count);
+        let w = chip(p, regular, f, x, Hit::TabsForward, wins.len() - first - count);
         regions.push(Region::span(x, x + w, Hit::TabsForward));
     }
+    layout
+}
 
-    (canvas, regions, layout)
+/// Cửa sổ của tab có đang chọn không, và chuột có đang ở trên tab hay nút đóng của nó không.
+fn tab_state(f: &Frame, win: &WindowInfo) -> (bool, bool) {
+    let on = f.state.focused == Some(win.id);
+    let hovered = matches!(f.hover, Some(Hit::Tab(id)) | Some(Hit::Close(id)) if id == win.id);
+    (on, hovered)
+}
+
+/// Nền của một tab rộng `w`: tab của cửa sổ đang chọn nổi lên và có vạch màu nhấn bên dưới; rê chuột
+/// thì sáng lên.
+fn tab_background(p: &mut Painter, x: f32, w: f32, on: bool, hovered: bool) {
+    match (on, hovered) {
+        (true, _) => p.round_rect(x, PILL_Y, w, PILL_H, 5.0, RAISE),
+        (false, true) => p.round_rect(x, PILL_Y, w, PILL_H, 5.0, HOVER),
+        _ => {}
+    }
+    if on {
+        p.round_rect(x + 6.0, PILL_Y + PILL_H - 2.0, w - 12.0, 2.0, 1.0, accent());
+    }
+}
+
+/// Tab chỉ có biểu tượng app (dải tab không đủ chỗ cho tên). Trả về bề rộng.
+fn icon_tab(p: &mut Painter, regular: &mut Renderer, f: &Frame, (win, name): (&WindowInfo, &str), x: f32, regions: &mut Vec<Region>) -> f32 {
+    let (on, hovered) = tab_state(f, win);
+    tab_background(p, x, ICON_TAB_W, on, hovered);
+    tab_icon(p, regular, f, win, name, x + 9.0);
+    regions.push(Region::span(x, x + ICON_TAB_W, Hit::Tab(win.id)));
+    ICON_TAB_W
+}
+
+/// Cách vẽ một tab ghi tên: tên app dài tối đa `max_title`, có ghi PID không (tab rút gọn thì không),
+/// bề rộng nút đóng, và mép phải của dải tab.
+struct NamedTab {
+    max_title: f32,
+    pid: bool,
+    close_w: f32,
+    end: f32,
+}
+
+/// Tab ghi tên app và PID (tiêu đề cửa sổ hay dài và đổi liên tục: tên thư mục, trang web…), có nút
+/// đóng. Trả về bề rộng; `None` (không vẽ gì) khi không còn đủ chỗ.
+fn named_tab(p: &mut Painter, regular: &mut Renderer, f: &Frame, (win, name): (&WindowInfo, &str), x: f32, t: NamedTab, regions: &mut Vec<Region>) -> Option<f32> {
+    let (on, hovered) = tab_state(f, win);
+    let title = p.fit(regular, name, 12.0, t.max_title);
+    let pid = if t.pid { win.pid.map(|pid| pid.to_string()).unwrap_or_default() } else { String::new() };
+    let title_w = p.measure(regular, &title, 12.0);
+    let pid_w = if pid.is_empty() { 0.0 } else { 5.0 + p.measure(regular, &pid, 10.0) };
+    let w = 9.0 + TAB_ICON + 7.0 + title_w + pid_w + 9.0 + t.close_w + 7.0;
+    if x + w > t.end + 0.5 {
+        return None; // phòng sai số khi đo lại
+    }
+    tab_background(p, x, w, on, hovered);
+    let mut tx = x + 9.0;
+    tab_icon(p, regular, f, win, name, tx);
+    tx += TAB_ICON + 7.0;
+    let title_color = match (on || hovered, win.minimized) {
+        (true, _) => FG,
+        (false, true) => DIM,
+        (false, false) => MUTED,
+    };
+    tx += text(p, regular, &title, 12.0, tx, title_color);
+    if !pid.is_empty() {
+        tx += 5.0 + text(p, regular, &pid, 10.0, tx + 5.0, DIM);
+    }
+    tx += 9.0;
+    let close_hover = f.hover == Some(Hit::Close(win.id));
+    text(p, regular, ICON_CLOSE, 11.0, tx, if close_hover { FG } else { MUTED });
+    // Vùng nút đóng đứng trước để được bắt trước vùng tab.
+    regions.push(Region::span(tx - 4.0, tx + t.close_w + 4.0, Hit::Close(win.id)));
+    regions.push(Region::span(x, x + w, Hit::Tab(win.id)));
+    Some(w)
 }
 
 /// Nút ở một đầu dải tab cuộn được: mũi tên và số tab ẩn phía đó; không còn tab ẩn thì mờ. Trả về
