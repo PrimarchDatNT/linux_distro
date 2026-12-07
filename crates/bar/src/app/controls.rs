@@ -6,11 +6,13 @@ use std::time::{Duration, Instant};
 use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay_client_toolkit::reexports::client::QueueHandle;
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
+use smithay_client_toolkit::seat::pointer::PointerEventKind;
 
 use platform::input::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT};
 use platform::secret::wipe_string;
 
-use crate::ui::bar::Hit;
+use crate::model::scroll::axis_amount;
+use crate::ui::bar::{self as bar_ui, Hit};
 use crate::model::player::Command as PlayerCommand;
 use crate::ui::panel::{self, PRegion, Page, PanelHit, Power};
 use crate::model::system::{Action, System};
@@ -141,6 +143,119 @@ impl Bar {
         }
         night.enabled = !night.enabled;
         self.link.send(ipc::Command::NightLight { on: night.enabled });
+    }
+
+    /// Chuột trên thanh bar: rê (tô chỗ dưới con trỏ), bấm, lăn trên dải tab (cuộn) hay trên biểu
+    /// tượng app trong khay (chuyển cho app).
+    pub(super) fn bar_pointer(&mut self, kind: &PointerEventKind, x: f32, qh: &QueueHandle<Self>) {
+        match *kind {
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                let hover = bar_ui::hit_test(&self.regions, x);
+                if hover != self.hover {
+                    self.hover = hover;
+                    self.draw();
+                }
+            }
+            PointerEventKind::Leave { .. } => {
+                if self.hover.take().is_some() {
+                    self.draw();
+                }
+            }
+            PointerEventKind::Press { button, .. } => self.bar_press(button, x, qh),
+            // Lăn chuột trên dải tab đang phải cuộn: mỗi nấc một tab (bàn di chuột: cộng dồn).
+            PointerEventKind::Axis { vertical, horizontal, .. }
+                if self.tab_page > 0
+                    && matches!(bar_ui::hit_test(&self.regions, x), Some(Hit::Tab(_) | Hit::TabsBack | Hit::TabsForward)) =>
+            {
+                let amount = axis_amount(vertical.value120, vertical.discrete, vertical.absolute)
+                    + axis_amount(horizontal.value120, horizontal.discrete, horizontal.absolute);
+                self.tab_scroll_acc += amount / 120.0;
+                let steps = self.tab_scroll_acc.trunc();
+                if steps != 0.0 {
+                    self.tab_scroll_acc -= steps;
+                    self.tab_scroll = (self.tab_scroll as i64 + steps as i64).max(0) as usize;
+                    self.draw();
+                    self.hover = bar_ui::hit_test(&self.regions, x);
+                }
+            }
+            PointerEventKind::Axis { vertical, horizontal, .. } => {
+                // Cuộn chuột trên biểu tượng app: chuyển cho app (ví dụ đổi âm lượng).
+                if let Some(Hit::Tray(i)) = bar_ui::hit_test(&self.regions, x) {
+                    if let Some(item) = self.tray_items.get(i) {
+                        let amount = [vertical, horizontal].map(|a| axis_amount(a.value120, a.discrete, a.absolute));
+                        for (delta, horizontal) in self.tray_scroll.add(&item.key, amount) {
+                            self.tray.send(TrayAction::Scroll { key: item.key.clone(), delta, horizontal });
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Bấm nút chuột `button` trên thanh bar.
+    fn bar_press(&mut self, button: u32, x: f32, qh: &QueueHandle<Self>) {
+        match bar_ui::hit_test(&self.regions, x) {
+            Some(Hit::Tray(i)) => self.tray_click(i, button, x, qh),
+            // Bấm phải vào nút ở hai đầu dải tab: danh sách mọi cửa sổ.
+            Some(Hit::TabsBack | Hit::TabsForward) if button == BTN_RIGHT => self.toggle_windows(qh),
+            // Bấm giữa vào tab: đóng cửa sổ (như tab của trình duyệt).
+            Some(Hit::Tab(id)) if button == BTN_MIDDLE => self.link.send(ipc::Command::Close { id }),
+            // Bấm phải vào tab (cả nút đóng của nó): menu của cửa sổ, bung dưới tab.
+            Some(Hit::Tab(id) | Hit::Close(id)) if button == BTN_RIGHT => {
+                let x0 = self.regions.iter().find(|r| r.hit == Hit::Tab(id)).map_or(x, |r| r.x0);
+                self.open_tab_menu(id, x0, qh);
+            }
+            Some(hit) if button == BTN_LEFT => self.click(hit, qh),
+            _ => {}
+        }
+    }
+
+    /// Chuột trên trung tâm điều khiển: rê (kéo thanh trượt đang giữ, hay tô chỗ dưới con trỏ), bấm,
+    /// thả, lăn danh sách clipboard.
+    pub(super) fn panel_pointer(&mut self, kind: &PointerEventKind, x: f32, y: f32) {
+        let Some(view) = self.panel.as_mut() else { return };
+        match *kind {
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                if let Some(region) = view.slider {
+                    self.slide(region, x);
+                    return;
+                }
+                let hover = panel::hit_test(&view.regions, x, y);
+                if hover != self.ui.hover {
+                    self.ui.hover = hover;
+                    self.draw_panel();
+                }
+            }
+            PointerEventKind::Leave { .. } => {
+                view.slider = None;
+                if self.ui.hover.take().is_some() {
+                    self.draw_panel();
+                }
+            }
+            PointerEventKind::Press { button: BTN_LEFT, .. } => {
+                if let Some(hit) = panel::hit_test(&view.regions, x, y) {
+                    self.panel_click(hit, x);
+                }
+            }
+            PointerEventKind::Release { button: BTN_LEFT, .. } => view.slider = None,
+            // Cuộn danh sách clipboard: một nấc bánh xe (hoặc chừng 15 đơn vị bàn di chuột) là một dòng.
+            PointerEventKind::Axis { vertical, .. } if self.ui.page == Page::Clipboard => {
+                self.clip_scroll_acc += axis_amount(vertical.value120, vertical.discrete, vertical.absolute) / 120.0;
+                let rows = self.clip_scroll_acc.trunc();
+                if rows != 0.0 {
+                    self.clip_scroll_acc -= rows;
+                    let len = self.clip_results().len();
+                    panel::clipboard::scroll(&mut self.ui, len, rows as i32);
+                    self.draw_panel();
+                    if let Some(view) = self.panel.as_ref() {
+                        self.ui.hover = panel::hit_test(&view.regions, x, y);
+                    }
+                    self.draw_panel();
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Bấm trong trung tâm điều khiển: chuyển cho phần của bảng chứa chỗ bấm, rồi vẽ lại bảng (việc
