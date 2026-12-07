@@ -3,5 +3,6 @@ name = "layout"
 description = "Bố cục cửa sổ cho hai desktop: toàn màn hình kèm tab, và tự chia ô"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]

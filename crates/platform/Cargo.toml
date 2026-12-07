@@ -3,6 +3,7 @@ name = "platform"
 description = "Phần dùng chung không dính giao diện: thư mục XDG, file .desktop / kdeglobals, font của KDE, PATH, giờ, mật khẩu."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 chrono.workspace = true

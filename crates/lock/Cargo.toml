@@ -3,6 +3,7 @@ name = "lock"
 description = "Màn hình khoá: giao thức ext-session-lock, kiểm tra mật khẩu bằng PAM, tự vẽ bằng textrender"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 textrender.workspace = true

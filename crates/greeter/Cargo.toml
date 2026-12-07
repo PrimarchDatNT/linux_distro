@@ -3,6 +3,7 @@ name = "greeter"
 description = "Màn hình đăng nhập (greeter của greetd): chạy trong compositor `tre --greeter`, tự vẽ bằng textrender như màn khoá"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 textrender.workspace = true

@@ -3,6 +3,7 @@ name = "textrender"
 description = "Bộ render chữ: ghép chữ HarfRust, dựng nét Skrifa, tô điểm ảnh zeno, trộn màu có gamma"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 harfrust = "0.16.2"

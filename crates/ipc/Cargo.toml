@@ -3,6 +3,7 @@ name = "ipc"
 description = "Giao thức giữa compositor và thanh bar: mỗi dòng là một tin JSON qua Unix socket"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 serde = { version = "1.0.228", features = ["derive"] }

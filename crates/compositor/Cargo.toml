@@ -3,6 +3,7 @@ name = "compositor"
 description = "Compositor Wayland tự viết trên Smithay: ba desktop (toàn màn hình kèm tab, tự chia ô, cửa sổ tự do)"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 # Vẽ chữ trên thanh tiêu đề của cửa sổ tự do (Desktop 3).

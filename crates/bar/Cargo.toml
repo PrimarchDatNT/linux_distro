@@ -3,6 +3,7 @@ name = "bar"
 description = "Thanh bar chạy dạng layer-shell trên compositor, tự vẽ bằng CPU với textrender"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 ipc.workspace = true
