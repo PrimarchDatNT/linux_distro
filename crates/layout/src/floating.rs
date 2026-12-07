@@ -9,13 +9,15 @@
 //! - Kéo mép trái hoặc mép trên để đổi cỡ thì mép đối diện đứng yên tới khi app vẽ xong cỡ mới.
 //! - Cửa sổ có thể được xếp vào một ô cố định của vùng ([`Snap`]): phóng to, nửa trái/phải, một
 //!   phần tư. Ô tính lại theo vùng mỗi lần (vùng đổi thì ô đổi theo); bỏ xếp thì về chỗ và cỡ cũ.
+//! - Giữ Shift kéo một cửa sổ thả lên cửa sổ khác thì chia đôi chỗ của cửa sổ đó như Desktop 2
+//!   ([`Floating::split_target`]); hai cửa sổ vẫn tự do (chồng lên nhau được), kéo đi thì về cỡ cũ.
 
 use std::collections::HashMap;
 
 use crate::{Direction, WinId};
 
 /// Hình chữ nhật pixel logic nguyên.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct Geo {
     pub x: i32,
     pub y: i32,
@@ -40,6 +42,13 @@ impl Geo {
         x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
     }
 
+    /// Phần nằm trong `o`; `None` nếu không chồng lên nhau.
+    pub fn intersect(&self, o: &Geo) -> Option<Geo> {
+        let (x, y) = (self.x.max(o.x), self.y.max(o.y));
+        let (r, b) = (self.right().min(o.right()), self.bottom().min(o.bottom()));
+        (r > x && b > y).then(|| Geo::new(x, y, r - x, b - y))
+    }
+
     /// Diện tích phần chồng lên nhau.
     pub fn overlap(&self, o: &Geo) -> i64 {
         let w = (self.right().min(o.right()) - self.x.max(o.x)).max(0) as i64;
@@ -58,6 +67,8 @@ pub enum Snap {
     TopRight,
     BottomLeft,
     BottomRight,
+    /// Một khung cố định (nửa của cửa sổ khác khi thả chia đôi, xem [`Floating::split_target`]).
+    Rect(Geo),
 }
 
 impl Snap {
@@ -76,6 +87,8 @@ impl Snap {
             Snap::TopRight => g(r, t),
             Snap::BottomLeft => g(l, b),
             Snap::BottomRight => g(r, b),
+            // Vùng nhỏ lại (thanh bar hiện, đổi màn hình): phần còn trong vùng.
+            Snap::Rect(geo) => geo.intersect(&area).unwrap_or_else(|| clamp(geo, area)),
         }
     }
 
@@ -108,21 +121,22 @@ impl Snap {
     /// trái, bấm sang phải thì thôi xếp, bấm xuống khi đang phóng to thì thu về…
     pub fn step(current: Option<Snap>, dir: Direction) -> Option<Snap> {
         use Snap::*;
+        // Đang ở khung chia đôi (`Rect`): như chưa xếp.
         match (dir, current) {
-            (Direction::Left, None | Some(Maximized | Left | TopLeft | BottomLeft)) => Some(Left),
+            (Direction::Left, None | Some(Rect(_) | Maximized | Left | TopLeft | BottomLeft)) => Some(Left),
             (Direction::Left, Some(Right)) => None,
             (Direction::Left, Some(TopRight)) => Some(TopLeft),
             (Direction::Left, Some(BottomRight)) => Some(BottomLeft),
-            (Direction::Right, None | Some(Maximized | Right | TopRight | BottomRight)) => Some(Right),
+            (Direction::Right, None | Some(Rect(_) | Maximized | Right | TopRight | BottomRight)) => Some(Right),
             (Direction::Right, Some(Left)) => None,
             (Direction::Right, Some(TopLeft)) => Some(TopRight),
             (Direction::Right, Some(BottomLeft)) => Some(BottomRight),
-            (Direction::Up, None | Some(Maximized)) => Some(Maximized),
+            (Direction::Up, None | Some(Rect(_) | Maximized)) => Some(Maximized),
             (Direction::Up, Some(Left | TopLeft)) => Some(TopLeft),
             (Direction::Up, Some(Right | TopRight)) => Some(TopRight),
             (Direction::Up, Some(BottomLeft)) => Some(Left),
             (Direction::Up, Some(BottomRight)) => Some(Right),
-            (Direction::Down, None | Some(Maximized)) => None,
+            (Direction::Down, None | Some(Rect(_) | Maximized)) => None,
             (Direction::Down, Some(Left | BottomLeft)) => Some(BottomLeft),
             (Direction::Down, Some(Right | BottomRight)) => Some(BottomRight),
             (Direction::Down, Some(TopLeft)) => Some(Left),
@@ -130,6 +144,23 @@ impl Snap {
         }
     }
 }
+
+/// Chỗ thả khi giữ Shift kéo cửa sổ lên một cửa sổ khác (xem [`Floating::split_target`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SplitDrop {
+    /// Cửa sổ dưới con trỏ: bị chia đôi, co vào `theirs`.
+    pub target: WinId,
+    /// Nửa cửa sổ đang kéo vào.
+    pub side: Direction,
+    /// Chỗ của cửa sổ đang kéo sau khi thả (cũng là khung xem trước).
+    pub mine: Geo,
+    pub theirs: Geo,
+}
+
+/// Thả trong phần này (tính theo cỡ cửa sổ) sát một mép là vào nửa phía mép đó, như Desktop 2.
+const SPLIT_EDGE: f64 = 0.25;
+/// Mỗi nửa phải rộng / cao ít nhất chừng này mới chia.
+const MIN_HALF: i32 = 160;
 
 /// Mép được giữ cố định khi app đổi cỡ (đang kéo mép đối diện).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -381,6 +412,51 @@ impl Floating {
             e.snap = None;
             e.restore = None;
         }
+    }
+
+    /// Chỗ thả khi đang kéo cửa sổ `id` với Shift tới điểm (`x`, `y`): cửa sổ trên cùng dưới con trỏ
+    /// (phần nằm trong vùng) bị chia đôi như ô ở Desktop 2. Sát mép (một phần tư phía ngoài) thì cửa
+    /// sổ đang kéo vào nửa phía mép đó; ở giữa thì chia theo cạnh dài hơn, vào nửa có con trỏ. Nửa
+    /// nào hẹp quá ([`MIN_HALF`]) thì thử chiều kia. `None`: không có cửa sổ nào dưới con trỏ, hay nó
+    /// nhỏ quá để chia.
+    pub fn split_target(&self, id: WinId, x: f64, y: f64, area: Geo) -> Option<SplitDrop> {
+        let (px, py) = (x.floor() as i32, y.floor() as i32);
+        let (target, r) = self.stack.iter().rev().filter(|&&w| w != id).find_map(|&w| {
+            let e = self.entry(w).filter(|e| !e.minimized)?;
+            let g = e.geo?;
+            let (gw, gh) = e.size(g);
+            let g = Geo::new(g.x, g.y, gw, gh).intersect(&area)?;
+            g.contains(px, py).then_some((w, g))
+        })?;
+        let (fx, fy) = ((x - r.x as f64) / r.w as f64, (y - r.y as f64) / r.h as f64);
+        let (near, edge) = [(fx, Direction::Left), (1.0 - fx, Direction::Right), (fy, Direction::Up), (1.0 - fy, Direction::Down)]
+            .into_iter()
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .expect("bốn mép");
+        let across = if fx < 0.5 { Direction::Left } else { Direction::Right };
+        let down = if fy < 0.5 { Direction::Up } else { Direction::Down };
+        let (longer, shorter) = if r.w >= r.h { (across, down) } else { (down, across) };
+        let fits = |d: Direction| match d {
+            Direction::Left | Direction::Right => r.w / 2 >= MIN_HALF,
+            Direction::Up | Direction::Down => r.h / 2 >= MIN_HALF,
+        };
+        let side = [(near < SPLIT_EDGE).then_some(edge), Some(longer), Some(shorter)].into_iter().flatten().find(|&d| fits(d))?;
+        let (hw, hh) = (r.w / 2, r.h / 2);
+        let (mine, theirs) = match side {
+            Direction::Left => (Geo::new(r.x, r.y, hw, r.h), Geo::new(r.x + hw, r.y, r.w - hw, r.h)),
+            Direction::Right => (Geo::new(r.right() - hw, r.y, hw, r.h), Geo::new(r.x, r.y, r.w - hw, r.h)),
+            Direction::Up => (Geo::new(r.x, r.y, r.w, hh), Geo::new(r.x, r.y + hh, r.w, r.h - hh)),
+            Direction::Down => (Geo::new(r.x, r.bottom() - hh, r.w, hh), Geo::new(r.x, r.y, r.w, r.h - hh)),
+        };
+        Some(SplitDrop { target, side, mine, theirs })
+    }
+
+    /// Thả chia đôi (xem [`Floating::split_target`]): cửa sổ bị thả lên co vào nửa kia, cửa sổ `id`
+    /// vào nửa này và lên trên cùng. Cả hai nhớ chỗ và cỡ trước đó như khi xếp nửa màn hình.
+    pub fn apply_split(&mut self, id: WinId, drop: SplitDrop, area: Geo) {
+        self.set_snap(drop.target, Some(Snap::Rect(drop.theirs)), area);
+        self.set_snap(id, Some(Snap::Rect(drop.mine)), area);
+        self.raise(id);
     }
 
     /// Vị trí và cỡ thật hiện tại.
@@ -874,5 +950,73 @@ mod tests {
         let g = f.geo(2).unwrap();
         assert_eq!((g.w, g.h), (960, 606));
         assert!(g.overlap(&Geo::new(50, 60, 700, 500)) < 700 * 500);
+    }
+
+    /// Hai cửa sổ: 1 to bên trái (dưới), 2 nhỏ bên phải (trên cùng). Trả về vùng.
+    fn two(f: &mut Floating) -> Geo {
+        let area = Geo::new(0, 0, 1600, 1000);
+        f.add_new(1);
+        f.committed(1, 1000, 800, area);
+        f.move_to(1, 0, 0, area);
+        f.add_new(2);
+        f.committed(2, 400, 300, area);
+        f.move_to(2, 1100, 600, area);
+        area
+    }
+
+    #[test]
+    fn shift_drop_splits_the_window_under_the_pointer() {
+        let mut f = Floating::new();
+        let area = two(&mut f);
+        // Giữa cửa sổ 1 (ngang dài), nửa phải: chia dọc, 2 vào nửa phải.
+        let d = f.split_target(2, 700.0, 400.0, area).unwrap();
+        assert_eq!((d.target, d.side), (1, Direction::Right));
+        assert_eq!((d.mine, d.theirs), (Geo::new(500, 0, 500, 800), Geo::new(0, 0, 500, 800)));
+        // Sát mép trên (một phần tư phía ngoài): vào nửa trên dù cửa sổ ngang dài.
+        let d = f.split_target(2, 700.0, 50.0, area).unwrap();
+        assert_eq!((d.side, d.mine, d.theirs), (Direction::Up, Geo::new(0, 0, 1000, 400), Geo::new(0, 400, 1000, 400)));
+        // Ngoài mọi cửa sổ khác: không chia (thả bình thường).
+        assert_eq!(f.split_target(2, 1300.0, 900.0, area), None);
+        assert_eq!(f.split_target(2, 1200.0, 100.0, area), None);
+    }
+
+    #[test]
+    fn shift_drop_keeps_both_windows_floating_with_their_old_size() {
+        let mut f = Floating::new();
+        let area = two(&mut f);
+        let d = f.split_target(2, 200.0, 400.0, area).unwrap();
+        f.apply_split(2, d, area);
+        let shown: Vec<(WinId, Geo)> = f.visible(area).into_iter().map(|p| (p.id, p.geo)).collect();
+        assert_eq!(shown, vec![(1, Geo::new(500, 0, 500, 800)), (2, Geo::new(0, 0, 500, 800))], "2 trên cùng, nửa trái");
+        assert_eq!(f.focused(), Some(2));
+        // Vẫn là cửa sổ tự do: thôi xếp thì về cỡ cũ.
+        f.set_snap(1, None, area);
+        assert_eq!(f.visible(area).iter().find(|p| p.id == 1).map(|p| (p.geo.w, p.geo.h)), Some((1000, 800)));
+        f.set_snap(2, None, area);
+        assert_eq!(f.visible(area).iter().find(|p| p.id == 2).map(|p| (p.geo.w, p.geo.h)), Some((400, 300)));
+        // Super+Shift+mũi tên từ nửa chia đôi: như chưa xếp.
+        assert_eq!(Snap::step(Some(Snap::Rect(d.mine)), Direction::Left), Some(Snap::Left));
+    }
+
+    #[test]
+    fn small_windows_are_not_split() {
+        let mut f = Floating::new();
+        let area = Geo::new(0, 0, 1600, 1000);
+        f.add_new(1);
+        f.committed(1, 300, 300, area);
+        f.move_to(1, 0, 0, area);
+        f.add_new(2);
+        f.committed(2, 400, 300, area);
+        assert_eq!(f.split_target(2, 150.0, 150.0, area), None, "mỗi nửa dưới 160 px");
+        // Cao mà hẹp: chia ngang được dù con trỏ ở giữa.
+        f.request_size(1, 300, 800, Anchor::default());
+        let d = f.split_target(2, 150.0, 700.0, area).unwrap();
+        assert_eq!((d.side, d.mine), (Direction::Down, Geo::new(0, 400, 300, 400)));
+    }
+
+    #[test]
+    fn a_split_rect_stays_inside_a_smaller_area() {
+        let r = Snap::Rect(Geo::new(0, 0, 800, 1000)).rect(Geo::new(0, 40, 1600, 960));
+        assert_eq!(r, Geo::new(0, 40, 800, 960));
     }
 }

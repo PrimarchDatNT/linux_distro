@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 mod floating;
 mod switcher;
-pub use floating::{Anchor, Floating, Geo, Placed, Snap};
+pub use floating::{Anchor, Floating, Geo, Placed, Snap, SplitDrop};
 pub use switcher::Switcher;
 
 pub type WinId = u64;

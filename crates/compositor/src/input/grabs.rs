@@ -192,6 +192,18 @@ impl Comp {
         }
     }
 
+    /// Khung xem trước khi thả cửa sổ tự do `id` đang kéo, con trỏ ở `pos`. Giữ Shift (Super+Shift+kéo,
+    /// hay kéo thanh tiêu đề rồi nhấn Shift như KDE) trên một cửa sổ khác: chia đôi chỗ của nó như ô
+    /// ở Desktop 2, hai cửa sổ vẫn tự do. Không thì chạm mép màn hình là xếp nửa, một phần tư, phóng to.
+    /// Gọi khi chuột di, và khi nhấn / nhả Shift lúc đang kéo.
+    pub fn drag_preview(&mut self, id: WinId, pos: Point<f64, Logical>) {
+        let area = float_area(self.usable_rect());
+        let shift = self.seat.get_keyboard().is_some_and(|k| k.modifier_state().shift);
+        let split = if shift { self.desks.float_of(id).and_then(|f| f.split_target(id, pos.x, pos.y, area)) } else { None };
+        self.split_preview = split.map(|d| (id, d));
+        self.snap_preview = if split.is_some() { None } else { Snap::at_edge(pos.x, pos.y, area).map(|s| (id, s)) };
+    }
+
     /// Kết thúc kéo (thả chuột, hoặc bị huỷ khi khoá màn hình). Chạy trong lúc Smithay giữ khoá
     /// của chuột, nên chỉ hẹn xếp lại.
     fn end_grab(&mut self) {
@@ -203,6 +215,14 @@ impl Comp {
         // Thả cửa sổ đang kéo ở Desktop 2 vào chỗ đang xem trước.
         if let Some((id, drop)) = self.tile_drop.take() {
             self.desks.apply_drop(id, drop);
+        }
+        self.moving = None;
+        // Thả chuột khi đang giữ Shift trên một cửa sổ khác: chia đôi chỗ của nó.
+        if let Some((id, drop)) = self.split_preview.take() {
+            let area = float_area(self.usable_rect());
+            if let Some(f) = self.desks.float_of_mut(id) {
+                f.apply_split(id, drop, area);
+            }
         }
         // Thả chuột khi đang chạm mép màn hình: xếp cửa sổ vào ô đang xem trước.
         if let Some((id, snap)) = self.snap_preview.take() {
@@ -328,8 +348,8 @@ impl PointerGrab<Comp> for MoveGrab {
         let Some(floating) = data.desks.float_of_mut(self.id) else { return };
         let (x, y) = floating.magnet(self.id, x, y, area, MAGNET);
         floating.move_to(self.id, x, y, area);
-        // Con trỏ chạm mép màn hình: xem trước ô sẽ xếp vào khi thả chuột.
-        data.snap_preview = Snap::at_edge(pos.x, pos.y, area).map(|s| (self.id, s));
+        data.moving = Some(self.id);
+        data.drag_preview(self.id, pos);
         data.arrange_soon();
     }
 

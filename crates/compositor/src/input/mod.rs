@@ -89,6 +89,10 @@ impl Comp {
                 if std::mem::take(&mut self.launcher_request) {
                     self.send_toggle(ipc::BarSurface::Launcher);
                 }
+                // Đang kéo cửa sổ tự do mà nhấn / nhả Shift: đổi khung xem trước ngay, không chờ di chuột.
+                if let (Some(id), Some(pointer)) = (self.moving, self.seat.get_pointer()) {
+                    self.drag_preview(id, pointer.current_location());
+                }
                 if let Some(Action::Media(press)) = action {
                     self.media_key_pressed(press);
                 } else if let Some(a) = action {

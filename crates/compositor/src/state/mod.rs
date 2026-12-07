@@ -145,6 +145,10 @@ pub struct Comp {
     pub resizing: Option<WinId>,
     /// Đang kéo cửa sổ chạm mép màn hình: ô nó sẽ được xếp vào khi thả chuột.
     pub snap_preview: Option<(WinId, layout::Snap)>,
+    /// Đang giữ Shift kéo cửa sổ tự do lên một cửa sổ khác: chia đôi chỗ của nó khi thả chuột.
+    pub split_preview: Option<(WinId, layout::SplitDrop)>,
+    /// Cửa sổ tự do đang được kéo di chuyển (đã kéo đi thật), để nhấn / nhả Shift đổi khung xem trước.
+    pub moving: Option<WinId>,
     /// Đang kéo một cửa sổ ở Desktop 2: chỗ nó sẽ vào khi thả chuột.
     pub tile_drop: Option<(WinId, layout::DropTarget)>,
     /// Đã hẹn xếp lại cửa sổ ở vòng sự kiện tới (xem `arrange_soon`).
@@ -285,6 +289,8 @@ impl Comp {
             grab_cursor: None,
             resizing: None,
             snap_preview: None,
+            split_preview: None,
+            moving: None,
             tile_drop: None,
             arrange_queued: false,
             decor: DecorUi::default(),
