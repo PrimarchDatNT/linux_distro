@@ -243,11 +243,10 @@ impl Comp {
             }
         }
 
-        // Khung xem trước ô sẽ xếp vào (đang kéo chạm mép màn hình), hay nửa cửa sổ sẽ vào (giữ Shift
-        // kéo lên cửa sổ khác).
+        // Khung xem trước ô sẽ xếp vào (đang kéo chạm mép màn hình, hay giữ Shift chia đôi màn hình).
         let area = float_area(self.usable_rect());
         let snapping = self.snap_preview.filter(|(id, _)| self.desks.is_floating(*id)).map(|(_, snap)| snap.rect(area));
-        let splitting = self.split_preview.filter(|(id, _)| self.desks.is_floating(*id)).map(|(_, d)| d.mine);
+        let splitting = self.split_preview.filter(|(id, _)| self.desks.is_floating(*id)).map(|(_, d)| d.mine.rect(area));
         let preview = snapping.or(splitting).map(|r| {
             let i = PREVIEW_INSET;
             Rectangle::new((r.x + i, r.y + i).into(), ((r.w - 2 * i).max(1), (r.h - 2 * i).max(1)).into())

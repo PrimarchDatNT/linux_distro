@@ -193,8 +193,9 @@ impl Comp {
     }
 
     /// Khung xem trước khi thả cửa sổ tự do `id` đang kéo, con trỏ ở `pos`. Giữ Shift (Super+Shift+kéo,
-    /// hay kéo thanh tiêu đề rồi nhấn Shift như KDE) trên một cửa sổ khác: chia đôi chỗ của nó như ô
-    /// ở Desktop 2, hai cửa sổ vẫn tự do. Không thì chạm mép màn hình là xếp nửa, một phần tư, phóng to.
+    /// hay kéo thanh tiêu đề rồi nhấn Shift như KDE): nửa màn hình có con trỏ, cửa sổ dưới con trỏ sang
+    /// nửa kia (xem `Floating::split_target`). Không thì chạm mép màn hình là xếp nửa, một phần tư,
+    /// phóng to.
     /// Gọi khi chuột di, và khi nhấn / nhả Shift lúc đang kéo.
     pub fn drag_preview(&mut self, id: WinId, pos: Point<f64, Logical>) {
         let area = float_area(self.usable_rect());
@@ -217,7 +218,7 @@ impl Comp {
             self.desks.apply_drop(id, drop);
         }
         self.moving = None;
-        // Thả chuột khi đang giữ Shift trên một cửa sổ khác: chia đôi chỗ của nó.
+        // Thả chuột khi đang giữ Shift: chia đôi màn hình (hay ô của cửa sổ dưới con trỏ).
         if let Some((id, drop)) = self.split_preview.take() {
             let area = float_area(self.usable_rect());
             if let Some(f) = self.desks.float_of_mut(id) {

@@ -145,7 +145,7 @@ pub struct Comp {
     pub resizing: Option<WinId>,
     /// Đang kéo cửa sổ chạm mép màn hình: ô nó sẽ được xếp vào khi thả chuột.
     pub snap_preview: Option<(WinId, layout::Snap)>,
-    /// Đang giữ Shift kéo cửa sổ tự do lên một cửa sổ khác: chia đôi chỗ của nó khi thả chuột.
+    /// Đang giữ Shift kéo cửa sổ tự do: chia đôi màn hình với cửa sổ dưới con trỏ khi thả chuột.
     pub split_preview: Option<(WinId, layout::SplitDrop)>,
     /// Cửa sổ tự do đang được kéo di chuyển (đã kéo đi thật), để nhấn / nhả Shift đổi khung xem trước.
     pub moving: Option<WinId>,

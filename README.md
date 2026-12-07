@@ -166,7 +166,7 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 | `Alt+Tab` | Về cửa sổ vừa dùng trước đó trên desktop đang xem; giữ Alt bấm Tab tiếp để lùi xa hơn, `Alt+Shift+Tab` đi ngược lại |
 | `Super+mũi tên` | Chuyển tab (Desktop 1), chuyển ô (Desktop 2), cửa sổ trước/sau (Desktop 3) |
 | `Super+kéo chuột trái` | Desktop 2: kéo cửa sổ sang ô khác (thả giữa ô để đổi chỗ, sát mép ô để chia ô đó). Desktop 3: di chuyển cửa sổ (nắm ở đâu cũng được) |
-| `Super+Shift+kéo chuột trái` | Desktop 3: thả lên cửa sổ khác để chia đôi chỗ của nó (như Desktop 2), hai cửa sổ vẫn tự do. Kéo thanh tiêu đề rồi giữ Shift cũng được |
+| `Super+Shift+kéo chuột trái` | Desktop 3: chia đôi màn hình như KDE: cửa sổ vào nửa có con trỏ, cửa sổ dưới con trỏ sang nửa kia (thả lên cửa sổ đang nửa màn hình thì chia đôi nửa đó). Kéo thanh tiêu đề rồi giữ Shift cũng được |
 | `Super+kéo chuột phải` | Desktop 3: đổi cỡ từ góc/mép gần con trỏ nhất |
 | `Super+Shift+mũi tên` | Desktop 2: đổi chỗ cửa sổ với ô bên cạnh. Desktop 3: xếp cửa sổ nửa trái/phải, phóng to, ghép thành một phần tư, thôi xếp |
 | `Super+Ctrl+mũi tên` | Desktop 2: đổi cỡ ô đang chọn (khe gần nhất dời theo mũi tên, mỗi lần 5%) |
@@ -330,12 +330,13 @@ thanh tiêu đề giữ thanh của chính chúng, không thêm thanh thứ hai:
   đâu khi thả chuột;
 - kéo một cửa sổ đang phóng to / nửa màn hình đi chỗ khác thì nó về cỡ cũ ngay dưới con trỏ;
 - giữ `Shift` trong lúc kéo (`Super+Shift+kéo`, hay kéo thanh tiêu đề rồi nhấn `Shift`, như kéo vào ô
-  của KDE) rồi thả lên một cửa sổ khác: chia đôi chỗ của cửa sổ đó theo luật của Desktop 2. Thả sát
-  mép (một phần tư phía ngoài) thì vào nửa phía mép ấy, thả ở giữa thì chia theo cạnh dài hơn và vào
-  nửa có con trỏ; cửa sổ kia co vào nửa còn lại. Khung xanh mờ cho biết cửa sổ sẽ vào đâu (nhấn, nhả
-  `Shift` là đổi ngay). Hai cửa sổ vẫn tự do: chồng lên nhau, kéo, đổi cỡ như thường; kéo đi thì về
-  cỡ cũ như cửa sổ nửa màn hình. Cửa sổ nhỏ quá (mỗi nửa dưới 160 px) thì không chia; thả ra chỗ
-  trống thì như kéo thường;
+  của KDE): chia đôi màn hình theo cạnh dài hơn (màn hình ngang thì trái / phải), cửa sổ vào nửa có
+  con trỏ, cửa sổ dưới con trỏ (nếu có) sang nửa còn lại; con trỏ ở chỗ trống thì chỉ cửa sổ đang
+  kéo vào nửa đó. Thả lên một cửa sổ đang xếp (nửa màn hình, một phần tư) thì chia đôi ô của nó:
+  đang có hai cửa sổ trái / phải, thả cái thứ ba lên nửa phải thành hai góc phải. Khung xanh mờ cho
+  biết cửa sổ sẽ vào đâu (nhấn, nhả `Shift` là đổi ngay). Các cửa sổ vẫn tự do: chồng lên nhau, kéo,
+  đổi cỡ như thường; kéo đi thì về cỡ cũ như cửa sổ nửa màn hình. Ô nhỏ quá (mỗi nửa dưới 160 px)
+  thì không chia mà như kéo thường;
 - `Super+Shift+mũi tên` làm điều tương tự bằng bàn phím, ghép được như KDE: đang nửa trái bấm `↑`
   thành góc trên trái, bấm `→` thành góc trên phải, đang phóng to bấm `↓` thì thu về;
 - mép cửa sổ dính vào mép màn hình và mép cửa sổ khác khi kéo tới gần (trong vòng 10 px).
