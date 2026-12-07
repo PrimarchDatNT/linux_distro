@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
+use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay_client_toolkit::reexports::client::globals::GlobalList;
 use smithay_client_toolkit::reexports::client::protocol::wl_seat::WlSeat;
 use smithay_client_toolkit::reexports::client::{Connection, Proxy, QueueHandle, event_created_child};
@@ -29,7 +30,7 @@ use smithay_client_toolkit::reexports::protocols::ext::data_control::v1::client:
 use crate::model::clipboard::{self as model, Entry, History};
 use crate::model::editor::{Editor, MAX_EDIT};
 use crate::services::clipboard::{self as io, Store};
-use crate::ui::panel::{self, ClipView, Page};
+use crate::ui::panel::{self, ClipView, Page, PanelHit};
 
 use super::Bar;
 
@@ -254,6 +255,44 @@ impl Bar {
     }
 
     /// Xoá hết lịch sử trừ mục đã ghim; clipboard đang là thứ vừa xoá (của bar) thì xoá luôn.
+    /// Bấm trên trang Clipboard (hay ô Clipboard của trang chính).
+    pub(super) fn clip_click(&mut self, hit: PanelHit) {
+        match hit {
+            PanelHit::ClipOpen => self.open_clipboard_page(),
+            // Chọn một mục: bảng đóng.
+            PanelHit::ClipItem(i) => self.clip_pick(i),
+            PanelHit::ClipDelete(i) => self.clip_delete(i),
+            PanelHit::ClipClear => self.clip_clear_button(),
+            PanelHit::ClipStar(i) => self.clip_toggle_star(i),
+            PanelHit::ClipQr(i) => self.clip_show_qr(i),
+            PanelHit::ClipEdit(i) => self.clip_start_edit(i),
+            PanelHit::ClipShowAll => self.clip_show_starred(false),
+            PanelHit::ClipShowStarred => self.clip_show_starred(true),
+            PanelHit::ClipQrCopy => self.clip_copy_qr(),
+            PanelHit::ClipEditSave => self.clip_save_edit(),
+            PanelHit::ClipEditCancel => self.clip_back_to_list(),
+            _ => {}
+        }
+    }
+
+    /// Nút xoá hết: như nút nguồn, bấm lần hai trong 4 giây mới xoá.
+    fn clip_clear_button(&mut self) {
+        if self.ui.clip_confirm_clear {
+            self.ui.clip_confirm_clear = false;
+            self.clip_clear();
+            return;
+        }
+        self.ui.clip_confirm_clear = true;
+        let timer = Timer::from_duration(Duration::from_secs(4));
+        let _ = self.loop_handle.insert_source(timer, |_, _, bar| {
+            if bar.ui.clip_confirm_clear {
+                bar.ui.clip_confirm_clear = false;
+                bar.draw_panel();
+            }
+            TimeoutAction::Drop
+        });
+    }
+
     pub(super) fn clip_clear(&mut self) {
         self.clip.history.clear();
         self.clip.save();
