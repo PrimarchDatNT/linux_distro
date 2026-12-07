@@ -1,0 +1,19 @@
+# Đọc trước theo từng app (tre-prefetch apps): mở bởi tre-prefetch-apps.socket, rảnh 10 phút thì tự
+# thoát. App chưa có gói thì ghi lại các file nó đọc trong 30 giây đầu; có rồi thì đọc trước theo gói
+# ngay lúc app khởi động. Ổ chứa / không phải ổ quay (SSD) thì nhận tin rồi bỏ qua.
+[Unit]
+Description=TRE: đọc trước file lúc mở app (ổ cứng quay)
+Documentation=file:///usr/share/doc/tre/README.md
+Requires=tre-prefetch-apps.socket
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/tre-prefetch apps
+StateDirectory=tre/prefetch
+StateDirectoryMode=0700
+# Đọc mọi file (cả thư mục nhà, để đọc trước), chỉ ghi vào thư mục của nó, không cần mạng.
+ProtectSystem=strict
+PrivateNetwork=yes
+NoNewPrivileges=yes
