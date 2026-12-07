@@ -5,7 +5,7 @@
 #   tools/remote-build.sh MÁY_DỰNG [MÁY_CÀI]      # tên máy theo ~/.ssh/config
 #
 # MÁY_DỰNG cần: rust (cargo), base-devel, và các thư viện dựng (libinput, mesa, seatd, libxkbcommon,
-# wayland, pam). Không cần sudo. Mã nguồn được rsync vào ~/linux_distro của máy đó; kết quả dịch giữ
+# wayland, pam). Không cần sudo. Mã nguồn được rsync vào ~/tre-de của máy đó; kết quả dịch giữ
 # lại ở packaging/arch/src nên từ lần thứ hai chỉ dịch phần code đổi.
 # MÁY_CÀI cần sudo không mật khẩu cho pacman.
 set -euo pipefail
@@ -13,7 +13,7 @@ set -euo pipefail
 build=${1:?cần tên máy dựng (theo ~/.ssh/config)}
 install=${2:-}
 repo=$(cd "$(dirname "$0")/.." && pwd)
-dir=linux_distro
+dir=tre-de
 ssh_opts=(-o BatchMode=yes -o ConnectTimeout=10)
 
 rsync -az --delete \

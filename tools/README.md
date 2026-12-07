@@ -23,18 +23,18 @@ tools/vm-test/setup.sh          # tạo máy ảo tên "ld"
 
 Thư mục nhà của Mac được gắn vào máy ảo ở chế độ chỉ đọc, cùng đường dẫn. Code được dựng ra
 `~/target` bên trong máy ảo. Sửa code trên Mac xong thì dựng lại:
-`limactl shell ld -- ~/Desktop/linux_distro/tools/vm-test/t.sh build`.
+`limactl shell ld -- ~/Desktop/tre-de/tools/vm-test/t.sh build`.
 
 ## Chạy thử
 
 ```sh
-T=~/Desktop/linux_distro/tools/vm-test/t.sh
+T=~/Desktop/tre-de/tools/vm-test/t.sh
 limactl shell ld -- $T start              # màn hình ảo 1600×1000, tỉ lệ 1 (start 1.5: HiDPI)
 limactl shell ld -- $T app foot           # mở foot bên trong compositor
 limactl shell ld -- $T key alt+3          # phím chính là Alt khi chạy lồng
 limactl shell ld -- $T drag 700 270 900 400   # kéo chuột trái
 limactl shell ld -- $T keydown XF86AudioRaiseVolume   # giữ phím (keyup để thả)
-limactl shell ld -- python3 ~/Desktop/linux_distro/tools/vm-test/fake-mpris.py Thu Playing   # trình phát nhạc giả (MPRIS)
+limactl shell ld -- python3 ~/Desktop/tre-de/tools/vm-test/fake-mpris.py Thu Playing   # trình phát nhạc giả (MPRIS)
 limactl shell ld -- $T shot thu           # chụp → ~/ld-test/thu.png trong máy ảo
 limactl copy ld:/home/$USER.guest/ld-test/thu.png /tmp/thu.png
 limactl shell ld -- $T log                # nhật ký của compositor

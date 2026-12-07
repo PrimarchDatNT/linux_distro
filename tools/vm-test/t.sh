@@ -1,7 +1,7 @@
 #!/bin/bash
 # Chạy thử compositor lồng trong sway không màn hình (headless), trong máy ảo Linux (xem
 # tools/README.md). Mọi lệnh chạy bên trong máy ảo, ví dụ từ Mac:
-#   limactl shell ld -- ~/Desktop/linux_distro/tools/vm-test/t.sh start
+#   limactl shell ld -- ~/Desktop/tre-de/tools/vm-test/t.sh start
 #
 #   t.sh build                                  dựng compositor, bar, lock và vkbd
 #   t.sh start [tỉ lệ] [tham số compositor…]   bật sway + compositor (phím chính là Alt)
