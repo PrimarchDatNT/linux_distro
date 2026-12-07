@@ -88,8 +88,8 @@ sudo pacman -U tre-desktop-*.pkg.tar.zst
 **Cách 2: tự dựng trên máy.**
 
 ```sh
-git clone https://github.com/PrimarchDatNT/linux_distro.git
-cd linux_distro/packaging/arch
+git clone https://github.com/PrimarchDatNT/tre-de.git
+cd tre-de/packaging/arch
 makepkg -si
 ```
 

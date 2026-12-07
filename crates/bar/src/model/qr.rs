@@ -59,7 +59,7 @@ mod tests {
 
     #[test]
     fn encodes_text_and_rejects_huge_text() {
-        let qr = Qr::encode("https://github.com/PrimarchDatNT/linux_distro").unwrap();
+        let qr = Qr::encode("https://github.com/PrimarchDatNT/tre-de").unwrap();
         assert!(qr.size >= 21 && qr.size % 4 == 1, "cỡ QR luôn là 4k + 17");
         // Ba ô định vị ở các góc: góc trên trái luôn đen.
         assert!(qr.dark(0, 0) && qr.dark(6, 0) && !qr.dark(7, 0));

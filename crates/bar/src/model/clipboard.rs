@@ -399,7 +399,7 @@ pub fn sample() -> History {
             Entry::text("/home/datnt/Pictures/tv.png\n/home/datnt/Pictures/tv2.png")
                 .with_format(URI_LIST, b"file:///home/datnt/Pictures/tv.png\r\nfile:///home/datnt/Pictures/tv2.png\r\n"),
             Entry::text("fn main() {\n    println!(\"hello\");\n}"),
-            Entry::text("https://github.com/PrimarchDatNT/linux_distro"),
+            Entry::text("https://github.com/PrimarchDatNT/tre-de"),
             pinned,
         ],
         max: MAX_ITEMS,
