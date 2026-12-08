@@ -8,4 +8,6 @@ packaging/arch/*.pkg.tar.*
 packaging/arch/GoogleSans.ttf
 packaging/arch/GoogleSans-OFL.txt
 packaging/arch/lucide-static-*.tgz
+# Bản clone mã xwayland-satellite (makepkg source=, git).
+packaging/arch/xwayland-satellite/
 /dist/

@@ -3,12 +3,12 @@
 # Sau khi cài: đăng xuất, chọn phiên "TRE" ở màn hình đăng nhập.
 
 pkgname=tre-desktop
-pkgver=0.37.1
+pkgver=0.38.0
 pkgrel=1
 pkgdesc="TRE: desktop viết bằng Rust, compositor Wayland tự viết, ba desktop, thanh bar, màn khoá, màn hình đăng nhập"
 arch=('x86_64' 'aarch64')
 url="https://github.com/PrimarchDatNT/tre-de"
-license=('GPL-3.0-or-later' 'OFL-1.1' 'ISC')
+license=('GPL-3.0-or-later' 'OFL-1.1' 'ISC' 'MPL-2.0')
 depends=(
   'libinput'
   'libxkbcommon'
@@ -20,15 +20,18 @@ depends=(
   'wayland'
   'pam'
   'ttf-roboto-mono-nerd'
+  # Thư viện của bản xwayland-satellite đi kèm (xem source=).
+  'libxcb'
+  'xcb-util-cursor'
   # Terminal dự phòng khi không có tre-term (terminal chính: Super+Enter, Ctrl+Alt+T, app dòng lệnh mở
   # từ menu ứng dụng).
   'konsole'
 )
-makedepends=('rust' 'pkgconf')
+makedepends=('rust' 'pkgconf' 'git' 'clang')
 optdepends=(
   'tre-term: terminal chính (repo tre-term riêng); không có thì Super+Enter mở konsole'
   'foot: terminal nhẹ thay cho konsole (đặt terminal = foot trong cấu hình)'
-  'xwayland-satellite: chạy app X11'
+  'xorg-xwayland: chạy app X11 (qua bản xwayland-satellite đi kèm gói)'
   'fcitx5: gõ tiếng Việt (cùng fcitx5-unikey hoặc fcitx5-bamboo)'
   'adwaita-cursors: hình con trỏ'
   'networkmanager: Wi-Fi trong trung tâm điều khiển'
@@ -52,22 +55,39 @@ _gfonts=https://raw.githubusercontent.com/google/fonts/d4eb04601981780781306966a
 # Biểu tượng giao diện: font Lucide (giấy phép ISC) trong gói npm lucide-static, ghim phiên bản. Mã
 # ký tự trong `crates/ui-kit/src/lucide.rs` lấy từ `font/codepoints.json` của đúng phiên bản này.
 _lucide=1.73.0
+# App X11: xwayland-satellite (giấy phép MPL-2.0) có vá cho nút phóng to / thu nhỏ do app X11 tự vẽ
+# (Android Studio, app JetBrains…), cài vào /usr/lib/tre/, compositor dùng bản này trước bản trong
+# PATH. Ghim một commit; các bản vá trong packaging/xwayland-satellite/ (README ở đó).
+_satellite=6f6b617966b81e097f60b0ab81a6aa7ada3dfff5
 source=("GoogleSans.ttf::$_gfonts/GoogleSans%5BGRAD%2Copsz%2Cwght%5D.ttf"
         "GoogleSans-OFL.txt::$_gfonts/OFL.txt"
-        "lucide-static-$_lucide.tgz::https://registry.npmjs.org/lucide-static/-/lucide-static-$_lucide.tgz")
+        "lucide-static-$_lucide.tgz::https://registry.npmjs.org/lucide-static/-/lucide-static-$_lucide.tgz"
+        "xwayland-satellite::git+https://github.com/Supreeeme/xwayland-satellite.git#commit=$_satellite")
 sha256sums=('d0a87d835a944b8b40d0e82a5651bb59ab97b936a2aeed5946eb57e7b2a3a90a'
             '2b75ef20f13d83a7514aee452c4782c20cdc9ff2dee17600f44d37a06d4fb958'
-            'be3b73fa4fc10727c1c2c21dc11bd8d91a36012ce3aa9436eda4c2020021f4d1')
+            'be3b73fa4fc10727c1c2c21dc11bd8d91a36012ce3aa9436eda4c2020021f4d1'
+            'SKIP')
 backup=('etc/pam.d/tre-lock')
 # Gỡ gói lúc màn hình đăng nhập TRE đang bật: trả lại màn hình đăng nhập cũ (tre-greeter-setup --undo).
 install=tre-desktop.install
 
 _root() { cd "$startdir/../.."; }
 
+prepare() {
+  cd "$srcdir/xwayland-satellite"
+  local p
+  for p in "$startdir"/../xwayland-satellite/*.patch; do
+    patch -Np1 -i "$p"
+  done
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
 build() {
   _root
   export CARGO_TARGET_DIR="$srcdir/target"
   cargo build --release --locked -p compositor -p bar -p lock -p greeter -p perf -p prefetch
+  cd "$srcdir/xwayland-satellite"
+  CARGO_TARGET_DIR="$srcdir/target-satellite" cargo build --release --frozen
 }
 
 check() {
@@ -76,6 +96,9 @@ check() {
   # Test kiểm font Lucide có đủ biểu tượng giao diện dùng (font chưa cài lúc dựng gói).
   export TRE_FONT_DIR="$srcdir/package/font"
   cargo test --release --locked --workspace
+  # Test của xwayland-satellite (có test chạy Xwayland thật) cho các bản vá.
+  cd "$srcdir/xwayland-satellite"
+  XDG_RUNTIME_DIR="$(mktemp -d)" CARGO_TARGET_DIR="$srcdir/target-satellite" cargo test --frozen
 }
 
 package() {
@@ -84,6 +107,8 @@ package() {
   install -Dm755 "$srcdir/target/release/bar" "$pkgdir/usr/bin/tre-bar"
   install -Dm755 "$srcdir/target/release/lock" "$pkgdir/usr/bin/tre-lock"
   install -Dm755 "$srcdir/target/release/perf" "$pkgdir/usr/bin/tre-perf"
+  install -Dm755 "$srcdir/target-satellite/release/xwayland-satellite" "$pkgdir/usr/lib/tre/xwayland-satellite"
+  install -Dm644 "$srcdir/xwayland-satellite/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/xwayland-satellite-LICENSE"
   install -Dm644 packaging/tre-perf.desktop "$pkgdir/usr/share/applications/tre-perf.desktop"
   # Đọc trước file lúc vào phiên trên ổ cứng quay (README, mục Đọc trước lúc vào phiên); bật sẵn.
   install -Dm755 "$srcdir/target/release/prefetch" "$pkgdir/usr/bin/tre-prefetch"

@@ -228,7 +228,12 @@ impl Comp {
     fn set_maximized(&mut self, surface: &ToplevelSurface, on: bool) {
         if let Some(id) = self.desks.id_of(surface.wl_surface()) {
             let area = float_area(self.usable_rect());
-            if let Some(f) = self.desks.float_of_mut(id) {
+            if !self.desks.is_placed(id) {
+                // Xin trước lần commit đầu (app nhớ lần trước đang phóng to; app X11 ghi sẵn
+                // `_NET_WM_STATE`, xwayland-satellite đi kèm TRE chuyển thành yêu cầu này): xếp ở
+                // lần commit đầu (`handle_xdg_commit`).
+                self.desks.maximize_on_place(id, on);
+            } else if let Some(f) = self.desks.float_of_mut(id) {
                 f.set_maximized(id, on, area);
                 self.arrange();
             } else if self.desks.desk == Desk::Two && self.desks.tree.contains(id) && !self.lock.active() {

@@ -98,7 +98,7 @@ gói cũ, chọn `y`). Lần đầu vào phiên TRE, `~/.config/linux-distro` v�
 (autostart, cấu hình, lịch sử clipboard, Night Light) tự chuyển sang `~/.config/tre`,
 `~/.local/state/tre`. Biến môi trường `LINUX_DISTRO_*` đổi thành `TRE_*`.
 
-Nên cài thêm: `mako` (hiện thông báo; thiếu nó app như Slack treo 25 giây mỗi lần thông báo), `foot` (terminal), `xwayland-satellite` (app X11), `fcitx5 fcitx5-unikey` hoặc
+Nên cài thêm: `mako` (hiện thông báo; thiếu nó app như Slack treo 25 giây mỗi lần thông báo), `foot` (terminal), `xorg-xwayland` (app X11; gói kèm sẵn xwayland-satellite có vá), `fcitx5 fcitx5-unikey` hoặc
 `fcitx5-bamboo` (gõ tiếng Việt), `adwaita-cursors` (con trỏ).
 
 **Thử an toàn trước:** đang ở desktop hiện tại (KDE…), mở terminal và chạy `tre`. Compositor
@@ -632,6 +632,12 @@ code của niri.
   và Xwayland lại mở luôn lúc vào phiên. Không dùng app X11 thì không tốn RAM cho Xwayland (đo trên
   lapHP: xwayland-satellite và Xwayland khoảng 85 MB). xwayland-satellite thoát thì chờ app X11 kế
   tiếp; bản cũ hơn 0.7 (chưa có `-listenfd`) thì mở ngay lúc vào phiên như trước.
+- Gói kèm một bản xwayland-satellite có vá (`/usr/lib/tre/xwayland-satellite`, dùng trước bản trong
+  `PATH`; bản vá và lý do ở `packaging/xwayland-satellite/`). Bản gốc bỏ qua yêu cầu phóng to
+  (`_NET_WM_STATE_MAXIMIZED_*`) và thu nhỏ (`WM_CHANGE_STATE`) của app X11, nên nút phóng to / thu
+  nhỏ do app X11 tự vẽ (Android Studio, app JetBrains…) không làm gì ở Desktop 3. Bản vá chuyển
+  chúng thành yêu cầu xdg-shell, báo lại trạng thái phóng to cho app, và đọc trạng thái phóng to app
+  ghi sẵn trước khi hiện cửa sổ (Android Studio mở lại phóng to như lần trước).
 - presentation-time: báo app khung hình của nó lên màn hình lúc nào và chu kỳ làm mới bao nhiêu, theo
   mốc vblank của phần cứng. Chromium, Electron (Brave, Slack, VS Code…) dựa vào đó để vẽ đúng nhịp
   màn hình; thiếu thì chúng vẽ 60 hình/giây cả trên màn 100 Hz và chuyển động bị giật.
@@ -641,6 +647,8 @@ code của niri.
 - Nút thu nhỏ của app: cửa sổ tự do (Desktop 3, lớp nổi) ẩn đi, bấm tab trên thanh bar để hiện lại;
   ở Desktop 1 chuyển sang tab dùng gần nhất (tab vẫn ở trên thanh bar); một ô ở Desktop 2 hay tab
   duy nhất thì cửa sổ vẫn hiện. App như Brave, Slack không còn đứng hình sau khi bấm thu nhỏ.
+- App xin phóng to trước khi cửa sổ hiện (nhớ lần trước đang phóng to): ở Desktop 3 cửa sổ mở phóng to
+  sẵn, bỏ phóng to thì về một cỡ vừa phải (`state/desks.rs`, `maximize_on_place`).
 - Desktop 3 xếp bằng `layout::Floating`: cửa sổ chồng lên nhau, bấm để đưa lên trên, kéo di chuyển
   và đổi cỡ (theo yêu cầu của app hoặc phím chính + chuột), kéo mép trái/trên thì mép đối diện đứng
   yên, phóng to / thu nhỏ, nhớ chỗ khi chuyển đi rồi quay lại.

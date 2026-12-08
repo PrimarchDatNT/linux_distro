@@ -73,6 +73,9 @@ pub struct Desks<W = Window> {
     pinned_down: HashSet<WinId>,
     /// Cửa sổ app xin toàn màn hình (xdg-shell fullscreen).
     fullscreen: HashSet<WinId>,
+    /// Cửa sổ xin phóng to trước khi được xếp (app nhớ lần trước đang phóng to: Android Studio,
+    /// Kate…). Xếp vào Desktop 3 thì mở phóng to sẵn; Desktop 1, 2 cửa sổ đã phủ chỗ của nó.
+    maximize_on_place: HashSet<WinId>,
     /// Desktop 2 đang phóng to tạm (`Super+F`): chỉ hiện ô đang chọn, chiếm cả vùng; các ô khác ẩn
     /// mà không đổi cỡ. Chuyển sang cửa sổ khác (Alt+Tab, mũi tên, tab trên thanh bar) thì cửa sổ
     /// đó được phóng to.
@@ -97,6 +100,7 @@ impl<W> Desks<W> {
             popup_focus: false,
             pinned_down: HashSet::new(),
             fullscreen: HashSet::new(),
+            maximize_on_place: HashSet::new(),
             zoom: false,
             policy: Policy::Smart,
             switcher: Switcher::new(),
@@ -124,13 +128,27 @@ impl<W> Desks<W> {
         id
     }
 
-    /// Xếp cửa sổ mới vào desktop đang xem và chọn nó.
+    /// Xếp cửa sổ mới vào desktop đang xem và chọn nó (phóng to sẵn ở Desktop 3 nếu app đã xin,
+    /// [`Desks::maximize_on_place`]).
     pub fn place(&mut self, id: WinId, usable: Rectangle32) {
         if self.is_placed(id) || !self.windows.contains_key(&id) {
             return;
         }
-        self.insert(id, self.desk, usable, true);
+        if self.maximize_on_place.remove(&id) && self.desk == Desk::Three {
+            self.floating.add_new_maximized(id, float_area(usable));
+        } else {
+            self.insert(id, self.desk, usable, true);
+        }
         self.popup_focus = false;
+    }
+
+    /// App xin (hay thôi xin) phóng to cửa sổ chưa được xếp: nhớ lại cho lần xếp đầu ([`Desks::place`]).
+    pub fn maximize_on_place(&mut self, id: WinId, on: bool) {
+        if on && self.windows.contains_key(&id) && !self.is_placed(id) {
+            self.maximize_on_place.insert(id);
+        } else {
+            self.maximize_on_place.remove(&id);
+        }
     }
 
     /// Như [`Desks::place`], ở Desktop 3 thì mở phóng to sẵn (Desktop 1, 2 cửa sổ đã phủ chỗ của nó).
@@ -217,6 +235,7 @@ impl<W> Desks<W> {
         self.popups.forget(id);
         self.pinned_down.remove(&id);
         self.fullscreen.remove(&id);
+        self.maximize_on_place.remove(&id);
         self.switcher.forget(id);
         self.targets.remove(&id);
         let window = self.windows.remove(&id);
@@ -237,6 +256,7 @@ impl<W> Desks<W> {
         self.take(id);
         self.floating.forget(id);
         self.targets.remove(&id);
+        self.maximize_on_place.remove(&id);
         self.popups.add_new(id);
         self.popup_focus = true;
         true
@@ -628,6 +648,34 @@ mod tests {
         let shown = visible(&mut d);
         assert_eq!(shown.len(), 1, "chuyển sang thì có sẵn một cỡ vừa phải");
         assert!(rect(x, y, w, h).contains_rect(shown[0].1));
+    }
+
+    #[test]
+    fn maximize_asked_before_placing_opens_maximized_on_desktop_three_only() {
+        let mut d = Desks::new();
+        let (x, y, w, h) = USABLE;
+        d.desk = Desk::Three;
+        let studio = d.add("Android Studio");
+        d.maximize_on_place(studio, true);
+        d.place(studio, rect(x, y, w, h));
+        assert!(d.floating.is_maximized(studio), "app nhớ lần trước đang phóng to");
+        d.float_of_mut(studio).unwrap().set_maximized(studio, false, float_area(rect(x, y, w, h)));
+        let shown = visible(&mut d);
+        assert!(shown[0].1.size.w < w, "bỏ phóng to thì về một cỡ vừa phải");
+
+        let kate = d.add("Kate");
+        d.maximize_on_place(kate, true);
+        d.maximize_on_place(kate, false);
+        d.place(kate, rect(x, y, w, h));
+        assert!(!d.floating.is_maximized(kate), "app thôi xin trước khi hiện");
+
+        d.desk = Desk::Two;
+        let tile = d.add("ô");
+        d.maximize_on_place(tile, true);
+        d.place(tile, rect(x, y, w, h));
+        assert_eq!(d.desk_of(tile), Some(Desk::Two));
+        d.maximize_on_place(tile, true);
+        assert!(d.maximize_on_place.is_empty(), "chỉ nhớ cho cửa sổ chưa xếp");
     }
 
     #[test]

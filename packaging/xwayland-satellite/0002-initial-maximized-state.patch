@@ -1,0 +1,149 @@
+Trạng thái phóng to app X11 ghi sẵn trước khi hiện cửa sổ.
+
+App ghi thẳng `_NET_WM_STATE` lên cửa sổ chưa hiện (EWMH cho phép, WM đọc lúc map): Java (Android
+Studio, app JetBrains) làm vậy khi mở lại cửa sổ lần trước đang phóng to. Bản gốc (và PR #546) bỏ
+qua, nên compositor không phóng to mà `_NET_WM_STATE` vẫn ghi phóng to: app vẽ nút "thu lại", bấm
+vào chỉ xin bỏ phóng to, không đổi gì, mãi kẹt.
+
+Giờ đọc `_NET_WM_STATE` lúc map: có MAXIMIZED_VERT/HORZ thì xin compositor phóng to trước lần commit
+đầu, và trạng thái theo dõi bắt đầu từ giá trị đó, nên compositor không phóng to thì configure đầu
+tiên ghi lại thuộc tính cho đúng. Áp sau 0001. Giấy phép MPL-2.0 như xwayland-satellite.
+
+diff --git a/src/server/mod.rs b/src/server/mod.rs
+index 9dc2d59..525d02a 100644
+--- a/src/server/mod.rs
++++ b/src/server/mod.rs
+@@ -112,6 +112,9 @@ struct WindowAttributes {
+     group: Option<x::Window>,
+     decorations: Option<Decorations>,
+     transient_for: Option<x::Window>,
++    /// `_NET_WM_STATE` already held a maximized state when the window was mapped: clients set
++    /// it directly on a withdrawn window (EWMH), e.g. Java restoring a maximized frame.
++    maximized: bool,
+ }
+ 
+ impl WindowAttributes {
+@@ -1004,6 +1007,16 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+         attrs.accepts_input = hints.accepts_input;
+     }
+ 
++    pub fn set_win_initial_maximized(&mut self, window: x::Window, maximized: bool) {
++        let Some(id) = self.windows.get(&window).copied() else {
++            debug!("not setting initial maximized state for unknown window {window:?}");
++            return;
++        };
++
++        let attrs = &mut self.world.get::<&mut WindowData>(id).unwrap().attrs;
++        attrs.maximized = maximized;
++    }
++
+     pub fn set_take_focus(&mut self, window: x::Window, has_take_focus: bool) {
+         let Some(id) = self.windows.get(&window).copied() else {
+             debug!("not setting hints for unknown window {window:?}");
+@@ -1542,8 +1555,14 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+             toplevel.set_title(title.name().to_string());
+         }
+ 
++        // What `_NET_WM_STATE` says now. Starting from it (and not from `false`) means the first
++        // configure writes the property back if the compositor does not maximize the window, so
++        // the client does not keep drawing a "restore" button that can never do anything.
++        let maximized = window.attrs.maximized;
+         if fullscreen {
+             toplevel.set_fullscreen(None);
++        } else if maximized {
++            toplevel.set_maximized();
+         }
+ 
+         let wl_decoration = self.decoration_manager.as_ref().map(|decoration_manager| {
+@@ -1622,7 +1641,7 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+             },
+             toplevel,
+             fullscreen: false,
+-            maximized: false,
++            maximized,
+             decoration: DecorationsData {
+                 wl: wl_decoration,
+                 satellite: sat_decoration,
+diff --git a/src/server/tests.rs b/src/server/tests.rs
+index ba74b39..24d9968 100644
+--- a/src/server/tests.rs
++++ b/src/server/tests.rs
+@@ -1387,6 +1387,47 @@ fn minimized() {
+     assert!(f.testwl.get_surface_data(id).unwrap().minimized);
+ }
+ 
++#[test]
++fn initially_maximized() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let win = Window::new(1);
++    let (buffer, surface) = comp.create_surface();
++    let data = WindowData {
++        mapped: true,
++        dims: WindowDims {
++            x: 0,
++            y: 0,
++            width: 50,
++            height: 50,
++        },
++        fullscreen: false,
++        // `_NET_WM_STATE` as the client set it before mapping (Java restoring a maximized frame).
++        maximized: true,
++    };
++    f.new_window(win, false, data);
++    f.satellite.set_win_initial_maximized(win, true);
++    f.map_window(&comp, win, &surface.obj, &buffer);
++    f.run();
++    let id = f.check_new_surface();
++    f.run();
++
++    let data = f.testwl.get_surface_data(id).unwrap();
++    assert!(
++        data.toplevel()
++            .states
++            .contains(&xdg_toplevel::State::Maximized),
++        "the initial state is asked for"
++    );
++    assert!(f.satellite.connection.window(win).maximized);
++
++    // The compositor does not keep the window maximized: `_NET_WM_STATE` has to follow, or the
++    // client keeps showing a "restore" button that can never do anything.
++    f.testwl.configure_toplevel(id, 100, 100, vec![]);
++    f.run();
++    f.run();
++    assert!(!f.satellite.connection.window(win).maximized);
++}
++
+ #[test]
+ fn window_title_and_class() {
+     let (mut f, comp) = TestFixture::new_with_compositor();
+diff --git a/src/xstate/mod.rs b/src/xstate/mod.rs
+index dcc1522..62ce593 100644
+--- a/src/xstate/mod.rs
++++ b/src/xstate/mod.rs
+@@ -723,6 +723,13 @@ impl XState {
+             server_state.set_take_focus(window, protocols.contains(&self.atoms.wm_take_focus));
+         }
+ 
++        // A client may set `_NET_WM_STATE` itself before mapping (EWMH: the WM reads it on map).
++        let maximized = self.get_net_wm_state(window)?.is_some_and(|states| {
++            states.contains(&self.atoms.wm_maximized_vert)
++                || states.contains(&self.atoms.wm_maximized_horz)
++        });
++        server_state.set_win_initial_maximized(window, maximized);
++
+         let motif_wm_hints = self.get_motif_wm_hints(window)?;
+         if let Some(decorations) = motif_wm_hints.as_ref().and_then(|m| m.decorations) {
+             server_state.set_win_decorations(window, decorations);
+@@ -841,6 +848,12 @@ impl XState {
+         PropertyCookieWrapper::new(&self.connection, cookie).resolve(resolver)
+     }
+ 
++    fn get_net_wm_state(&self, window: x::Window) -> XResult<Option<Vec<x::Atom>>> {
++        let cookie = self.get_property_cookie(window, self.atoms.net_wm_state, x::ATOM_ATOM, 32);
++        let resolver = |reply: x::GetPropertyReply| reply.value::<x::Atom>().to_vec();
++        PropertyCookieWrapper::new(&self.connection, cookie).resolve(resolver)
++    }
++
+     fn get_wm_size_hints(&self, window: x::Window) -> XResult<Option<WmNormalHints>> {
+         let cookie =
+             self.get_property_cookie(window, x::ATOM_WM_NORMAL_HINTS, x::ATOM_WM_SIZE_HINTS, 9);

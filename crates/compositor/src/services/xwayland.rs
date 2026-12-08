@@ -12,6 +12,12 @@
 //!
 //! xwayland-satellite cũ không nhận `-listenfd`, hay không mở được socket, thì mở nó ngay lúc vào
 //! phiên như trước.
+//!
+//! Gói TRE kèm một bản xwayland-satellite có vá (`/usr/lib/tre/xwayland-satellite`, xem
+//! `packaging/xwayland-satellite/`): bản gốc bỏ qua yêu cầu phóng to (`_NET_WM_STATE_MAXIMIZED_*`)
+//! và thu nhỏ (`WM_CHANGE_STATE`) của app X11, nên nút phóng to / thu nhỏ do app tự vẽ (Android
+//! Studio, app JetBrains, VLC…) không làm gì. Không có bản đó (chạy bằng cargo) thì dùng bản trong
+//! `PATH`.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
@@ -44,7 +50,7 @@ pub struct Xwayland {
 /// luồng. Không có xwayland-satellite thì bỏ `DISPLAY`, để app X11 không lọt sang X server của
 /// desktop bên ngoài (khi chạy lồng).
 pub fn start(state: &mut Comp) {
-    let Some(bin) = platform::path::find_in_path("xwayland-satellite") else {
+    let Some(bin) = satellite_bin() else {
         // An toàn: chương trình vẫn chỉ có một luồng.
         unsafe { std::env::remove_var("DISPLAY") };
         eprintln!("Không có xwayland-satellite: app X11 sẽ không chạy được.");
@@ -85,8 +91,16 @@ pub fn start(state: &mut Comp) {
     let display = socket.display();
     // An toàn: chương trình vẫn chỉ có một luồng.
     unsafe { std::env::set_var("DISPLAY", &display) };
-    eprintln!("App X11: DISPLAY={display}; xwayland-satellite mở khi có app X11 kết nối.");
+    eprintln!("App X11: DISPLAY={display}; {} mở khi có app X11 kết nối.", bin.display());
     state.xwayland = Some(Xwayland { bin, socket, watches });
+}
+
+/// xwayland-satellite đi kèm gói TRE (`<prefix>/lib/tre/`, cạnh `<prefix>/bin/tre`), không có thì
+/// bản trong `PATH`.
+fn satellite_bin() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok();
+    let bundled = exe.as_deref().and_then(Path::parent).and_then(Path::parent).map(|prefix| prefix.join("lib/tre/xwayland-satellite"));
+    bundled.filter(|p| p.is_file()).or_else(|| platform::path::find_in_path("xwayland-satellite"))
 }
 
 /// Bản xwayland-satellite này nhận `-listenfd` (lệnh thử của nó, như niri hỏi).

@@ -1,0 +1,271 @@
+`WM_STATE` = IconicState sau khi thu nhỏ, về NormalState khi compositor kích hoạt lại cửa sổ.
+
+PR #546 trả lời yêu cầu thu nhỏ bằng cách ghi lại NormalState (cho Wine ≥ 9 khỏi chờ). Nhưng Java
+AWT coi khung là đã thu nhỏ từ lúc xin cho tới khi `WM_STATE` đổi, và khi tin mình đang thu nhỏ thì
+không xin thu nhỏ nữa: bấm nút thu nhỏ của Android Studio lần thứ hai không làm gì. xdg-shell không
+báo cửa sổ được hiện lại, nhưng compositor kích hoạt (configure có `activated`) cửa sổ khi hiện lại
+nó, hoặc khi không thu nhỏ được (vẫn đang hiện). Nên ghi IconicState khi chuyển yêu cầu đi, và về
+NormalState ở configure `activated` kế tiếp. Wine vẫn thấy `WM_STATE` đổi để trả lời. Áp sau 0002.
+Giấy phép MPL-2.0 như xwayland-satellite.
+
+diff --git a/src/lib.rs b/src/lib.rs
+index 4be1399..da1ae8e 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -20,6 +20,8 @@ pub trait XConnection: Sized + 'static {
+     fn set_window_dims(&mut self, window: x::Window, dims: PendingSurfaceState) -> bool;
+     fn set_fullscreen(&mut self, window: x::Window, fullscreen: bool);
+     fn set_maximized(&mut self, window: x::Window, maximized: bool);
++    /// Write `WM_STATE` as `IconicState` or `NormalState`.
++    fn set_iconic(&mut self, window: x::Window, iconic: bool);
+     fn focus_window(&mut self, window: x::Window, output_name: Option<String>);
+     fn send_take_focus(&mut self, window: x::Window);
+     fn close_window(&mut self, window: x::Window);
+diff --git a/src/server/event.rs b/src/server/event.rs
+index 274137d..8c41241 100644
+--- a/src/server/event.rs
++++ b/src/server/event.rs
+@@ -400,6 +400,15 @@ impl SurfaceEvents {
+                         }
+                     }
+ 
++                    if toplevel.iconic
++                        && states.contains(&(u32::from(xdg_toplevel::State::Activated) as u8))
++                    {
++                        toplevel.iconic = false;
++                        state
++                            .connection
++                            .set_iconic(*data.get::<&x::Window>().unwrap(), false);
++                    }
++
+                     let prev_max = toplevel.maximized;
+                     toplevel.maximized =
+                         states.contains(&(u32::from(xdg_toplevel::State::Maximized) as u8));
+diff --git a/src/server/mod.rs b/src/server/mod.rs
+index 525d02a..60ce4ec 100644
+--- a/src/server/mod.rs
++++ b/src/server/mod.rs
+@@ -244,6 +244,9 @@ struct ToplevelData {
+     xdg: XdgSurfaceData,
+     fullscreen: bool,
+     maximized: bool,
++    /// `WM_STATE` says `IconicState`: the client asked to be minimized and we forwarded it. Until
++    /// the compositor activates the window again (xdg-shell reports no restore of its own).
++    iconic: bool,
+     decoration: decoration::DecorationsData,
+ }
+ 
+@@ -446,6 +449,9 @@ impl<S: X11Selection> XConnection for NoConnection<S> {
+     fn set_maximized(&mut self, _: x::Window, _: bool) {
+         debug!("could not toggle maximized without XWayland initialized");
+     }
++    fn set_iconic(&mut self, _: x::Window, _: bool) {
++        debug!("could not set WM_STATE without XWayland initialized");
++    }
+     fn set_window_dims(&mut self, _: x::Window, _: crate::server::PendingSurfaceState) -> bool {
+         debug!("could not set window dimensions without XWayland initialized");
+         false
+@@ -468,6 +474,19 @@ impl<C: XConnection> DerefMut for ServerState<C> {
+     }
+ }
+ 
++impl<C: XConnection> ServerState<C> {
++    /// `WM_CHANGE_STATE` to `IconicState`: forward it, and answer on `WM_STATE`. Wine ≥ 9 sends no
++    /// further state request (fullscreen, maximize, configure) until `WM_STATE` changes in reply
++    /// to its `XIconifyWindow`. Java AWT keeps reporting the frame as iconified until `WM_STATE`
++    /// goes back to `NormalState`, and does not ask to be iconified again while it believes that:
++    /// so claim `IconicState` now and take it back once the compositor activates the window again
++    /// (restored, or never minimized). Not forwarded: `NormalState` is the only true answer.
++    pub fn minimize_window(&mut self, window: x::Window) {
++        let iconic = self.inner.minimize_window(window);
++        self.connection.set_iconic(window, iconic);
++    }
++}
++
+ pub struct InnerServerState<S: X11Selection> {
+     dh: DisplayHandle,
+     windows: HashMap<x::Window, Entity>,
+@@ -1268,10 +1287,28 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+         });
+     }
+ 
+-    pub fn minimize_window(&mut self, window: x::Window) {
+-        self.with_toplevel(window, "minimize", |toplevel| {
+-            toplevel.toplevel.set_minimized()
+-        });
++    /// Returns whether the request reached the compositor.
++    pub fn minimize_window(&mut self, window: x::Window) -> bool {
++        let Some(data) = self
++            .windows
++            .get(&window)
++            .copied()
++            .and_then(|id| self.world.entity(id).ok())
++        else {
++            warn!("Tried to minimize unknown window {window:?}");
++            return false;
++        };
++        let Some(mut role) = data.get::<&mut SurfaceRole>() else {
++            warn!("Tried to minimize window without role: {window:?}");
++            return false;
++        };
++        let SurfaceRole::Toplevel(Some(toplevel)) = &mut *role else {
++            warn!("Tried to minimize an unmapped toplevel or non toplevel: {window:?}");
++            return false;
++        };
++        toplevel.toplevel.set_minimized();
++        toplevel.iconic = true;
++        true
+     }
+ 
+     pub fn set_transient_for(&mut self, window: x::Window, parent: x::Window) {
+@@ -1642,6 +1679,7 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+             toplevel,
+             fullscreen: false,
+             maximized,
++            iconic: false,
+             decoration: DecorationsData {
+                 wl: wl_decoration,
+                 satellite: sat_decoration,
+diff --git a/src/server/tests.rs b/src/server/tests.rs
+index 24d9968..8d658ec 100644
+--- a/src/server/tests.rs
++++ b/src/server/tests.rs
+@@ -164,6 +164,8 @@ struct FakeXConnection {
+     send_take_focus_window: Option<Window>,
+     windows: HashMap<Window, WindowData>,
+     set_window_dims_counter: usize,
++    /// Windows whose `WM_STATE` is `IconicState`.
++    iconic: std::collections::HashSet<Window>,
+ }
+ 
+ impl FakeXConnection {
+@@ -220,6 +222,14 @@ impl super::XConnection for FakeXConnection {
+         self.window_mut(window).maximized = maximized;
+     }
+ 
++    fn set_iconic(&mut self, window: xcb::x::Window, iconic: bool) {
++        if iconic {
++            self.iconic.insert(window);
++        } else {
++            self.iconic.remove(&window);
++        }
++    }
++
+     #[track_caller]
+     fn set_window_dims(&mut self, window: Window, state: super::PendingSurfaceState) -> bool {
+         self.window_mut(window).dims = WindowDims {
+@@ -1385,6 +1395,17 @@ fn minimized() {
+     f.run();
+ 
+     assert!(f.testwl.get_surface_data(id).unwrap().minimized);
++    assert!(
++        f.satellite.connection.iconic.contains(&win),
++        "WM_STATE answers the request"
++    );
++
++    // Restored (or the compositor kept it shown): the window gets activated again.
++    f.testwl
++        .configure_toplevel(id, 100, 100, vec![xdg_toplevel::State::Activated]);
++    f.run();
++    f.run();
++    assert!(!f.satellite.connection.iconic.contains(&win));
+ }
+ 
+ #[test]
+diff --git a/src/xstate/mod.rs b/src/xstate/mod.rs
+index 62ce593..61516f1 100644
+--- a/src/xstate/mod.rs
++++ b/src/xstate/mod.rs
+@@ -530,19 +530,6 @@ impl XState {
+         handled
+     }
+ 
+-    /// Write `WM_STATE = NormalState` on `window`.
+-    fn set_wm_state_normal(&self, window: x::Window) {
+-        if let Err(e) = self.connection.send_and_check_request(&x::ChangeProperty {
+-            mode: x::PropMode::Replace,
+-            window,
+-            property: self.atoms.wm_state,
+-            r#type: self.atoms.wm_state,
+-            data: &[WmState::Normal as u32, x::Window::none().resource_id()],
+-        }) {
+-            debug!("WM_STATE update failed ({window:?}: {e:?})");
+-        }
+-    }
+-
+     fn handle_client_message(
+         &self,
+         e: x::ClientMessageEvent,
+@@ -603,21 +590,8 @@ impl XState {
+                     // xdg-shell has no way to ask for the inverse of set_minimized, so
+                     // NormalState (i.e. deiconify) is something we can't act on.
+                     Ok(WmState::Iconic) => {
++                        // Also answers on WM_STATE (see `ServerState::minimize_window`).
+                         server_state.minimize_window(e.window());
+-                        // Answer the request on WM_STATE. Wine ≥ 9 records
+-                        // the XIconifyWindow it just sent and refuses to send
+-                        // any other window-state request (fullscreen,
+-                        // maximize, configure) until the WM changes WM_STATE
+-                        // in reply, so a game that iconifies itself on focus
+-                        // loss — Source engine titles do — would otherwise be
+-                        // unable to leave or enter fullscreen until something
+-                        // unrelated (a focus change) made us rewrite the
+-                        // property. xdg-shell neither confirms the minimize
+-                        // nor reports the restore, so IconicState would be a
+-                        // claim we could never take back; re-asserting
+-                        // NormalState is the one answer that stays true from
+-                        // the client's point of view and it unblocks Wine.
+-                        self.set_wm_state_normal(e.window());
+                     }
+                     Ok(state) => {
+                         debug!("ignoring WM_CHANGE_STATE to {state:?} for {:?}", e.window())
+@@ -1507,6 +1481,19 @@ impl XConnection for RealConnection {
+         self.update_net_wm_state(window, &maximized_atoms, maximized);
+     }
+ 
++    fn set_iconic(&mut self, window: x::Window, iconic: bool) {
++        let state = if iconic { WmState::Iconic } else { WmState::Normal };
++        if let Err(e) = self.connection.send_and_check_request(&x::ChangeProperty {
++            mode: x::PropMode::Replace,
++            window,
++            property: self.atoms.wm_state,
++            r#type: self.atoms.wm_state,
++            data: &[state as u32, x::Window::none().resource_id()],
++        }) {
++            debug!("WM_STATE update failed ({window:?}: {e:?})");
++        }
++    }
++
+     fn focus_window(&mut self, window: x::Window, output_name: Option<String>) {
+         trace!("{window:?} {output_name:?}");
+         if let Err(e) = self.connection.send_and_check_request(&x::SetInputFocus {
+diff --git a/tests/integration.rs b/tests/integration.rs
+index 6ced250..9ec6a75 100644
+--- a/tests/integration.rs
++++ b/tests/integration.rs
+@@ -2689,4 +2689,25 @@ fn client_minimize() {
+ 
+     f.wait_and_dispatch();
+     assert!(f.testwl.get_surface_data(surface).unwrap().minimized);
++
++    let wm_state = |connection: &mut Connection| {
++        connection
++            .get_reply(&x::GetProperty {
++                delete: false,
++                window: win_toplevel,
++                property: connection.atoms.wm_state,
++                r#type: connection.atoms.wm_state,
++                long_offset: 0,
++                long_length: 1,
++            })
++            .value::<u32>()
++            .to_vec()
++    };
++    assert_eq!(wm_state(&mut connection), [WmState::Iconic as u32]);
++
++    // Restored: the compositor activates the window again.
++    f.testwl
++        .configure_toplevel(surface, 20, 20, vec![xdg_toplevel::State::Activated]);
++    f.wait_and_dispatch();
++    assert_eq!(wm_state(&mut connection), [WmState::Normal as u32]);
+ }
