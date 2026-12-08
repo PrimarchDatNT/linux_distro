@@ -578,7 +578,7 @@ pub fn sample_state() -> State {
         windows: vec![
             w(1, "Wayland – ArchWiki — Mozilla Firefox", "firefox", 1),
             w(2, "desktop-ideas.md", "org.gnome.TextEditor", 1),
-            w(3, "layout.rs — linux_distro", "code", 2),
+            w(3, "layout.rs — tre-de", "code", 2),
             w(4, "~/dev/shell", "foot", 2),
             w(5, "Files", "org.gnome.Nautilus", 2),
             w(6, "Wayland – ArchWiki — Mozilla Firefox", "firefox", 3),

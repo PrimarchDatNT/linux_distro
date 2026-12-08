@@ -13,8 +13,8 @@ pub fn titlebar(path: &str, scale: f32) {
         pressed: None,
     };
     let rows = [
-        spec("~/dev/linux_distro — foot", true, false, None),
-        spec("~/dev/linux_distro — foot", true, false, Some(Button::Close)),
+        spec("~/dev/tre-de — foot", true, false, None),
+        spec("~/dev/tre-de — foot", true, false, Some(Button::Close)),
         spec("Cài đặt hệ thống", true, true, Some(Button::Maximize)),
         spec("Một tiêu đề rất dài để xem thanh tiêu đề cắt bớt chữ thế nào khi không đủ chỗ", false, false, None),
     ];
