@@ -171,9 +171,17 @@ pub fn product_name(edid: &[u8]) -> Option<String> {
         if d[..3] != [0, 0, 0] || d[3] != 0xfc {
             return None;
         }
-        let text: String = d[5..].iter().take_while(|&&b| b != b'\n').map(|&b| b as char).collect();
+        // Chữ kết thúc ở '\n' (theo chuẩn) hoặc ở byte 0 (màn hình mini RTK chỉ ghi "\0"). Bỏ ký tự
+        // điều khiển: tên đi vào wl_output, chuỗi có byte 0 làm wayland-server panic (cả phiên sập).
+        let text: String = d[5..].iter().take_while(|&&b| b != b'\n' && b != 0).map(|&b| b as char).filter(|c| !c.is_control()).collect();
         Some(text.trim().to_string()).filter(|t| !t.is_empty())
     })
+}
+
+/// Chuỗi gửi qua Wayland (tên hãng, tên màn hình trong `wl_output`): không được có byte 0, không thì
+/// wayland-server panic khi gửi cho app.
+pub fn wayland_text(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
 }
 
 /// Hãng sản xuất trong EDID (mã PNP ba chữ, ví dụ `MEI`, `SAM`).
@@ -271,6 +279,14 @@ mod tests {
         let mut blank = e.clone();
         blank[8..10].copy_from_slice(&[0, 0]);
         assert_eq!(maker(&blank), None, "mã hãng không hợp lệ (@@@)");
+
+        // Màn hình mini RTK 3840×2400: khối tên chỉ có byte 0, không có '\n'.
+        let mut nul = e.clone();
+        nul[54 + 18 + 5..54 + 36].copy_from_slice(&[0; 13]);
+        assert_eq!(product_name(&nul), None, "không có tên");
+        nul[54 + 18 + 5..54 + 18 + 9].copy_from_slice(b"Mini");
+        assert_eq!(product_name(&nul).as_deref(), Some("Mini"), "dừng ở byte 0");
+        assert_eq!(wayland_text("a\0b\x07"), "ab");
     }
 
     #[test]

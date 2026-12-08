@@ -97,7 +97,8 @@ fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc:
             size: (phys_w as i32, phys_h as i32).into(),
             subpixel,
             make: edid.as_deref().and_then(displays::maker).unwrap_or_else(|| "Unknown".into()),
-            model: Some(identity.label.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| "Unknown".into()),
+            // Không để chuỗi lạ từ EDID tới wayland-server (byte 0 làm nó panic, cả phiên sập).
+            model: Some(displays::wayland_text(&identity.label)).filter(|l| !l.is_empty()).unwrap_or_else(|| "Unknown".into()),
         },
     );
     // Tỉ lệ: trong cấu hình (`Comp::preferred_scale`), không có thì TRE đã nhớ, rồi KDE đã lưu, không
