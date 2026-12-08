@@ -572,6 +572,8 @@ các tần số có sẵn ghi trong session.log. Card không bật được ch�
 Display của Plasma thì cắm vào phiên này cũng ra như vậy: compositor nhận ra màn hình theo EDID như
 KWin và đọc `~/.config/kwinoutputconfig.json` (cả chế độ KDE ghi dạng thông số quét `cvt`). `mode` hay `scale` đặt trong file cấu hình ở trên vẫn
 được ưu tiên. Rút màn hình thì thanh bar chuyển sang màn hình còn lại, hoặc chờ màn hình cắm vào sau.
+Cổng báo rút rồi cắm lại đúng màn hình đó trong 1,5 giây (màn hình mini, TV hay tự ngắt tín hiệu cắm
+một lần sau khi nhận hình) thì coi như chưa rút: không tắt, không đặt lại chế độ, app không thấy gì.
 
 **TV cắt mép hình (overscan).** Nhiều TV phóng to hình vào từ HDMI vài phần trăm khi nhận chế độ video
 chuẩn (720p, 1080p): mất một phần thanh bar, mép cửa sổ. TV nào ghi trong EDID là luôn hiện đủ chế

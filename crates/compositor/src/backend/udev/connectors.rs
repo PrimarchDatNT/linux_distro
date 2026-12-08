@@ -10,7 +10,7 @@ use smithay::output::{Mode as WlMode, Output, PhysicalProperties, Subpixel};
 use smithay::reexports::drm::Device as _;
 use smithay::reexports::drm::control::Device as ControlDevice;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::drm::control::{ModeFlags, ModeTypeFlags, connector, crtc};
+use smithay::reexports::drm::control::{Mode as DrmMode, ModeFlags, ModeTypeFlags, connector, crtc};
 use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::utils::Transform;
 use smithay_drm_extras::drm_scanner::DrmScanEvent;
@@ -54,7 +54,7 @@ pub fn scan_connectors(state: &mut Comp) {
     for event in events {
         match event {
             DrmScanEvent::Connected { connector, crtc: Some(crtc) } => connector_connected(state, connector, crtc),
-            DrmScanEvent::Disconnected { crtc: Some(crtc), .. } => connector_disconnected(state, crtc),
+            DrmScanEvent::Disconnected { crtc: Some(crtc), .. } => connector_lost(state, crtc),
             _ => {}
         }
     }
@@ -65,11 +65,14 @@ fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc:
     let name = format!("{}-{}", connector.interface().as_str(), connector.interface_id());
     let modes = connector.modes();
     let infos: Vec<ModeInfo> = modes.iter().map(mode_info).collect();
-    eprintln!("Màn hình {name} có các chế độ (* là chế độ màn hình đề nghị): {}", mode_list(&infos));
     // Màn hình là ai (EDID), và những gì đã biết về nó: TRE đã nhớ (`tre --output`), KDE đã lưu,
     // TV có cắt mép không. Chế độ chọn theo `displays::initial_mode`.
     let edid = udev_of(&mut state.backend).and_then(|u| read_edid(u.manager.device(), connector.handle()));
     let identity = edid.as_deref().map_or_else(Identity::default, |edid| identify(edid, &name));
+    if replugged(state, &name, crtc, &identity, modes) {
+        return;
+    }
+    eprintln!("Màn hình {name} có các chế độ (* là chế độ màn hình đề nghị): {}", mode_list(&infos));
     if let Some(cap) = identity.known.tv {
         eprintln!("Màn hình {name} (TV): chế độ IT {:?}, chế độ CE {:?}", cap.it, cap.ce);
     }
@@ -179,8 +182,76 @@ fn connector_connected(state: &mut Comp, connector: connector::Info, crtc: crtc:
     udev.schedule_render(crtc, Duration::ZERO);
 }
 
+/// Cổng báo rút mà trong chừng này thời gian cắm lại đúng màn hình đó thì coi như chưa rút. Màn hình
+/// mini, TV hay tự ngắt tín hiệu cắm (HPD) chừng 0,25 giây một lần sau khi nhận hình (khoảng nửa phút
+/// sau lúc đăng nhập). Bỏ màn hình ngay thì nó tắt, app mất màn hình rồi có lại, và phải đặt lại chế độ
+/// hiển thị: màn hình đen vài giây.
+const UNPLUG_GRACE: Duration = Duration::from_millis(1500);
+
+/// Cổng của màn hình ở `crtc` báo rút: chưa bỏ ngay mà chờ [`UNPLUG_GRACE`] (card vẫn phát khung
+/// cuối, khung mới chờ tới khi cắm lại); hết giờ mà chưa cắm lại thì mới bỏ.
+fn connector_lost(state: &mut Comp, crtc: crtc::Handle) {
+    let Some(name) = udev_of(&mut state.backend).and_then(|u| u.screens.get(&crtc)).filter(|s| s.unplugged.is_none()).map(|s| s.output.name()) else { return };
+    let timer = Timer::from_duration(UNPLUG_GRACE);
+    let res = state.loop_handle.insert_source(timer, move |_, _, data| {
+        let still = udev_of(&mut data.state.backend).and_then(|u| u.screens.get_mut(&crtc)).is_some_and(|s| s.unplugged.take().is_some());
+        if still {
+            connector_disconnected(&mut data.state, crtc);
+            data.state.outputs_changed();
+        }
+        TimeoutAction::Drop
+    });
+    match res {
+        Ok(token) => {
+            eprintln!("Màn hình {name} báo rút: chờ {} giây xem có cắm lại không.", UNPLUG_GRACE.as_secs_f32());
+            if let Some(screen) = udev_of(&mut state.backend).and_then(|u| u.screens.get_mut(&crtc)) {
+                screen.unplugged = Some(token);
+            }
+        }
+        Err(_) => connector_disconnected(state, crtc),
+    }
+}
+
+/// Cổng `name` cắm lại khi màn hình cũ của nó còn đang chờ bỏ ([`connector_lost`]). Đúng màn hình đó
+/// (cùng EDID, cùng các chế độ), cùng `crtc`: giữ nguyên, trả về `true`. Khác: bỏ hẳn màn hình cũ để
+/// dựng lại như mới cắm.
+fn replugged(state: &mut Comp, name: &str, crtc: crtc::Handle, identity: &Identity, modes: &[DrmMode]) -> bool {
+    let Some(udev) = udev_of(&mut state.backend) else { return false };
+    // (crtc cũ, hẹn giờ bỏ, có phải đúng màn hình đó không)
+    let waiting: Vec<_> = udev
+        .screens
+        .iter_mut()
+        .filter(|(_, s)| s.unplugged.is_some() && s.output.name() == name)
+        .map(|(&old, s)| {
+            let same_screen = old == crtc
+                && s.modes == modes
+                && s.output.user_data().get::<Identity>().is_some_and(|i| i.identifier == identity.identifier && i.label == identity.label);
+            (old, s.unplugged.take(), same_screen)
+        })
+        .collect();
+    let mut kept = false;
+    for (old, token, same_screen) in waiting {
+        if let Some(token) = token {
+            state.loop_handle.remove(token);
+        }
+        if same_screen {
+            eprintln!("Màn hình {name} cắm lại ngay (tín hiệu cắm chập chờn): giữ nguyên.");
+            if let Some(udev) = udev_of(&mut state.backend) {
+                udev.schedule_render(old, Duration::ZERO);
+            }
+            kept = true;
+        } else {
+            connector_disconnected(state, old);
+        }
+    }
+    kept
+}
+
 fn connector_disconnected(state: &mut Comp, crtc: crtc::Handle) {
     let Some(screen) = udev_of(&mut state.backend).and_then(|u| u.screens.remove(&crtc)) else { return };
+    if let Some(token) = screen.unplugged {
+        state.loop_handle.remove(token);
+    }
     eprintln!("Màn hình {} đã rút.", screen.output.name());
     // Thanh bar và các bề mặt layer-shell khác trên màn hình này chuyển sang màn hình còn lại (hay
     // chờ màn hình cắm vào sau), không thì chúng mất theo màn hình (`Comp::outputs_changed`).

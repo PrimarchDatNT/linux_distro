@@ -59,6 +59,8 @@ pub(super) struct Screen {
     shown: Option<Vec<ElementKey>>,
     /// Định dạng ảnh báo cho app trên màn hình này (linux-dmabuf feedback), `None` nếu không dựng được.
     pub(super) feedback: Option<ScreenFeedback>,
+    /// Cổng vừa báo rút: hẹn giờ bỏ màn hình, trừ khi nó cắm lại kịp (`connectors::UNPLUG_GRACE`).
+    pub(super) unplugged: Option<RegistrationToken>,
 }
 
 /// Những gì quyết định hình của một phần tử trong cảnh: cùng hết (và cùng thứ tự) với khung đang hiện
@@ -156,6 +158,7 @@ impl Screen {
             pacing: Default::default(),
             shown: None,
             feedback: None,
+            unplugged: None,
         }
     }
 
@@ -299,9 +302,10 @@ pub(super) fn render_screen(state: &mut Comp, crtc: crtc::Handle) {
         return;
     }
     let Some(udev) = udev_of(&mut state.backend) else { return };
-    // Đang chờ vblank (frame_finish sẽ hẹn lần vẽ sau), không có gì đổi, hoặc đang ở TTY khác
-    // (quay về thì queue_redraw vẽ lại cả).
-    if !udev.session.is_active() || !udev.screens.get(&crtc).is_some_and(|s| s.dirty && !s.frame_pending) {
+    // Đang chờ vblank (frame_finish sẽ hẹn lần vẽ sau), không có gì đổi, đang ở TTY khác (quay về thì
+    // queue_redraw vẽ lại cả), hoặc cổng vừa báo rút (card vẫn phát khung cuối; cắm lại kịp thì vẽ tiếp,
+    // `connectors::replugged`).
+    if !udev.session.is_active() || !udev.screens.get(&crtc).is_some_and(|s| s.dirty && !s.frame_pending && s.unplugged.is_none()) {
         return;
     }
     let started = Instant::now();
