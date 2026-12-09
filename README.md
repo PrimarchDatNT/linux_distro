@@ -416,7 +416,10 @@ chính người gửi. Từ 0.41.0 dịch vụ còn đếm số lần mở mỗi
 mỗi 7 ngày; gói ghi trước khi có sổ thì tính như một lần mở lúc ghi): lúc khởi động, đọc xong gói lúc
 vào phiên thì `tre-prefetch.service` đọc tiếp gói của các app hay mở (điểm từ 0,5, tức mở trong khoảng
 7 ngày qua), app hay mở nhất trước, cùng mức ưu tiên thấp nhất, tổng cộng với gói lúc vào phiên không
-quá giới hạn của gói lúc vào phiên. Gói lúc vào phiên chỉ có những gì được đọc trong 90 giây đầu của
+quá giới hạn của gói lúc vào phiên. Từ 0.41.1 gói các app đó được đọc ngay sau phần cần trong 30 giây
+đầu sau khi vào phiên, trước phần còn lại: trên lapHP người dùng mở Brave 43 giây sau khi đăng nhập
+(giây 122 sau khi bật máy), lúc đó 0.41.0 mới đọc xong gói lúc vào phiên (498 MB), tre-filemanager và
+Zed, gói Brave (501 MB) vừa bắt đầu, nên Brave vẫn phải chờ đĩa 32 giây. Gói lúc vào phiên chỉ có những gì được đọc trong 90 giây đầu của
 lần ghi: lần ghi trên lapHP Brave mở ở giây 330 nên không vào gói, lần khởi động sau mở Brave ở giây
 133 thì phải đọc nguội gói 519 MB của nó (28 giây) đúng lúc chờ, trong khi gói cũ (có Brave) đã đọc
 xong từ trước. `sudo tre-prefetch status` liệt kê cả gói của từng app và các app sẽ được đọc trước

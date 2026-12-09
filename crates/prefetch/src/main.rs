@@ -42,6 +42,10 @@ const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 3600);
 /// Lúc đọc trước mà quá chừng này file đã đổi (sau khi cập nhật máy) thì lần khởi động sau ghi lại.
 const MAX_STALE: f64 = 0.25;
 const WINDOW: Duration = Duration::from_secs(90);
+/// Lúc khởi động, giai đoạn này của gói lúc vào phiên (file cần từ 30 giây sau khi vào phiên) được đọc
+/// sau gói của các app hay mở: người dùng mở app quen thuộc ngay khi vào phiên (lapHP: Brave ở giây
+/// thứ 43 sau khi đăng nhập), còn đĩa quay chỉ đọc được 7–13 MB/s.
+const LATE_PHASE: u8 = 2;
 const GIVE_UP: Duration = Duration::from_secs(20 * 60);
 
 const USAGE: &str = "Cách dùng: tre-prefetch boot | record [--now] [--window GIÂY] | replay | apps | launch PID APP | status | forget [APP|--apps]";
@@ -74,9 +78,21 @@ fn boot() -> i32 {
         println!("Ổ chứa / không phải ổ quay: không cần đọc trước.");
         return 0;
     }
-    let code = match load_pack() {
+    match load_pack() {
         Some((entries, age)) if age < MAX_AGE => {
-            let report = run_replay(&entries);
+            // Phần cần trong 30 giây đầu sau khi vào phiên, rồi gói của các app hay mở, rồi phần còn lại.
+            set_io_priority(true);
+            let (early, late): (Vec<pack::Entry>, Vec<pack::Entry>) = entries.iter().cloned().partition(|e| e.phase < LATE_PHASE);
+            let mut report = replay::replay(&early);
+            log_replay(Some("tới 30 giây sau khi vào phiên"), &report);
+            if !report.short_of_memory {
+                preload_favorites();
+                set_io_priority(true);
+                let rest = replay::replay(&late);
+                log_replay(Some("từ 30 giây sau khi vào phiên"), &rest);
+                report.add(rest);
+            }
+            save_last_replay(&report);
             if report.stale + report.missing > (entries.len() as f64 * MAX_STALE) as usize {
                 println!("Nhiều file đã đổi kể từ lúc ghi: lần khởi động sau ghi lại.");
                 let _ = std::fs::remove_file(PACK);
@@ -85,16 +101,20 @@ fn boot() -> i32 {
         }
         Some(_) => {
             println!("Gói đã cũ: ghi lại.");
-            run_record(false, WINDOW)
+            let code = run_record(false, WINDOW);
+            preload_favorites();
+            code
         }
-        None => run_record(false, WINDOW),
-    };
-    preload_favorites();
-    code
+        None => {
+            let code = run_record(false, WINDOW);
+            preload_favorites();
+            code
+        }
+    }
 }
 
-/// Sau gói lúc vào phiên: đọc trước gói của các app hay mở (`apps::favorites`), app hay mở nhất trước,
-/// vẫn ở mức ưu tiên đọc đĩa thấp nhất. Gói lúc vào phiên chỉ có những gì được đọc trong 90 giây đầu
+/// Sau phần đầu của gói lúc vào phiên (hay sau khi ghi gói): đọc trước gói của các app hay mở
+/// (`apps::favorites`), app hay mở nhất trước, vẫn ở mức ưu tiên đọc đĩa thấp nhất. Gói lúc vào phiên chỉ có những gì được đọc trong 90 giây đầu
 /// của lần ghi; app mở muộn hơn ở lần đó (Brave mở ở giây 330) thì lần mở sau khi khởi động vẫn đọc
 /// nguội cả gói của nó, đúng lúc người dùng chờ. Tổng cộng với gói lúc vào phiên không quá
 /// `max_bytes()`; thôi khi RAM không đủ (`replay`).
@@ -192,18 +212,17 @@ fn run_record(now: bool, window: Duration) -> i32 {
 fn run_replay(entries: &[pack::Entry]) -> replay::Report {
     set_io_priority(true);
     let r = replay::replay(entries);
-    let line = format!(
-        "{}\t{}\t{}\t{}\t{}\t{:.2}\n",
-        unix_now(),
-        r.files,
-        r.stale,
-        r.missing,
-        r.bytes,
-        r.secs
-    );
-    let _ = std::fs::write(LAST_REPLAY, line);
+    log_replay(None, &r);
+    save_last_replay(&r);
+    r
+}
+
+/// Dòng báo cáo một lần đọc trước gói lúc vào phiên (`part`: phần nào của gói).
+#[cfg(target_os = "linux")]
+fn log_replay(part: Option<&str>, r: &replay::Report) {
     println!(
-        "Đã đọc trước {} file, {:.1} MB trong {:.1} giây ({} file đã đổi, {} file không còn).{}",
+        "Đã đọc trước{} {} file, {:.1} MB trong {:.1} giây ({} file đã đổi, {} file không còn).{}",
+        part.map_or(String::new(), |p| format!(" ({p})")),
         r.files,
         mb(r.bytes),
         r.secs,
@@ -211,7 +230,13 @@ fn run_replay(entries: &[pack::Entry]) -> replay::Report {
         r.missing,
         r.notes_text()
     );
-    r
+}
+
+/// Ghi lần đọc trước gói lúc vào phiên cho `status`.
+#[cfg(target_os = "linux")]
+fn save_last_replay(r: &replay::Report) {
+    let line = format!("{}\t{}\t{}\t{}\t{}\t{:.2}\n", unix_now(), r.files, r.stale, r.missing, r.bytes, r.secs);
+    let _ = std::fs::write(LAST_REPLAY, line);
 }
 
 #[cfg(target_os = "linux")]
@@ -282,7 +307,7 @@ fn status() -> i32 {
         let favorites: Vec<String> =
             apps::favorites(unix_now()).into_iter().map(|(name, _, score)| format!("{name} (điểm {score:.1})")).collect();
         if !favorites.is_empty() {
-            println!("Đọc trước lúc khởi động, sau gói lúc vào phiên (app hay mở): {}", favorites.join(", "));
+            println!("Đọc trước lúc khởi động, sau phần đầu của gói lúc vào phiên (app hay mở): {}", favorites.join(", "));
         }
     }
     if let Ok(line) = std::fs::read_to_string(LAST_REPLAY) {

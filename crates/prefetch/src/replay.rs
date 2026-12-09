@@ -47,6 +47,17 @@ pub struct Report {
 }
 
 impl Report {
+    /// Cộng thêm một lần đọc trước khác (các phần của cùng một gói).
+    pub fn add(&mut self, other: Report) {
+        self.files += other.files;
+        self.stale += other.stale;
+        self.missing += other.missing;
+        self.bytes += other.bytes;
+        self.secs += other.secs;
+        self.notes.extend(other.notes);
+        self.short_of_memory |= other.short_of_memory;
+    }
+
     /// Các lý do, nối sau dòng báo cáo (rỗng nếu đọc đủ).
     pub fn notes_text(&self) -> String {
         self.notes.iter().map(|n| format!(" {n}")).collect()
@@ -306,6 +317,16 @@ mod tests {
         assert!(short_of_memory(&m(gb - 1, Some(0.0))).is_some_and(|w| w.contains("một phần tám")));
         assert!(short_of_memory(&m(5 * gb, Some(5.0))).is_some_and(|w| w.contains("5.0%")));
         assert_eq!(short_of_memory(&m(5 * gb, Some(4.9))), None);
+    }
+
+    #[test]
+    fn reports_of_two_parts_add_up() {
+        let mut a = Report { files: 2, stale: 1, bytes: 100, secs: 1.5, ..Report::default() };
+        let b = Report { files: 3, missing: 1, bytes: 50, secs: 0.5, notes: vec!["x".into()], short_of_memory: true, ..Report::default() };
+        a.add(b);
+        assert_eq!((a.files, a.stale, a.missing, a.bytes), (5, 1, 1, 150));
+        assert!((a.secs - 2.0).abs() < 1e-9 && a.short_of_memory);
+        assert_eq!(a.notes_text(), " x");
     }
 
     #[test]
