@@ -169,12 +169,13 @@ fn run_replay(entries: &[pack::Entry]) -> replay::Report {
     );
     let _ = std::fs::write(LAST_REPLAY, line);
     println!(
-        "Đã đọc trước {} file, {:.1} MB trong {:.1} giây ({} file đã đổi, {} file không còn).",
+        "Đã đọc trước {} file, {:.1} MB trong {:.1} giây ({} file đã đổi, {} file không còn).{}",
         r.files,
         mb(r.bytes),
         r.secs,
         r.stale,
-        r.missing
+        r.missing,
+        r.notes_text()
     );
     r
 }

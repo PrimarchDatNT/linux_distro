@@ -104,6 +104,41 @@ pub fn session_start() -> Option<f64> {
         .map(|us| us as f64 / 1e6)
 }
 
+/// RAM lúc này.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Memory {
+    pub total: u64,
+    /// RAM còn dùng được (`MemAvailable`: trống cộng phần bộ nhớ đệm kernel bỏ được), byte.
+    pub available: u64,
+    /// Áp lực RAM (PSI `some avg10`): phần trăm thời gian trong 10 giây qua có tiến trình phải chờ RAM.
+    /// Kernel không có PSI thì không biết.
+    pub pressure: Option<f64>,
+}
+
+/// RAM lúc này, từ /proc/meminfo và /proc/pressure/memory.
+pub fn memory() -> Option<Memory> {
+    let (total, available) = parse_meminfo(&std::fs::read_to_string("/proc/meminfo").ok()?)?;
+    let pressure = std::fs::read_to_string("/proc/pressure/memory").ok().and_then(|t| parse_pressure(&t));
+    Some(Memory { total, available, pressure })
+}
+
+/// `MemTotal` và `MemAvailable` (byte) trong /proc/meminfo (`MemTotal:  8054400 kB`).
+fn parse_meminfo(text: &str) -> Option<(u64, u64)> {
+    let kb = |key: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
+            .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
+            .map(|v| v << 10)
+    };
+    Some((kb("MemTotal")?, kb("MemAvailable")?))
+}
+
+/// `avg10` của dòng `some` trong /proc/pressure/memory.
+fn parse_pressure(text: &str) -> Option<f64> {
+    let line = text.lines().find(|l| l.starts_with("some "))?;
+    line.split_whitespace().find_map(|f| f.strip_prefix("avg10="))?.parse().ok()
+}
+
 /// Đồng hồ CLOCK_MONOTONIC (giây), cùng đồng hồ với `MONOTONIC=` của logind.
 pub fn monotonic() -> f64 {
     let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
@@ -131,6 +166,16 @@ mod tests {
         assert_eq!(disk_mount_points(INFO), [PathBuf::from("/"), PathBuf::from("/var/cache")]);
         let only_home = "60 38 8:3 / /home/a\\040b rw - btrfs /dev/sda3 rw\n";
         assert_eq!(disk_mount_points(only_home), [PathBuf::from("/home/a b")]);
+    }
+
+    #[test]
+    fn memory_numbers_from_meminfo_and_pressure() {
+        let meminfo = "MemTotal:        8054400 kB\nMemFree:         2171904 kB\nMemAvailable:    5393408 kB\nBuffers:            1024 kB\n";
+        assert_eq!(parse_meminfo(meminfo), Some((8_054_400 << 10, 5_393_408 << 10)));
+        assert_eq!(parse_meminfo("MemTotal: 1 kB\n"), None, "kernel quá cũ, không có MemAvailable");
+        let psi = "some avg10=3.25 avg60=0.80 avg300=0.10 total=15317\nfull avg10=1.00 avg60=0.00 avg300=0.00 total=15058\n";
+        assert_eq!(parse_pressure(psi), Some(3.25));
+        assert_eq!(parse_pressure("full avg10=1.00\n"), None);
     }
 
     #[test]

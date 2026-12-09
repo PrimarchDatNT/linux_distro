@@ -376,12 +376,24 @@ thì tạm hiện chữ cái đầu). Trên ổ cứng quay, lần bấm Super �
 quay vào phiên lần đầu sau khi bật chậm vì đĩa còn nguội: compositor, thanh bar, app tự khởi động, font…
 mỗi thứ đọc vài chục file rải khắp đĩa, mỗi lần nhảy đầu đọc mất 10–20 ms. Còn lúc màn đăng nhập chờ
 gõ mật khẩu thì đĩa rảnh. Lần khởi động đầu, dịch vụ ghi lại (fanotify) các file được mở từ lúc màn
-đăng nhập lên tới 90 giây sau khi vào phiên, rồi hỏi `mincore` đoạn nào của mỗi file đã thật sự được
-đọc. Các lần sau, lúc màn đăng nhập lên, nó đọc trước các đoạn đó: file cần sớm trước (tới 10 giây,
+đăng nhập lên tới 90 giây sau khi vào phiên, rồi hỏi `mincore` đoạn nào của mỗi file đang nằm trong
+bộ nhớ đệm. Bộ nhớ đệm có nhiều hơn phần chương trình cần: kernel đọc dư quanh mỗi chỗ được đọc (file
+ánh xạ: cả `read_ahead_kb` quanh trang cần), file đã nằm sẵn trong RAM thì `mincore` thấy cả file. Nên
+từ 0.40.0, trong lúc ghi, dịch vụ xem bảng trang của các tiến trình (`/proc/PID/pagemap`): trang thuộc
+vùng ánh xạ của một file mà không tiến trình nào chạm tới thì không vào gói (trang đọc bằng `read`, và
+64 KB đầu file, giữ như cũ). Đo trên lapHP: gói Brave cũ 761 MB, các tiến trình của Brave chỉ ánh xạ
+362 MB trong đó; `code --list-extensions` ghi với đĩa nguội (lúc Brave, Zed đang mở): gói cũ 288 MB,
+gói mới 124 MB, đọc trước xong trong 3,5–4,6 giây thay vì 7,3–7,6, app xong lúc 5,2–6,3 giây thay vì
+7,7–8,1 (không đọc trước: 5,2 giây, app tự đọc 196 MB, phần lớn tuần tự). Các lần sau, lúc màn đăng nhập lên, nó đọc trước các đoạn đó: file cần sớm trước (tới 10 giây,
 10–30 giây, sau đó), trong mỗi phần thì mở file theo thứ tự inode và đọc theo vị trí trên đĩa (FIEMAP),
 để đầu đọc đi một chiều; ở mức ưu tiên đọc đĩa thấp nhất, từng đợt nhỏ, nên không làm chậm việc khác.
 File đã đổi thì bỏ qua; đổi quá một phần tư (sau khi cập nhật máy), hay gói cũ hơn 30 ngày, thì lần
-khởi động sau ghi lại. Gói lớn nhất một phần tư RAM (tối đa 1,5 GB), ở `/var/lib/tre/prefetch` (chỉ
+khởi động sau ghi lại. Phần đọc trước nằm trong bộ nhớ đệm (cột `buff/cache` của `free`), kernel bỏ được
+bất cứ lúc nào, nên không chiếm RAM của app; nhưng máy đang thiếu RAM thì đọc thêm chỉ đẩy ra những thứ
+đang được dùng. Nên từ 0.40.0 mỗi lần đọc trước (lúc vào phiên và lúc mở app) đọc nhiều nhất nửa phần
+RAM còn dùng được (`MemAvailable`) lúc bắt đầu, file cần sớm nhất trước; không đọc, hay dừng giữa chừng
+(kiểm trước mỗi đợt 8 MB), khi RAM còn dùng được dưới một phần tám RAM hay áp lực RAM (PSI `some avg10`)
+từ 5% trở lên. Lý do được ghi cuối dòng báo cáo trong nhật ký của dịch vụ. Gói lớn nhất một phần tư RAM (tối đa 1,5 GB), ở `/var/lib/tre/prefetch` (chỉ
 root đọc được). Ổ chứa `/` không phải ổ quay (SSD) thì dịch vụ thôi ngay. `sudo tre-prefetch status`
 xem gói và lần đọc trước gần nhất, `sudo tre-prefetch forget` để lần sau ghi lại; tắt hẳn:
 `sudo systemctl disable tre-prefetch`. Trên lapHP (ổ 5400 vòng), giả lập vào phiên với đĩa nguội:

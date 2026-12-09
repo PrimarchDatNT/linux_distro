@@ -7,14 +7,20 @@
 //! Mỗi lần `readahead` kernel chỉ đọc tới max(`read_ahead_kb`, `max_sectors_kb`) của ổ, phần thừa bỏ
 //! (mm/readahead.c, `force_page_cache_ra`): đoạn dài hơn được chia nhỏ, không thì một file 322 MB chỉ
 //! được đọc 8 MB đầu (đo trên lapHP: một lần cả file 7,8 MB; từng phần 2 MB đủ 322 MB trong 4,9 giây).
+//!
+//! Phần đọc trước nằm trong bộ nhớ đệm, kernel bỏ được bất cứ lúc nào, nên không chiếm RAM của app.
+//! Nhưng máy đang thiếu RAM thì đọc thêm chỉ đẩy ra những thứ đang được dùng: không đọc khi RAM còn
+//! dùng được dưới một phần tám RAM hay áp lực RAM (PSI) cao, kiểm lại trước mỗi đợt; và đọc nhiều nhất
+//! nửa phần RAM còn dùng được lúc bắt đầu (file cần sớm nhất trước).
 
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
 use std::time::Instant;
 
-use crate::pack::{Entry, PHASES};
+use crate::pack::{self, Entry, PHASES};
 use crate::record::open;
+use crate::system::{self, Memory};
 
 /// Mỗi đợt đọc nhiều nhất chừng này byte, chừng này đoạn.
 const BATCH_BYTES: u64 = 8 << 20;
@@ -23,6 +29,8 @@ const BATCH_RANGES: usize = 32;
 const MAX_PIECE: u64 = 2 << 20;
 /// Không biết ổ cho phép bao nhiêu (btrfs, thiết bị ảo…): mức `read_ahead_kb` mặc định.
 const MIN_PIECE: u64 = 128 << 10;
+/// Áp lực RAM (PSI `some avg10`, phần trăm) từ mức này thì thôi đọc trước: máy đang thiếu RAM.
+const MAX_PRESSURE: f64 = 5.0;
 
 #[derive(Debug, Default)]
 pub struct Report {
@@ -32,14 +40,39 @@ pub struct Report {
     pub missing: usize,
     pub bytes: u64,
     pub secs: f64,
+    /// Đọc ít hơn gói, hay không đọc, vì RAM: lý do.
+    pub notes: Vec<String>,
+}
+
+impl Report {
+    /// Các lý do, nối sau dòng báo cáo (rỗng nếu đọc đủ).
+    pub fn notes_text(&self) -> String {
+        self.notes.iter().map(|n| format!(" {n}")).collect()
+    }
 }
 
 pub fn replay(entries: &[Entry]) -> Report {
     raise_open_files_limit();
     let start = Instant::now();
     let mut report = Report::default();
+    let memory = system::memory();
+    if let Some(why) = memory.as_ref().and_then(short_of_memory) {
+        report.notes.push(format!("Không đọc trước: {why}."));
+        return report;
+    }
+    let n = memory.map_or(entries.len(), |m| pack::fitting(entries, budget(&m)));
+    if let (Some(m), true) = (memory, n < entries.len()) {
+        let mb = |list: &[Entry]| list.iter().map(Entry::bytes).sum::<u64>() >> 20;
+        report.notes.push(format!(
+            "RAM còn dùng được {} MB: chỉ đọc {} MB đầu của gói {} MB.",
+            m.available >> 20,
+            mb(&entries[..n]),
+            mb(entries)
+        ));
+    }
+    let entries = &entries[..n];
     let mut pieces: HashMap<u64, u64> = HashMap::new();
-    for phase in 0..PHASES {
+    'phases: for phase in 0..PHASES {
         let mut list: Vec<&Entry> = entries.iter().filter(|e| e.phase == phase).collect();
         list.sort_by_key(|e| (e.dev, e.ino));
         let mut files = Vec::new();
@@ -68,6 +101,10 @@ pub fn replay(entries: &[Entry]) -> Report {
         report.files += files.len();
         reads.sort_unstable();
         for batch in batches(&reads) {
+            if let Some(why) = system::memory().as_ref().and_then(short_of_memory) {
+                report.notes.push(format!("Dừng giữa chừng: {why}."));
+                break 'phases;
+            }
             for &(_, i, off, len) in batch {
                 // An toàn: fd của file đang mở; kernel tự đọc vào bộ nhớ đệm, không ghi vào bộ nhớ của mình.
                 unsafe { libc::readahead(files[i].as_raw_fd(), off as libc::off64_t, len as usize) };
@@ -83,6 +120,23 @@ pub fn replay(entries: &[Entry]) -> Report {
     }
     report.secs = start.elapsed().as_secs_f64();
     report
+}
+
+/// Đọc trước nhiều nhất nửa phần RAM còn dùng được lúc bắt đầu.
+fn budget(m: &Memory) -> u64 {
+    m.available / 2
+}
+
+/// Lý do không đọc trước (hay thôi đọc tiếp): RAM còn dùng được dưới một phần tám RAM, hay áp lực RAM
+/// từ `MAX_PRESSURE` trở lên.
+fn short_of_memory(m: &Memory) -> Option<String> {
+    if m.available < m.total / 8 {
+        return Some(format!("RAM còn dùng được {} MB, dưới một phần tám RAM", m.available >> 20));
+    }
+    match m.pressure {
+        Some(p) if p >= MAX_PRESSURE => Some(format!("máy đang thiếu RAM (áp lực RAM {p:.1}%)")),
+        _ => None,
+    }
 }
 
 /// Chia đoạn (`off`, `len`) thành các phần dài nhất `piece` byte.
@@ -235,6 +289,19 @@ mod tests {
         assert_eq!(piece_for(Some(1280)), 1280 << 10, "max_sectors_kb 1280");
         assert_eq!(piece_for(Some(16)), 128 << 10);
         assert_eq!(piece_for(None), 128 << 10);
+    }
+
+    #[test]
+    fn memory_guard_reads_at_most_half_and_stops_when_short() {
+        let gb = 1u64 << 30;
+        let m = |available: u64, pressure: Option<f64>| Memory { total: 8 * gb, available, pressure };
+        assert_eq!(budget(&m(5 * gb, Some(0.0))), 5 * gb / 2);
+        assert_eq!(short_of_memory(&m(5 * gb, Some(0.0))), None);
+        assert_eq!(short_of_memory(&m(5 * gb, None)), None, "kernel không có PSI");
+        assert_eq!(short_of_memory(&m(gb, Some(0.0))), None, "đúng một phần tám: còn đọc");
+        assert!(short_of_memory(&m(gb - 1, Some(0.0))).is_some_and(|w| w.contains("một phần tám")));
+        assert!(short_of_memory(&m(5 * gb, Some(5.0))).is_some_and(|w| w.contains("5.0%")));
+        assert_eq!(short_of_memory(&m(5 * gb, Some(4.9))), None);
     }
 
     #[test]

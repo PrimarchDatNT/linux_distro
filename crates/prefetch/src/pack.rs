@@ -72,13 +72,20 @@ pub fn resident_ranges(pages: &[u8], page: u64, size: u64, gap: u64) -> Vec<(u64
 
 /// Giữ các file đầu danh sách (đã xếp theo lúc cần tới) cho tới khi đủ `max` byte.
 pub fn cap(entries: &mut Vec<Entry>, max: u64) {
-    let mut total = 0;
-    let keep = entries.iter().take_while(|e| {
-        total += e.bytes();
-        total <= max
-    });
-    let n = keep.count();
+    let n = fitting(entries, max);
     entries.truncate(n);
+}
+
+/// Bao nhiêu file đầu danh sách vừa trong `max` byte.
+pub fn fitting(entries: &[Entry], max: u64) -> usize {
+    let mut total = 0;
+    entries
+        .iter()
+        .take_while(|e| {
+            total += e.bytes();
+            total <= max
+        })
+        .count()
 }
 
 pub fn to_text(entries: &[Entry], note: &str) -> String {
@@ -174,6 +181,8 @@ mod tests {
     #[test]
     fn cap_keeps_the_earliest_files() {
         let mut entries = vec![entry(0, "/a", vec![(0, 600)]), entry(0, "/b", vec![(0, 300)]), entry(1, "/c", vec![(0, 200)])];
+        assert_eq!(fitting(&entries, 899), 1);
+        assert_eq!(fitting(&entries, 0), 0);
         cap(&mut entries, 1000);
         assert_eq!(entries.iter().map(|e| e.path.to_str().unwrap()).collect::<Vec<_>>(), ["/a", "/b"]);
     }
