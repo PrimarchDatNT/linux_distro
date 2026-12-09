@@ -383,7 +383,9 @@ trên lapHP) thay vì sau display-manager (giây 28): trên lapHP màn đăng nh
 driver đồ hoạ (Mesa, LLVM khoảng 220 MB, ánh xạ nên đọc từng mẩu khi cần) 16 giây, hiện ở giây 56.
 Với 0.42.0 (cùng lúc chỉnh riêng trên lapHP: màn đăng nhập thôi chờ mạng, hai dịch vụ của người dùng
 chạy sẵn từ lúc bật máy dời ra sau 2 phút): màn đăng nhập chạy ở giây 30, nạp driver 9 giây, hiện ở
-giây 40; vào phiên thì thanh bar hiện sau 1,7 giây thay vì 5,2. Bộ nhớ đệm có nhiều hơn phần chương trình cần: kernel đọc dư quanh mỗi chỗ được đọc (file
+giây 40; vào phiên thì thanh bar hiện sau 1,7 giây thay vì 5,2. Từ 0.42.2 phần của màn hình đăng
+nhập được đọc ở mức ưu tiên đọc đĩa thường (màn đăng nhập đang chờ chính các file đó), phần còn lại
+vẫn ở mức thấp nhất. Bộ nhớ đệm có nhiều hơn phần chương trình cần: kernel đọc dư quanh mỗi chỗ được đọc (file
 ánh xạ: cả `read_ahead_kb` quanh trang cần), file đã nằm sẵn trong RAM thì `mincore` thấy cả file. Nên
 từ 0.40.0, trong lúc ghi, dịch vụ xem bảng trang của các tiến trình (`/proc/PID/pagemap`): trang thuộc
 vùng ánh xạ của một file mà không tiến trình nào chạm tới thì không vào gói (trang đọc bằng `read`, và

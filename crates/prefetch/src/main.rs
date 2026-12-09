@@ -87,18 +87,28 @@ fn boot() -> i32 {
     }
     match load_pack() {
         Some((entries, age)) if age < MAX_AGE => {
-            // Phần của màn hình đăng nhập và phần cần trong 30 giây đầu sau khi vào phiên, rồi gói của các
-            // app hay mở, rồi phần còn lại.
+            // Phần của màn hình đăng nhập, phần cần trong 30 giây đầu sau khi vào phiên, gói của các app
+            // hay mở, rồi phần còn lại.
+            let (greeter, rest): (Vec<pack::Entry>, Vec<pack::Entry>) = entries.iter().cloned().partition(|e| e.phase == pack::GREETER);
+            let (early, late): (Vec<pack::Entry>, Vec<pack::Entry>) = rest.into_iter().partition(|e| e.phase < LATE_PHASE);
+            // Màn hình đăng nhập đang chờ đúng các file này (driver đồ hoạ): đọc ở mức ưu tiên thường như
+            // chính nó đọc. Ở mức thấp nhất thì phải nhường đĩa cho các dịch vụ đang khởi động: trên
+            // lapHP phần này không làm màn đăng nhập nạp driver nhanh hơn (9,4 giây thành 9,0).
+            set_io_priority(false);
+            let mut report = replay::replay(&greeter);
+            log_replay(Some("màn hình đăng nhập"), &report);
             set_io_priority(true);
-            let (early, late): (Vec<pack::Entry>, Vec<pack::Entry>) = entries.iter().cloned().partition(|e| e.phase < LATE_PHASE);
-            let mut report = replay::replay(&early);
-            log_replay(Some("tới 30 giây sau khi vào phiên"), &report);
+            if !report.short_of_memory {
+                let part = replay::replay(&early);
+                log_replay(Some("tới 30 giây sau khi vào phiên"), &part);
+                report.add(part);
+            }
             if !report.short_of_memory {
                 preload_favorites();
                 set_io_priority(true);
-                let rest = replay::replay(&late);
-                log_replay(Some("từ 30 giây sau khi vào phiên"), &rest);
-                report.add(rest);
+                let part = replay::replay(&late);
+                log_replay(Some("từ 30 giây sau khi vào phiên"), &part);
+                report.add(part);
             }
             save_last_replay(&report);
             if report.stale + report.missing > (entries.len() as f64 * MAX_STALE) as usize {
