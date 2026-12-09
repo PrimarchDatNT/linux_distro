@@ -1,0 +1,13 @@
+# Đọc trước theo từng app (tre-prefetch apps, README mục "Đọc trước lúc mở app"): compositor gửi
+# "launch PID APP" vào đây mỗi lần mở app từ menu ứng dụng; systemd mở tre-prefetch-apps.service khi
+# có tin. Ai cũng gửi được, nhưng dịch vụ chỉ nhận tin về tiến trình của chính người gửi.
+[Unit]
+Description=TRE: đọc trước file lúc mở app (ổ cứng quay)
+Documentation=file:///usr/share/doc/tre/README.md
+
+[Socket]
+ListenStream=/run/tre-prefetch.sock
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

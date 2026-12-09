@@ -81,6 +81,8 @@ impl Comp {
                 return;
             }
         };
+        // Đọc trước file của app (máy dùng ổ cứng quay): tên file .desktop là tên đầu tiên.
+        crate::services::prefetch::notify(pid, app_ids.first().map_or("", String::as_str));
         let before: HashSet<WinId> = self.desks.windows().map(|(id, _)| *id).collect();
         if !before.iter().any(|&id| app_matches(&self.window_app_id(id), &app_ids)) {
             return; // app chưa có cửa sổ nào: cứ để nó mở như thường

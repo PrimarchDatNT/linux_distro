@@ -3,7 +3,12 @@
 //! rồi đọc các đoạn theo thứ tự đó vào bộ nhớ đệm. Đọc từng đợt nhỏ và chờ đợt đó xong mới gửi đợt sau:
 //! gửi dồn cả trăm MB thì hàng đợi của ổ đĩa đầy việc của mình, app cần đọc phải xếp hàng sau dù mình
 //! ở mức ưu tiên thấp nhất.
+//!
+//! Mỗi lần `readahead` kernel chỉ đọc tới max(`read_ahead_kb`, `max_sectors_kb`) của ổ, phần thừa bỏ
+//! (mm/readahead.c, `force_page_cache_ra`): đoạn dài hơn được chia nhỏ, không thì một file 322 MB chỉ
+//! được đọc 8 MB đầu (đo trên lapHP: một lần cả file 7,8 MB; từng phần 2 MB đủ 322 MB trong 4,9 giây).
 
+use std::collections::HashMap;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
 use std::time::Instant;
@@ -14,6 +19,10 @@ use crate::record::open;
 /// Mỗi đợt đọc nhiều nhất chừng này byte, chừng này đoạn.
 const BATCH_BYTES: u64 = 8 << 20;
 const BATCH_RANGES: usize = 32;
+/// Mỗi lần `readahead` đọc nhiều nhất chừng này (và không quá mức kernel cho phép với ổ đó).
+const MAX_PIECE: u64 = 2 << 20;
+/// Không biết ổ cho phép bao nhiêu (btrfs, thiết bị ảo…): mức `read_ahead_kb` mặc định.
+const MIN_PIECE: u64 = 128 << 10;
 
 #[derive(Debug, Default)]
 pub struct Report {
@@ -29,6 +38,7 @@ pub fn replay(entries: &[Entry]) -> Report {
     raise_open_files_limit();
     let start = Instant::now();
     let mut report = Report::default();
+    let mut pieces: HashMap<u64, u64> = HashMap::new();
     for phase in 0..PHASES {
         let mut list: Vec<&Entry> = entries.iter().filter(|e| e.phase == phase).collect();
         list.sort_by_key(|e| (e.dev, e.ino));
@@ -46,8 +56,12 @@ pub fn replay(entries: &[Entry]) -> Report {
                 continue;
             }
             let extents = extents(&file);
+            let dev = file.metadata().map_or(0, |m| m.dev());
+            let piece = *pieces.entry(dev).or_insert_with(|| piece_bytes(dev));
             for &(off, len) in &e.ranges {
-                reads.push((physical_at(&extents, off), files.len(), off, len));
+                for (o, l) in split(off, len, piece) {
+                    reads.push((physical_at(&extents, o), files.len(), o, l));
+                }
             }
             files.push(file);
         }
@@ -69,6 +83,33 @@ pub fn replay(entries: &[Entry]) -> Report {
     }
     report.secs = start.elapsed().as_secs_f64();
     report
+}
+
+/// Chia đoạn (`off`, `len`) thành các phần dài nhất `piece` byte.
+fn split(off: u64, len: u64, piece: u64) -> impl Iterator<Item = (u64, u64)> {
+    let piece = piece.max(1);
+    (0..len.div_ceil(piece)).map(move |i| (off + i * piece, piece.min(len - i * piece)))
+}
+
+/// Mỗi lần `readahead` đọc được bao nhiêu trên ổ chứa hệ thống file `dev` (st_dev): max(`read_ahead_kb`,
+/// `max_sectors_kb`) của ổ (phân vùng thì của ổ chứa nó), trong khoảng `MIN_PIECE`–`MAX_PIECE`, tròn trang.
+fn piece_bytes(dev: u64) -> u64 {
+    let sys = format!("/sys/dev/block/{}:{}", libc::major(dev), libc::minor(dev));
+    let kb = std::fs::canonicalize(sys)
+        .ok()
+        .and_then(|dir| [Some(dir.as_path()), dir.parent()].into_iter().flatten().find_map(|d| queue_limit_kb(&d.join("queue"))));
+    piece_for(kb)
+}
+
+fn queue_limit_kb(queue: &std::path::Path) -> Option<u64> {
+    let read = |name: &str| std::fs::read_to_string(queue.join(name)).ok()?.trim().parse::<u64>().ok();
+    let (ra, sectors) = (read("read_ahead_kb"), read("max_sectors_kb"));
+    ra.or(sectors).map(|_| ra.unwrap_or(0).max(sectors.unwrap_or(0)))
+}
+
+fn piece_for(limit_kb: Option<u64>) -> u64 {
+    let bytes = limit_kb.map_or(MIN_PIECE, |kb| kb << 10).clamp(MIN_PIECE, MAX_PIECE);
+    bytes / 4096 * 4096
 }
 
 /// Chia danh sách đọc thành từng đợt (`BATCH_BYTES`, `BATCH_RANGES`).
@@ -183,6 +224,17 @@ mod tests {
         assert_eq!(physical_at(&extents, 4096), 1_004_096);
         assert_eq!(physical_at(&extents, 9000), 5_000_808);
         assert_eq!(physical_at(&[], 0), u64::MAX);
+    }
+
+    #[test]
+    fn long_ranges_are_read_in_pieces_the_kernel_allows() {
+        assert_eq!(split(0, 5 << 20, 2 << 20).collect::<Vec<_>>(), [(0, 2 << 20), (2 << 20, 2 << 20), (4 << 20, 1 << 20)]);
+        assert_eq!(split(4096, 100, 2 << 20).collect::<Vec<_>>(), [(4096, 100)]);
+        assert_eq!(split(0, 0, 2 << 20).count(), 0);
+        assert_eq!(piece_for(Some(8192)), 2 << 20, "lapHP: read_ahead_kb 8192");
+        assert_eq!(piece_for(Some(1280)), 1280 << 10, "max_sectors_kb 1280");
+        assert_eq!(piece_for(Some(16)), 128 << 10);
+        assert_eq!(piece_for(None), 128 << 10);
     }
 
     #[test]

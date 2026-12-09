@@ -1,2 +1,3 @@
 # Dịch vụ của TRE bật sẵn khi cài gói (tre-desktop.install chạy `systemctl preset`).
 enable tre-prefetch.service
+enable tre-prefetch-apps.socket

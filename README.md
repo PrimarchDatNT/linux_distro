@@ -387,7 +387,26 @@ xem gói và lần đọc trước gần nhất, `sudo tre-prefetch forget` đ�
 `sudo systemctl disable tre-prefetch`. Trên lapHP (ổ 5400 vòng), giả lập vào phiên với đĩa nguội:
 thanh bar hiện sau 12,1 giây, có đọc trước thì 2,0 giây; tre-term mở xong lúc 9,2 giây, có đọc trước
 thì 2,6 giây. Đọc trước 1 GB mất khoảng 30 giây. Cách này trước đây có ở systemd-readahead, ureadahead
-(Ubuntu), Windows Prefetch.
+(Ubuntu), Windows Prefetch. Mỗi lần `readahead` kernel chỉ đọc tới `read_ahead_kb` (hay `max_sectors_kb`)
+của ổ, phần thừa bỏ đi, nên từ 0.39.0 đoạn dài được đọc từng phần (trước đó một file 322 MB chỉ được
+đọc 8 MB đầu; từng phần 2 MB thì đủ 322 MB trong 4,9 giây trên lapHP).
+
+**Đọc trước lúc mở app** (`tre-prefetch apps`, socket `tre-prefetch-apps.socket`, bật sẵn). Gói lúc
+vào phiên chỉ có những gì được đọc trong 90 giây đầu; app mở sau đó (trình duyệt, editor) lần đầu sau
+khi bật máy vẫn đọc nguội hàng trăm MB. Mở app từ menu ứng dụng thì compositor gửi `launch PID APP`
+(APP: tên file .desktop) vào `/run/tre-prefetch.sock`; systemd mở dịch vụ khi có tin, rảnh 10 phút thì
+nó thoát. App chưa có gói thì dịch vụ ghi lại các file tiến trình đó và con cháu của nó đọc trong 30
+giây đầu (fanotify, cộng file chúng ánh xạ, xem mỗi giây); có gói thì đọc trước theo gói ngay lúc app
+đang khởi động, theo thứ tự trên đĩa, ở mức ưu tiên đọc đĩa bình thường. Gói ở
+`/var/lib/tre/prefetch/apps/APP`, lớn nhất một phần tám RAM (tối đa 768 MB); app được cập nhật (quá một
+phần tư file đổi) hay gói cũ hơn 30 ngày thì lần mở sau ghi lại. Dịch vụ chỉ nhận tin về tiến trình của
+chính người gửi. `sudo tre-prefetch status` liệt kê cả gói của từng app, `sudo tre-prefetch forget APP`
+(hay `--apps`) để ghi lại; launcher khác báo được bằng `tre-prefetch launch PID APP`. Trên lapHP, đĩa
+nguội (file của app đẩy khỏi bộ nhớ đệm trước mỗi lần): Brave headless đọc xong lúc 10,2–11,3 giây, có
+đọc trước thì 7,3–8,7 giây (Brave tự đọc 112–118 MB thay vì 362 MB); `code --list-extensions` 5,0 giây
+thành 3,8–4,3 giây. Lợi ít với app mà file lớn đã liền trên đĩa (Brave: 322 MB trong 9 đoạn), vì đọc
+nguội cũng gần như tuần tự; đọc trước xong rồi mới mở thì Brave khởi động trong 3,4 giây, nhưng tổng
+thời gian không ngắn hơn.
 
 **Spinner trên thanh bar lúc vừa vào phiên.** Bên trái khay ứng dụng, spinner `dots` của các công cụ
 Node (ora, npm: ⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏, vẽ từng chấm nên không cần font có chữ braille) quay trong lúc

@@ -1,6 +1,6 @@
 [package]
 name = "prefetch"
-description = "Đọc trước các file lúc vào phiên (tre-prefetch): ghi lại file phiên đã đọc, lần khởi động sau đọc trước theo thứ tự trên đĩa trong lúc màn đăng nhập chờ. Chỉ chạy trên ổ cứng quay."
+description = "Đọc trước các file lúc vào phiên và lúc mở app (tre-prefetch): ghi lại file đã đọc, lần sau đọc trước theo thứ tự trên đĩa (lúc màn đăng nhập chờ, lúc app đang khởi động). Chỉ chạy trên ổ cứng quay."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

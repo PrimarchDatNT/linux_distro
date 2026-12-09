@@ -4,11 +4,23 @@
 # lúc mới cài, hay lần đầu nâng lên bản có nó: người dùng đã tắt thì lần nâng cấp sau không bật lại.
 post_install() {
     systemctl preset tre-prefetch.service >/dev/null 2>&1 || true
+    _prefetch_apps
 }
 
 post_upgrade() {
     if [ "$(vercmp "$2" 0.34.0)" -lt 0 ]; then
         systemctl preset tre-prefetch.service >/dev/null 2>&1 || true
+    fi
+    if [ "$(vercmp "$2" 0.39.0)" -lt 0 ]; then
+        _prefetch_apps
+    fi
+}
+
+# Đọc trước theo từng app (từ 0.39.0): bật socket theo 80-tre.preset và mở luôn, khỏi chờ khởi động lại.
+_prefetch_apps() {
+    systemctl preset tre-prefetch-apps.socket >/dev/null 2>&1 || true
+    if systemctl -q is-enabled tre-prefetch-apps.socket 2>/dev/null && [ -d /run/systemd/system ]; then
+        systemctl start tre-prefetch-apps.socket >/dev/null 2>&1 || true
     fi
 }
 
