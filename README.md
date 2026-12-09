@@ -244,6 +244,11 @@ KDE mở app sau khi panel đã lên; session.log ghi thanh bar hiện sau bao n
 - Trình hiện thông báo `mako`, nếu máy có: cùng màu với thanh bar (cấu hình kèm theo ở
   `/usr/share/tre/mako.conf`; có `~/.config/mako/config` thì dùng file đó). Bấm thông báo để
   mở đúng chỗ trong app, bấm phải để ẩn.
+- Trình hỏi mật khẩu polkit (bản KDE `polkit-kde-agent` nếu có, không thì bản GNOME, MATE, LXQt), để
+  pkexec, Pamac, System Settings hỏi được mật khẩu: mục tự khởi động của nó chỉ dành cho KDE
+  (`OnlyShowIn=KDE`), trước 0.43.0 trong TRE không ai mở nên pkexec báo "Error creating textual
+  authentication agent". Đã có mục tự khởi động nào mở nó (ví dụ bản sao trong `~/.config/autostart`
+  thêm `TRE` vào `OnlyShowIn`) thì không mở lần nữa.
 - Bộ gõ `fcitx5` luôn được mở nếu máy có cài. Nếu phiên khác của bạn (Plasma ở VT khác) đang giữ
   fcitx5 thì phiên này lấy lại, để gõ được tiếng Việt.
 - Thêm lệnh riêng: mỗi dòng một lệnh trong `~/.config/tre/autostart`.

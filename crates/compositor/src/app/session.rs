@@ -21,6 +21,8 @@ pub fn spawn(launcher: &mut dyn ProcessLauncher, cmd: &std::path::Path, args: &[
 ///   là nó nối ngay vào X (cho XIM) và làm Xwayland mở luôn lúc vào phiên. Xwayland mở thì
 ///   `services::xwayland` bảo nó nối vào sau;
 /// - trình hiện thông báo mako, nếu máy có (xem `start_notifications`);
+/// - trình hỏi mật khẩu polkit, nếu máy có và chưa có mục tự khởi động nào mở nó (xem
+///   `POLKIT_AGENTS`);
 /// - các lệnh trong `~/.config/tre/autostart`, mỗi dòng một lệnh.
 ///
 /// Trước đó, thiết lập chữ của phiên được chép sang gsettings cho app GTK, Chromium, Electron
@@ -31,11 +33,13 @@ pub fn autostart(launcher: &mut dyn ProcessLauncher, text: Option<&FontSettings>
         sync_text_settings(settings, |cmd| spawn(launcher, sh, &["-c", cmd]));
     }
     let mut want_fcitx = platform::path::find_in_path("fcitx5").is_some();
+    let mut want_polkit = true;
     for (name, entry) in crate::domain::apps::collect(&crate::domain::apps::autostart_dirs()) {
         let run = entry.should_run(platform::desktop_entry::DESKTOP, platform::path::program_exists);
         if entry.program() == "fcitx5" {
             want_fcitx &= run;
         } else if run {
+            want_polkit &= !is_polkit_agent(entry.program());
             eprintln!("Tự khởi động: {name}");
             spawn(launcher, sh, &["-c", &entry.command()]);
         }
@@ -44,6 +48,9 @@ pub fn autostart(launcher: &mut dyn ProcessLauncher, text: Option<&FontSettings>
         spawn(launcher, sh, &["-c", &fcitx_command(x11_on_demand)]);
     }
     start_notifications(launcher);
+    if want_polkit {
+        start_polkit_agent(launcher);
+    }
     let text = platform::xdg::app_config_dir().and_then(|d| std::fs::read_to_string(d.join("autostart")).ok());
     for line in text.iter().flat_map(|t| t.lines()).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         spawn(launcher, sh, &["-c", line]);
@@ -54,6 +61,37 @@ pub fn autostart(launcher: &mut dyn ProcessLauncher, text: Option<&FontSettings>
 fn fcitx_command(x11_on_demand: bool) -> String {
     let env = if x11_on_demand { "env -u DISPLAY " } else { "" };
     format!("fcitx5-remote -e >/dev/null 2>&1; sleep 0.5; exec {env}fcitx5 -d -r")
+}
+
+/// Trình hỏi mật khẩu polkit (pkexec, Pamac, System Settings, mount ổ cần xác thực…) ở chỗ từng distro
+/// đặt, bản KDE trước (cùng giao diện với app Qt của KDE). Mục tự khởi động của chúng chỉ dành cho
+/// desktop của mình (`OnlyShowIn=KDE`), nên ngoài KDE không ai mở: pkexec báo "Error creating textual
+/// authentication agent", Pamac không cài được gì.
+const POLKIT_AGENTS: [&str; 7] = [
+    "/usr/lib/polkit-kde-authentication-agent-1",
+    "/usr/libexec/polkit-kde-authentication-agent-1",
+    "/usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1",
+    "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1",
+    "/usr/libexec/polkit-gnome-authentication-agent-1",
+    "/usr/lib/mate-polkit/polkit-mate-authentication-agent-1",
+    "/usr/bin/lxqt-policykit-agent",
+];
+
+/// Trình hỏi mật khẩu polkit đầu tiên có trên máy (`exists`).
+fn polkit_agent(exists: impl Fn(&str) -> bool) -> Option<&'static str> {
+    POLKIT_AGENTS.into_iter().find(|p| exists(p))
+}
+
+/// `program` (tên chương trình của một mục tự khởi động) là một trình hỏi mật khẩu polkit.
+fn is_polkit_agent(program: &str) -> bool {
+    POLKIT_AGENTS.iter().any(|p| p.rsplit('/').next() == Some(program))
+}
+
+fn start_polkit_agent(launcher: &mut dyn ProcessLauncher) {
+    match polkit_agent(|p| std::path::Path::new(p).is_file()) {
+        Some(agent) => spawn(launcher, std::path::Path::new(agent), &[]),
+        None => eprintln!("Không có trình hỏi mật khẩu polkit: pkexec, Pamac không hỏi được mật khẩu (cài: polkit-kde-agent)."),
+    }
 }
 
 /// Cấu hình mako kèm theo distro (packaging/mako.conf), dùng khi người dùng chưa có cấu hình riêng.
@@ -131,6 +169,20 @@ fn sync_text_settings(settings: &FontSettings, mut spawn: impl FnMut(&str)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn polkit_agent_is_the_first_one_installed() {
+        let kde = "/usr/lib/polkit-kde-authentication-agent-1";
+        let gnome = "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1";
+        let both = [gnome, kde];
+        assert_eq!(polkit_agent(|p| both.contains(&p)), Some(kde), "bản KDE trước");
+        let only_gnome = [gnome];
+        assert_eq!(polkit_agent(|p| only_gnome.contains(&p)), Some(gnome));
+        assert_eq!(polkit_agent(|_| false), None);
+        assert!(is_polkit_agent("polkit-kde-authentication-agent-1"));
+        assert!(is_polkit_agent("lxqt-policykit-agent"));
+        assert!(!is_polkit_agent("fcitx5"));
+    }
 
     #[test]
     fn fcitx_stays_off_x_until_xwayland_runs() {
