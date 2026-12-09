@@ -435,7 +435,11 @@ quá giới hạn của gói lúc vào phiên. Từ 0.41.1 gói các app đó đ
 Zed, gói Brave (501 MB) vừa bắt đầu, nên Brave vẫn phải chờ đĩa 32 giây. Gói lúc vào phiên chỉ có những gì được đọc trong 90 giây đầu của
 lần ghi: lần ghi trên lapHP Brave mở ở giây 330 nên không vào gói, lần khởi động sau mở Brave ở giây
 133 thì phải đọc nguội gói 519 MB của nó (28 giây) đúng lúc chờ, trong khi gói cũ (có Brave) đã đọc
-xong từ trước. `sudo tre-prefetch status` liệt kê cả gói của từng app và các app sẽ được đọc trước
+xong từ trước. Từ 0.44.0 terminal mở bằng phím tắt (Super+Enter, Ctrl+Alt+T) hay nút terminal trên thanh bar cũng
+được báo, gói tên theo chương trình (`tre-term`) và gồm cả shell cùng những gì shell nạp lúc mở (tiến
+trình con của terminal); trước đó chỉ app mở từ menu mới có gói. Trên lapHP zsh (manjaro-zsh-config,
+zoxide, fzf) mất 0,7–1,0 giây khi file còn nguội, 0,1 giây khi đã trong RAM; tre-term 28,6 MB.
+`sudo tre-prefetch status` liệt kê cả gói của từng app và các app sẽ được đọc trước
 lúc khởi động, `sudo tre-prefetch forget APP`
 (hay `--apps`) để ghi lại; launcher khác báo được bằng `tre-prefetch launch PID APP`. Trên lapHP, đĩa
 nguội (file của app đẩy khỏi bộ nhớ đệm trước mỗi lần): Brave headless đọc xong lúc 10,2–11,3 giây, có

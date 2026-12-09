@@ -22,37 +22,61 @@ fn spawn_spectacle(launcher: &mut dyn ProcessLauncher, args: &[&str]) {
 
 /// Mở terminal: `terminal =` trong cấu hình (`configured`), biến `TERMINAL`, terminal mặc định của
 /// KDE, rồi tre-term, konsole, ghostty, foot… (xem `domain::apps`). Lệnh có thể kèm tham số.
+///
+/// Báo tre-prefetch như app mở từ menu (`services::prefetch`), tên gói là tên chương trình
+/// (`tre-term`, cùng tên file .desktop của nó): gói gồm cả shell và những gì shell nạp lúc mở (tiến
+/// trình con của terminal), lần sau đọc trước, và lúc khởi động đọc sẵn nếu hay mở. Trên lapHP zsh
+/// (manjaro-zsh-config, zoxide, fzf) mất 0,7–1,0 giây khi file còn nguội, 0,1 giây khi đã trong RAM;
+/// trước 0.44.0 terminal mở bằng phím tắt không bao giờ có gói.
 pub fn spawn_terminal(launcher: &mut dyn ProcessLauncher, configured: Option<&str>) {
-    spawn_terminal_with(launcher, configured, &[]);
+    let Some((_pid, _program)) = open_terminal(launcher, configured, &[]) else { return };
+    #[cfg(target_os = "linux")]
+    crate::services::prefetch::notify(_pid, terminal_app_id(&_program));
 }
 
 /// Mở terminal (như `spawn_terminal`) với thêm tham số `extra`, ví dụ `-e sh -c lệnh` để chạy một
 /// app dòng lệnh. Trả về `false` nếu không mở được terminal nào.
 pub fn spawn_terminal_with(launcher: &mut dyn ProcessLauncher, configured: Option<&str>, extra: &[&str]) -> bool {
+    open_terminal(launcher, configured, extra).is_some()
+}
+
+/// Mở terminal; trả về mã tiến trình và chương trình đã mở.
+fn open_terminal(launcher: &mut dyn ProcessLauncher, configured: Option<&str>, extra: &[&str]) -> Option<(u32, String)> {
     let kde = platform::xdg::kdeglobals()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| crate::domain::apps::kde_terminal(&t));
     let env = std::env::var("TERMINAL").ok();
     let candidates = crate::domain::apps::terminal_candidates(configured, env.as_deref(), kde.as_deref());
-    if spawn_first_terminal(launcher, &candidates, extra, platform::path::program_exists) {
-        return true;
+    let opened = spawn_first_terminal(launcher, &candidates, extra, platform::path::program_exists);
+    if opened.is_none() {
+        eprintln!("Không mở được terminal nào. Đặt `terminal = …` trong cấu hình hoặc cài tre-term/konsole.");
     }
-    eprintln!("Không mở được terminal nào. Đặt `terminal = …` trong cấu hình hoặc cài tre-term/konsole.");
-    false
+    opened
 }
 
-/// Mở terminal đầu tiên trong `candidates` có trên máy (`exists`) và mở được.
-fn spawn_first_terminal(launcher: &mut dyn ProcessLauncher, candidates: &[String], extra: &[&str], exists: impl Fn(&str) -> bool) -> bool {
+/// Mở terminal đầu tiên trong `candidates` có trên máy (`exists`) và mở được: mã tiến trình và
+/// chương trình.
+fn spawn_first_terminal(
+    launcher: &mut dyn ProcessLauncher,
+    candidates: &[String],
+    extra: &[&str],
+    exists: impl Fn(&str) -> bool,
+) -> Option<(u32, String)> {
     for cand in candidates {
         let Some((prog, args)) = crate::domain::apps::terminal_command(cand) else { continue };
         if !exists(&prog) {
             continue;
         }
-        if launcher.spawn(std::process::Command::new(&prog).args(&args).args(extra)).is_ok() {
-            return true;
+        if let Ok(pid) = launcher.spawn(std::process::Command::new(&prog).args(&args).args(extra)) {
+            return Some((pid, prog));
         }
     }
-    false
+    None
+}
+
+/// Tên gói đọc trước của terminal: tên chương trình, bỏ đường dẫn.
+fn terminal_app_id(program: &str) -> &str {
+    program.rsplit('/').next().unwrap_or(program)
 }
 
 impl Comp {
@@ -161,15 +185,22 @@ mod tests {
         let mut fake = FakeLauncher::default();
         let candidates: Vec<String> = ["kitty", "konsole", "foot"].map(String::from).into();
         let installed = |p: &str| p != "kitty";
-        assert!(spawn_first_terminal(&mut fake, &candidates, &["-e", "htop"], installed));
+        let (_, program) = spawn_first_terminal(&mut fake, &candidates, &["-e", "htop"], installed).unwrap();
+        assert_eq!(program, "konsole");
         assert_eq!(fake.spawned.len(), 1);
         assert_eq!(fake.spawned[0].program, "konsole");
         assert_eq!(fake.spawned[0].args, ["--hide-menubar", "--hide-toolbars", "-e", "htop"]);
         // Mở lỗi thì thử terminal sau.
         let mut fake = FakeLauncher::default();
         fake.missing.insert("konsole".into());
-        assert!(spawn_first_terminal(&mut fake, &candidates, &[], installed));
+        assert!(spawn_first_terminal(&mut fake, &candidates, &[], installed).is_some());
         assert_eq!(fake.spawned[0].program, "foot");
-        assert!(!spawn_first_terminal(&mut FakeLauncher::default(), &candidates, &[], |_| false));
+        assert!(spawn_first_terminal(&mut FakeLauncher::default(), &candidates, &[], |_| false).is_none());
+    }
+
+    #[test]
+    fn terminal_prefetch_pack_is_named_after_the_program() {
+        assert_eq!(terminal_app_id("tre-term"), "tre-term");
+        assert_eq!(terminal_app_id("/usr/bin/foot"), "foot");
     }
 }
