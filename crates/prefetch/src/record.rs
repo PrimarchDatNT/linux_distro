@@ -10,6 +10,10 @@
 //! trang của các tiến trình (/proc/PID/pagemap): trang thuộc vùng ánh xạ của một file mà không tiến
 //! trình nào chạm tới thì bỏ khỏi gói. Trang ngoài mọi vùng ánh xạ (đọc bằng `read`) và 64 KB đầu file
 //! (phần đầu file được đọc bằng `read` trước khi ánh xạ: ELF header, header font) giữ như cũ.
+//!
+//! File do màn hình đăng nhập mở (tiến trình của user màn đăng nhập, trước khi người dùng vào phiên)
+//! vào giai đoạn riêng `pack::GREETER`, được đọc trước tiên: trên lapHP màn đăng nhập chờ nạp driver đồ
+//! hoạ (Mesa, LLVM) 16 giây.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
@@ -49,8 +53,14 @@ pub fn record(opts: &Options) -> Result<Vec<Entry>, String> {
     let mut usage = Usage::new();
     // Xem bảng trang của mọi tiến trình mỗi `BOOT_SCAN` giây, khi có file mới được mở từ lần trước.
     let (mut scanned_at, mut scanned_files) = (f64::MIN, 0);
+    // File màn hình đăng nhập mở (user của phiên logind `greeter`, hỏi lại mỗi giây tới khi vào phiên).
+    let mut greeter_files: HashSet<PathBuf> = HashSet::new();
+    let mut greeters: Vec<u32> = Vec::new();
     loop {
         let now = system::monotonic();
+        if session.is_none() && now - checked >= 1.0 {
+            greeters = system::greeter_uids();
+        }
         if first_open.len() != scanned_files && now - scanned_at >= BOOT_SCAN {
             (scanned_at, scanned_files) = (now, first_open.len());
             for pid in all_pids().into_iter().filter(|&p| p != own as u32) {
@@ -77,7 +87,11 @@ pub fn record(opts: &Options) -> Result<Vec<Entry>, String> {
             _ => {}
         }
         wait(&fan, 500);
-        drain(&fan, &mut buf, own, &mut overflow, |_, path| {
+        let before_login = session.is_none();
+        drain(&fan, &mut buf, own, &mut overflow, |pid, path| {
+            if before_login && !greeters.is_empty() && uid_of(pid).is_some_and(|u| greeters.contains(&u)) {
+                greeter_files.insert(path.clone());
+            }
             first_open.entry(path.clone()).or_insert_with(|| {
                 order.push(path);
                 now
@@ -88,7 +102,13 @@ pub fn record(opts: &Options) -> Result<Vec<Entry>, String> {
     if overflow {
         println!("fanotify tràn hàng đợi: thiếu vài file.");
     }
-    Ok(entries_of(&order, &first_open, session.unwrap_or(started), &opts.skip_dir, started_wall, &usage))
+    let start = session.unwrap_or(started);
+    Ok(entries_of(&order, &first_open, start, &opts.skip_dir, started_wall, &usage, &greeter_files))
+}
+
+/// Chủ của tiến trình (đã thoát thì không biết).
+fn uid_of(pid: i32) -> Option<u32> {
+    std::fs::metadata(format!("/proc/{pid}")).ok().map(|m| m.uid())
 }
 
 /// Ghi theo một app (`record_app`).
@@ -154,11 +174,12 @@ pub fn record_app(opts: &AppOptions) -> Result<Vec<Entry>, String> {
         println!("fanotify tràn hàng đợi: thiếu vài file.");
     }
     early.extend(order);
-    Ok(entries_of(&early, &first_open, started, &opts.skip_dir, started_wall, &usage))
+    Ok(entries_of(&early, &first_open, started, &opts.skip_dir, started_wall, &usage, &HashSet::new()))
 }
 
 /// Các mục của gói: file trong `order` (thứ tự mở lần đầu) còn đoạn nằm trong bộ nhớ đệm mà chương
-/// trình đã dùng (`usage`), giai đoạn tính theo lúc mở lần đầu kể từ `start`.
+/// trình đã dùng (`usage`); giai đoạn `GREETER` cho file màn đăng nhập mở (`greeter`), còn lại tính
+/// theo lúc mở lần đầu kể từ `start`.
 fn entries_of(
     order: &[PathBuf],
     first_open: &HashMap<PathBuf, f64>,
@@ -166,6 +187,7 @@ fn entries_of(
     skip_dir: &Path,
     started_wall: SystemTime,
     usage: &Usage,
+    greeter: &HashSet<PathBuf>,
 ) -> Vec<Entry> {
     let page = page_size();
     let mut cached = 0;
@@ -175,7 +197,8 @@ fn entries_of(
         .filter_map(|p| {
             let (e, all) = resident(p, page, started_wall, usage.get(p))?;
             cached += all;
-            Some(Entry { phase: pack::phase(first_open[p] - start), ..e }).filter(|e| !e.ranges.is_empty())
+            let phase = if greeter.contains(p) { pack::GREETER } else { pack::phase(first_open[p] - start) };
+            Some(Entry { phase, ..e }).filter(|e| !e.ranges.is_empty())
         })
         .collect();
     let kept: u64 = entries.iter().map(Entry::bytes).sum();

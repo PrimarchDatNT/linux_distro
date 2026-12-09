@@ -6,15 +6,21 @@
 //! ```
 //!
 //! cách nhau bằng tab; dòng bắt đầu bằng `#` là ghi chú. Đường dẫn có tab hay xuống dòng thì không ghi.
+//! Gói dạng 1 (trước 0.42.0) chưa có giai đoạn màn hình đăng nhập: đọc vào thì giai đoạn lùi một bậc.
 
 use std::path::PathBuf;
 
-/// Số giai đoạn: tới 10 giây sau khi vào phiên (màn đăng nhập, compositor, thanh bar, app tự khởi
-/// động), 10–30 giây, 30 giây tới hết lúc ghi.
-pub const PHASES: u8 = 3;
+/// Số giai đoạn: file màn hình đăng nhập mở (`GREETER`: driver đồ hoạ, font… cần trước tiên), rồi
+/// theo lúc mở lần đầu: tới 10 giây sau khi vào phiên (dịch vụ lúc khởi động, compositor, thanh bar,
+/// app tự khởi động), 10–30 giây, 30 giây tới hết lúc ghi.
+pub const PHASES: u8 = 4;
+/// Giai đoạn của file do màn hình đăng nhập mở, trước khi người dùng vào phiên.
+pub const GREETER: u8 = 0;
 /// Hai đoạn đọc cách nhau ít hơn chừng này thì gộp làm một: đọc thừa một chút rẻ hơn một lần seek.
 pub const MERGE_GAP: u64 = 128 * 1024;
-const HEADER: &str = "# tre-prefetch 1";
+const HEADER: &str = "# tre-prefetch 2";
+/// Dạng 1: giai đoạn 0–2 theo thời gian, chưa có `GREETER`.
+const HEADER_V1: &str = "# tre-prefetch 1";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -35,15 +41,15 @@ impl Entry {
     }
 }
 
-/// Giai đoạn của file được mở lần đầu lúc `t` giây sau khi phiên bắt đầu (âm: trước đó, ở màn đăng
-/// nhập).
+/// Giai đoạn của file được mở lần đầu lúc `t` giây sau khi phiên bắt đầu (âm: trước đó), không phải
+/// do màn hình đăng nhập mở.
 pub fn phase(t: f64) -> u8 {
     if t < 10.0 {
-        0
-    } else if t < 30.0 {
         1
-    } else {
+    } else if t < 30.0 {
         2
+    } else {
+        3
     }
 }
 
@@ -110,10 +116,13 @@ pub fn to_text(entries: &[Entry], note: &str) -> String {
 
 /// Đọc gói; dòng hỏng thì bỏ qua. `None` khi không phải gói của tre-prefetch.
 pub fn parse(text: &str) -> Option<Vec<Entry>> {
-    if text.lines().next() != Some(HEADER) {
-        return None;
-    }
-    Some(text.lines().filter(|l| !l.starts_with('#')).filter_map(parse_line).collect())
+    let shift = match text.lines().next() {
+        Some(HEADER) => 0,
+        Some(HEADER_V1) => 1,
+        _ => return None,
+    };
+    let entries = text.lines().filter(|l| !l.starts_with('#')).filter_map(parse_line);
+    Some(entries.filter(|e| e.phase + shift < PHASES).map(|e| Entry { phase: e.phase + shift, ..e }).collect())
 }
 
 fn parse_line(line: &str) -> Option<Entry> {
@@ -146,10 +155,18 @@ mod tests {
 
     #[test]
     fn phases_follow_time_after_login() {
-        assert_eq!(phase(-20.0), 0, "màn đăng nhập");
-        assert_eq!(phase(9.9), 0);
-        assert_eq!(phase(10.0), 1);
-        assert_eq!(phase(45.0), 2);
+        assert_eq!(phase(-20.0), 1, "trước khi vào phiên, không phải màn đăng nhập mở");
+        assert_eq!(phase(9.9), 1);
+        assert_eq!(phase(10.0), 2);
+        assert_eq!(phase(45.0), 3);
+        assert!(GREETER < phase(-20.0));
+    }
+
+    #[test]
+    fn old_packs_move_one_phase_later() {
+        let v1 = "# tre-prefetch 1\n# cũ\n0\t2050\t42\t1048576\t1796000000.000000123\t0+8192\t/usr/bin/tre\n2\t2050\t42\t1048576\t1796000000.000000123\t0+100\t/a\n";
+        let phases: Vec<u8> = parse(v1).unwrap().iter().map(|e| e.phase).collect();
+        assert_eq!(phases, [1, 3]);
     }
 
     #[test]

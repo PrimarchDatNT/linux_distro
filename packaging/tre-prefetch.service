@@ -1,10 +1,13 @@
-# Đọc trước các file lúc vào phiên (tre-prefetch, README mục "Đọc trước lúc vào phiên"). Chạy cùng lúc
-# màn đăng nhập lên: lần đầu ghi lại phiên đã đọc những gì, các lần sau đọc trước trong lúc màn đăng
-# nhập chờ gõ mật khẩu. Ổ chứa / không phải ổ quay (SSD) thì thôi ngay.
+# Đọc trước các file lúc vào phiên (tre-prefetch, README mục "Đọc trước lúc vào phiên"). Chạy ngay khi
+# các ổ đĩa đã gắn, trước cả màn hình đăng nhập (từ 0.42.0; trước đó sau display-manager, ~28 giây sau
+# khi bật lapHP, lúc màn đăng nhập đã bắt đầu tự nạp driver đồ hoạ): lần đầu ghi lại máy đã đọc những
+# gì, các lần sau đọc trước, file của màn hình đăng nhập trước tiên. Ổ chứa / không phải ổ quay (SSD)
+# thì thôi ngay.
 [Unit]
 Description=TRE: đọc trước file lúc vào phiên (ổ cứng quay)
 Documentation=file:///usr/share/doc/tre/README.md
-After=display-manager.service
+DefaultDependencies=no
+After=local-fs.target
 Conflicts=shutdown.target
 Before=shutdown.target
 

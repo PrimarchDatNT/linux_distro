@@ -375,9 +375,13 @@ thì tạm hiện chữ cái đầu). Trên ổ cứng quay, lần bấm Super �
 **Đọc trước lúc vào phiên** (`tre-prefetch`, dịch vụ `tre-prefetch.service`, bật sẵn). Máy có ổ cứng
 quay vào phiên lần đầu sau khi bật chậm vì đĩa còn nguội: compositor, thanh bar, app tự khởi động, font…
 mỗi thứ đọc vài chục file rải khắp đĩa, mỗi lần nhảy đầu đọc mất 10–20 ms. Còn lúc màn đăng nhập chờ
-gõ mật khẩu thì đĩa rảnh. Lần khởi động đầu, dịch vụ ghi lại (fanotify) các file được mở từ lúc màn
-đăng nhập lên tới 90 giây sau khi vào phiên, rồi hỏi `mincore` đoạn nào của mỗi file đang nằm trong
-bộ nhớ đệm. Bộ nhớ đệm có nhiều hơn phần chương trình cần: kernel đọc dư quanh mỗi chỗ được đọc (file
+gõ mật khẩu thì đĩa rảnh. Lần khởi động đầu, dịch vụ ghi lại (fanotify) các file được mở từ lúc các
+ổ đĩa đã gắn (trước 0.42.0: từ lúc màn đăng nhập lên) tới 90 giây sau khi vào phiên, rồi hỏi
+`mincore` đoạn nào của mỗi file đang nằm trong bộ nhớ đệm. Từ 0.42.0 file do màn hình đăng nhập mở (tiến trình của user màn đăng nhập, trước khi vào
+phiên) vào một phần riêng, đọc trước tiên, và dịch vụ chạy ngay khi các ổ đĩa đã gắn (khoảng giây 10
+trên lapHP) thay vì sau display-manager (giây 28): trên lapHP màn đăng nhập chạy ở giây 35 rồi chờ nạp
+driver đồ hoạ (Mesa, LLVM khoảng 220 MB, ánh xạ nên đọc từng mẩu khi cần) 16 giây, hiện ở giây 56. Bộ
+nhớ đệm có nhiều hơn phần chương trình cần: kernel đọc dư quanh mỗi chỗ được đọc (file
 ánh xạ: cả `read_ahead_kb` quanh trang cần), file đã nằm sẵn trong RAM thì `mincore` thấy cả file. Nên
 từ 0.40.0, trong lúc ghi, dịch vụ xem bảng trang của các tiến trình (`/proc/PID/pagemap`): trang thuộc
 vùng ánh xạ của một file mà không tiến trình nào chạm tới thì không vào gói (trang đọc bằng `read`, và

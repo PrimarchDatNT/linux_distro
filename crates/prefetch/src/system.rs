@@ -73,6 +73,26 @@ fn local_session_start(session: &str) -> Option<u64> {
     get("MONOTONIC")?.parse().ok()
 }
 
+/// UID của phiên logind này nếu đó là phiên của màn hình đăng nhập (`CLASS=greeter`).
+fn greeter_uid(session: &str) -> Option<u32> {
+    let get = |key: &str| session.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('='));
+    (get("CLASS") == Some("greeter")).then(|| get("UID")?.parse().ok())?
+}
+
+/// UID của các phiên màn hình đăng nhập đang có (greetd chạy màn đăng nhập bằng user riêng).
+pub fn greeter_uids() -> Vec<u32> {
+    let Ok(dir) = std::fs::read_dir("/run/systemd/sessions") else { return Vec::new() };
+    let mut uids: Vec<u32> = dir
+        .flatten()
+        .filter(|e| !e.file_name().to_string_lossy().ends_with(".ref"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|s| greeter_uid(&s))
+        .collect();
+    uids.sort_unstable();
+    uids.dedup();
+    uids
+}
+
 /// Ổ chứa `/` là ổ quay (ổ cứng cơ): `queue/rotational` của nó, phân vùng thì của ổ chứa phân vùng.
 /// Không biết chắc thì coi là không.
 pub fn root_is_rotational() -> bool {
@@ -176,6 +196,14 @@ mod tests {
         let psi = "some avg10=3.25 avg60=0.80 avg300=0.10 total=15317\nfull avg10=1.00 avg60=0.00 avg300=0.00 total=15058\n";
         assert_eq!(parse_pressure(psi), Some(3.25));
         assert_eq!(parse_pressure("full avg10=1.00\n"), None);
+    }
+
+    #[test]
+    fn greeter_sessions_give_their_uid() {
+        let greeter = "UID=954\nUSER=greeter\nACTIVE=1\nTYPE=wayland\nCLASS=greeter\n";
+        assert_eq!(greeter_uid(greeter), Some(954));
+        assert_eq!(greeter_uid("UID=1000\nUSER=datnt\nCLASS=user\n"), None);
+        assert_eq!(greeter_uid("CLASS=greeter\n"), None);
     }
 
     #[test]

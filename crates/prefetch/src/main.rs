@@ -45,7 +45,7 @@ const WINDOW: Duration = Duration::from_secs(90);
 /// Lúc khởi động, giai đoạn này của gói lúc vào phiên (file cần từ 30 giây sau khi vào phiên) được đọc
 /// sau gói của các app hay mở: người dùng mở app quen thuộc ngay khi vào phiên (lapHP: Brave ở giây
 /// thứ 43 sau khi đăng nhập), còn đĩa quay chỉ đọc được 7–13 MB/s.
-const LATE_PHASE: u8 = 2;
+const LATE_PHASE: u8 = 3;
 const GIVE_UP: Duration = Duration::from_secs(20 * 60);
 
 const USAGE: &str = "Cách dùng: tre-prefetch boot | record [--now] [--window GIÂY] | replay | apps | launch PID APP | status | forget [APP|--apps]";
@@ -80,7 +80,8 @@ fn boot() -> i32 {
     }
     match load_pack() {
         Some((entries, age)) if age < MAX_AGE => {
-            // Phần cần trong 30 giây đầu sau khi vào phiên, rồi gói của các app hay mở, rồi phần còn lại.
+            // Phần của màn hình đăng nhập và phần cần trong 30 giây đầu sau khi vào phiên, rồi gói của các
+            // app hay mở, rồi phần còn lại.
             set_io_priority(true);
             let (early, late): (Vec<pack::Entry>, Vec<pack::Entry>) = entries.iter().cloned().partition(|e| e.phase < LATE_PHASE);
             let mut report = replay::replay(&early);
@@ -286,7 +287,7 @@ fn status() -> i32 {
         None => println!("Chưa có gói đọc trước: lần khởi động sau (ổ quay) sẽ ghi."),
         Some((entries, age)) => {
             println!("Gói {PACK}, ghi {} trước.", ago(age));
-            let names = ["tới 10 giây sau khi vào phiên", "10–30 giây", "30 giây trở đi"];
+            let names = ["màn hình đăng nhập", "khác, tới 10 giây sau khi vào phiên", "10–30 giây", "30 giây trở đi"];
             for (phase, name) in (0..pack::PHASES).zip(names) {
                 let list: Vec<&pack::Entry> = entries.iter().filter(|e| e.phase == phase).collect();
                 let bytes: u64 = list.iter().map(|e| e.bytes()).sum();
