@@ -52,6 +52,13 @@ const USAGE: &str = "Cách dùng: tre-prefetch boot | record [--now] [--window G
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(args.first().map(String::as_str), Some("status" | "forget" | "-h" | "--help")) {
+        // Lệnh in ra màn hình: ống bị đóng (`tre-prefetch status | head`) thì thoát lặng lẽ như lệnh
+        // shell khác, thay vì panic vì không in được. Các dịch vụ giữ cách mặc định của Rust (bỏ qua
+        // SIGPIPE): ghi vào socket đã đóng thì chỉ trả lỗi.
+        // An toàn: chỉ đặt lại cách xử lý một tín hiệu, trước khi có luồng nào khác.
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
     let code = match args.first().map(String::as_str) {
         Some("boot") => boot(),
         Some("record") => record_cmd(&args[1..]),

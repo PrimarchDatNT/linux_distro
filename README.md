@@ -380,8 +380,10 @@ gõ mật khẩu thì đĩa rảnh. Lần khởi động đầu, dịch vụ ghi
 `mincore` đoạn nào của mỗi file đang nằm trong bộ nhớ đệm. Từ 0.42.0 file do màn hình đăng nhập mở (tiến trình của user màn đăng nhập, trước khi vào
 phiên) vào một phần riêng, đọc trước tiên, và dịch vụ chạy ngay khi các ổ đĩa đã gắn (khoảng giây 10
 trên lapHP) thay vì sau display-manager (giây 28): trên lapHP màn đăng nhập chạy ở giây 35 rồi chờ nạp
-driver đồ hoạ (Mesa, LLVM khoảng 220 MB, ánh xạ nên đọc từng mẩu khi cần) 16 giây, hiện ở giây 56. Bộ
-nhớ đệm có nhiều hơn phần chương trình cần: kernel đọc dư quanh mỗi chỗ được đọc (file
+driver đồ hoạ (Mesa, LLVM khoảng 220 MB, ánh xạ nên đọc từng mẩu khi cần) 16 giây, hiện ở giây 56.
+Với 0.42.0 (cùng lúc chỉnh riêng trên lapHP: màn đăng nhập thôi chờ mạng, hai dịch vụ của người dùng
+chạy sẵn từ lúc bật máy dời ra sau 2 phút): màn đăng nhập chạy ở giây 30, nạp driver 9 giây, hiện ở
+giây 40; vào phiên thì thanh bar hiện sau 1,7 giây thay vì 5,2. Bộ nhớ đệm có nhiều hơn phần chương trình cần: kernel đọc dư quanh mỗi chỗ được đọc (file
 ánh xạ: cả `read_ahead_kb` quanh trang cần), file đã nằm sẵn trong RAM thì `mincore` thấy cả file. Nên
 từ 0.40.0, trong lúc ghi, dịch vụ xem bảng trang của các tiến trình (`/proc/PID/pagemap`): trang thuộc
 vùng ánh xạ của một file mà không tiến trình nào chạm tới thì không vào gói (trang đọc bằng `read`, và
