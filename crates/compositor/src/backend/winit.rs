@@ -15,7 +15,7 @@ use smithay::backend::allocator::dmabuf::Dmabuf;
 
 use crate::state::LoopData;
 use crate::render::backend::Backend;
-use crate::render::cursor::PointerLook;
+use crate::render::cursor::{PointerLook, dnd_icon_elements};
 use crate::render::elements::{CLEAR, Scene};
 use crate::domain::input::CursorShape;
 
@@ -94,13 +94,18 @@ pub fn init_winit(event_loop: &mut EventLoop<LoopData>, data: &mut LoopData) -> 
                 state.prepare_decorations();
                 {
                     let (renderer, mut framebuffer) = backend.bind().expect("gắn bộ vẽ");
-                    let elements = match state.scene().elements(renderer, &output, overlay) {
-                        Ok(elements) => elements,
+                    // Con trỏ do cửa sổ chủ vẽ; icon kéo thả thì TRE tự vẽ, trên cùng.
+                    let mut elements = match (&state.dnd_icon, state.seat.get_pointer(), state.space.output_geometry(&output)) {
+                        (Some(icon), Some(pointer), Some(geo)) => dnd_icon_elements(renderer, icon, pointer.current_location(), &output, geo),
+                        _ => Vec::new(),
+                    };
+                    match state.scene().elements(renderer, &output, overlay) {
+                        Ok(scene) => elements.extend(scene),
                         Err(e) => {
                             eprintln!("Không vẽ được: {e}");
                             return;
                         }
-                    };
+                    }
                     damage_tracker.render_output(renderer, &mut framebuffer, 0, &elements, CLEAR).expect("vẽ màn hình");
                 }
                 backend.submit(Some(&[damage])).expect("đưa khung hình lên");

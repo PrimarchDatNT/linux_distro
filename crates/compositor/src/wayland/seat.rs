@@ -5,6 +5,7 @@
 
 use smithay::desktop::layer_map_for_output;
 use smithay::input::{Seat, SeatHandler, SeatState};
+use smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::Resource;
 use smithay::wayland::selection::SelectionHandler;
@@ -18,7 +19,10 @@ use smithay::{
     delegate_data_control, delegate_data_device, delegate_ext_data_control, delegate_primary_selection, delegate_seat,
 };
 
+use crate::render::cursor::DndIcon;
 use crate::state::Comp;
+use crate::state::outputs::send_scale;
+use crate::wayland::compositor::take_buffer_delta;
 
 // ----- wl_seat, clipboard, output -----
 
@@ -55,7 +59,26 @@ impl DataDeviceHandler for Comp {
     }
 }
 
-impl ClientDndGrabHandler for Comp {}
+impl ClientDndGrabHandler for Comp {
+    /// Giữ icon app gửi kèm để vẽ theo con trỏ, và báo tỉ lệ màn hình cho app vẽ icon đủ nét.
+    fn started(&mut self, _source: Option<WlDataSource>, icon: Option<WlSurface>, _seat: Seat<Self>) {
+        self.dnd_icon = icon.map(|surface| {
+            if let Some(output) = self.main_output() {
+                send_scale(&surface, &output);
+            }
+            // App có thể đã dời ảnh trước khi bắt đầu kéo (để đầu con trỏ nằm giữa icon).
+            let offset = take_buffer_delta(&surface);
+            DndIcon { surface, offset }
+        });
+        self.queue_redraw();
+    }
+
+    /// Thả xong hoặc huỷ: bỏ icon.
+    fn dropped(&mut self, _target: Option<WlSurface>, _validated: bool, _seat: Seat<Self>) {
+        self.dnd_icon = None;
+        self.queue_redraw();
+    }
+}
 impl ServerDndGrabHandler for Comp {}
 
 delegate_data_device!(Comp);

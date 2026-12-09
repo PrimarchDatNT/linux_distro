@@ -323,7 +323,7 @@ pub(super) fn render_screen(state: &mut Comp, crtc: crtc::Handle) {
 
     let mut elements: Vec<OutputElement> = Vec::new();
     // Con trỏ (vẽ trên cùng).
-    let pointer = PointerLook { status: &state.cursor_status, shape, pos: pointer_pos };
+    let pointer = PointerLook { status: &state.cursor_status, shape, pos: pointer_pos, dnd_icon: state.dnd_icon.as_ref() };
     elements.extend(cursor_elements(renderer, cursor, cursor_buffers, &pointer, &output, out_geo));
     // Vạch xanh trên khe đang kéo: desktop nằm trên màn hình đầu tiên (toạ độ 0, 0).
     let overlay = if out_geo.loc == (0, 0).into() { overlay } else { Vec::new() };

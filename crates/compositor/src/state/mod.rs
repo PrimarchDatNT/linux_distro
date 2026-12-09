@@ -54,6 +54,7 @@ use smithay::wayland::socket::ListeningSocketSource;
 use crate::domain::input::{CursorShape, Mod};
 use crate::ports::ProcessLauncher;
 use crate::render::backend::{Backend, NoBackend};
+use crate::render::cursor::DndIcon;
 use crate::domain::config::Config;
 use crate::domain::font_settings::{FontSettings, Subpixels};
 use crate::render::decorations::DecoCache;
@@ -161,6 +162,8 @@ pub struct Comp {
 
     /// Hình con trỏ app đang yêu cầu (backend phần cứng tự vẽ con trỏ theo đây).
     pub cursor_status: CursorImageStatus,
+    /// Icon đi theo con trỏ trong lúc app kéo thả.
+    pub dnd_icon: Option<DndIcon>,
     /// Nơi compositor vẽ ra: phần cứng (udev) hoặc cửa sổ lồng (winit); `NoBackend` lúc chưa mở
     /// màn hình.
     pub backend: Box<dyn Backend>,
@@ -297,6 +300,7 @@ impl Comp {
             deco_cache: DecoCache::default(),
             divider_line: SolidColorBuffer::new((3, 3), accent()),
             cursor_status: CursorImageStatus::default_named(),
+            dnd_icon: None,
             backend: Box::new(NoBackend),
             dmabuf: None,
             xdg_activation_state,

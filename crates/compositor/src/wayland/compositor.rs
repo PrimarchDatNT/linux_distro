@@ -63,6 +63,9 @@ impl CompositorHandler for Comp {
 
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
+        if let Some(icon) = self.dnd_icon.as_mut().filter(|i| i.surface == *surface) {
+            icon.offset += take_buffer_delta(surface);
+        }
         if !is_sync_subsurface(surface) {
             let root = root_surface(surface);
             if let Some(id) = self.desks.id_of(&root) {
@@ -95,6 +98,12 @@ impl Comp {
             || self.popups.find_popup(root).is_some()
             || self.space.outputs().any(|o| layer_map_for_output(o).layer_for_surface(root, WindowSurfaceType::TOPLEVEL).is_some())
     }
+}
+
+/// Độ dời app vừa đặt cho bề mặt (wl_surface.attach x, y hoặc wl_surface.offset), lấy ra để không
+/// cộng hai lần.
+pub(crate) fn take_buffer_delta(surface: &WlSurface) -> smithay::utils::Point<i32, smithay::utils::Logical> {
+    with_states(surface, |states| states.cached_state.get::<SurfaceAttributes>().current().buffer_delta.take().unwrap_or_default())
 }
 
 impl BufferHandler for Comp {

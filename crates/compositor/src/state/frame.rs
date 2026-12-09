@@ -27,6 +27,9 @@ impl Comp {
         for window in self.space.elements() {
             window.send_frame(output, now, Some(Duration::ZERO), primary);
         }
+        if let Some(icon) = &self.dnd_icon {
+            send_frames_surface_tree(&icon.surface, output, now, Some(Duration::ZERO), primary);
+        }
         for layer in layer_map_for_output(output).layers() {
             layer.send_frame(output, now, Some(Duration::ZERO), primary);
         }
@@ -50,7 +53,7 @@ impl Comp {
     pub fn render_output_pixels(&mut self, output: &Output, include_cursor: bool) -> Result<(i32, i32, Vec<u8>), String> {
         let pos = self.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
         self.prepare_decorations();
-        let pointer = PointerLook { status: &self.cursor_status, shape: self.cursor, pos };
+        let pointer = PointerLook { status: &self.cursor_status, shape: self.cursor, pos, dnd_icon: self.dnd_icon.as_ref() };
         let scene = Scene { space: &self.space, lock: &self.lock, decor: &self.deco_cache, hide_bar: self.desks.shown_fullscreen().is_some() };
         self.backend.capture(output, &scene, include_cursor.then_some(&pointer))
     }

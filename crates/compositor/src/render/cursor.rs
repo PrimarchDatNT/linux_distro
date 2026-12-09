@@ -15,6 +15,7 @@ use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, 
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::input::pointer::{CursorImageAttributes, CursorImageStatus};
 use smithay::output::Output;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{IsAlive, Logical, Point, Rectangle, Scale, Size, Transform};
 use smithay::wayland::compositor::with_states;
 use xcursor::CursorTheme;
@@ -123,11 +124,37 @@ fn fallback(size: u32) -> Image {
     }
 }
 
-/// Con trỏ cần vẽ: hình app đặt (hoặc ẩn), hình theo việc đang làm, và vị trí.
+/// Con trỏ cần vẽ: hình app đặt (hoặc ẩn), hình theo việc đang làm, vị trí, và icon đang kéo thả.
 pub struct PointerLook<'a> {
     pub status: &'a CursorImageStatus,
     pub shape: CursorShape,
     pub pos: Point<f64, Logical>,
+    pub dnd_icon: Option<&'a DndIcon>,
+}
+
+/// Icon app gửi kèm khi bắt đầu kéo thả (file, tab, link…), đi theo con trỏ tới lúc thả. Góc trên
+/// trái nằm ở đầu con trỏ, lệch thêm `offset` mà app đặt (wl_surface.attach / offset).
+pub struct DndIcon {
+    pub surface: WlSurface,
+    pub offset: Point<i32, Logical>,
+}
+
+/// Phần tử vẽ icon kéo thả khi con trỏ ở `pos` (toạ độ chung), trên màn hình `output`.
+pub fn dnd_icon_elements(
+    renderer: &mut GlesRenderer,
+    icon: &DndIcon,
+    pos: Point<f64, Logical>,
+    output: &Output,
+    out_geo: Rectangle<i32, Logical>,
+) -> Vec<OutputElement> {
+    if !icon.surface.alive() {
+        return Vec::new();
+    }
+    let scale = Scale::from(output.current_scale().fractional_scale());
+    let at = (pos - out_geo.loc.to_f64() + icon.offset.to_f64()).to_physical(scale).to_i32_round();
+    let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+        render_elements_from_surface_tree(renderer, &icon.surface, at, scale, 1.0, Kind::Unspecified);
+    elements.into_iter().map(OutputElement::Surface).collect()
 }
 
 /// Phần tử vẽ con trỏ trên màn hình `output` (rỗng nếu con trỏ không nằm trên màn hình này).
@@ -187,6 +214,10 @@ pub fn cursor_elements(
                 Err(e) => eprintln!("Không vẽ được con trỏ: {e:?}"),
             }
         }
+    }
+    // Icon kéo thả nằm dưới con trỏ.
+    if let Some(icon) = pointer.dnd_icon {
+        elements.extend(dnd_icon_elements(renderer, icon, pointer.pos, output, out_geo));
     }
     elements
 }
