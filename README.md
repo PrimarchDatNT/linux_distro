@@ -284,7 +284,7 @@ nổi giữa cửa sổ của app đã mở nó (giao thức xdg-foreign). Mở 
 bằng Gwenview, thư mục bằng Dolphin, video bằng Haruna…; app bạn tự chọn (`~/.config/mimeapps.list`,
 chỉnh trong System Settings của Plasma) vẫn được ưu tiên. App mặc định chỉ cho phiên TRE (KDE không
 đổi theo) đặt trong `~/.config/tre-mimeapps.list` (phiên đặt `XDG_CURRENT_DESKTOP=TRE`), ví dụ
-`inode/directory=file-manager.desktop;` để mở thư mục bằng trình quản lý tệp khác.
+`inode/directory=tre-filemanager.desktop;` để mở thư mục bằng trình quản lý tệp khác.
 
 Giao diện sáng / tối theo KDE: như Plasma, phiên đặt `XDG_CONFIG_DIRS` có `~/.config/kdedefaults` (bộ
 màu, bộ biểu tượng, con trỏ của giao diện KDE đang chọn, ví dụ Breeze Dark) và chuyển nó cùng

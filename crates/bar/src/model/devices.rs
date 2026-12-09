@@ -49,7 +49,7 @@ pub fn dolphin_ids() -> Vec<String> {
 }
 
 /// Tên nhận dạng cửa sổ của trình quản lý tệp mặc định, từ tên file .desktop mà
-/// `xdg-mime query default inode/directory` trả về (`file-manager.desktop` → `file-manager`,
+/// `xdg-mime query default inode/directory` trả về (`tre-filemanager.desktop` → `tre-filemanager`,
 /// `org.kde.dolphin.desktop` → `org.kde.dolphin`). Không biết thì coi là Dolphin.
 pub fn folder_app_ids(default_desktop_id: Option<&str>) -> Vec<String> {
     let id = default_desktop_id.map(str::trim).and_then(|d| d.strip_suffix(".desktop")).filter(|d| !d.is_empty());
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn default_folder_app_ids() {
-        assert_eq!(folder_app_ids(Some("file-manager.desktop\n")), vec!["file-manager"]);
+        assert_eq!(folder_app_ids(Some("tre-filemanager.desktop\n")), vec!["tre-filemanager"]);
         assert_eq!(folder_app_ids(Some("org.kde.dolphin.desktop")), vec!["org.kde.dolphin"]);
         assert_eq!(folder_app_ids(None), dolphin_ids(), "không biết app mặc định: Dolphin");
         assert_eq!(folder_app_ids(Some("")), dolphin_ids());
