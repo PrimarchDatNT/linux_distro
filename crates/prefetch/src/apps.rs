@@ -12,8 +12,12 @@
 //!   bình thường (người dùng đang chờ app này). App cần tới file nào thì phần lớn đã nằm sẵn trong RAM.
 //!
 //! Gói ở /var/lib/tre/prefetch/apps/APP (chỉ root đọc được), cùng dạng với gói lúc vào phiên.
+//!
+//! Dịch vụ cũng đếm số lần mở mỗi app (/var/lib/tre/prefetch/launches, điểm giảm một nửa sau mỗi 7
+//! ngày): lúc khởi động, đọc xong gói lúc vào phiên thì đọc tiếp gói của các app hay mở (`favorites`),
+//! để lúc người dùng bấm mở thì app đã nằm sẵn trong RAM.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -32,6 +36,12 @@ pub const DIR: &str = "/var/lib/tre/prefetch/apps";
 const WINDOW: Duration = Duration::from_secs(30);
 /// Chừng này không có tin, không còn việc thì thoát (systemd mở lại khi có tin).
 const IDLE_EXIT: Duration = Duration::from_secs(600);
+/// Sổ số lần mở mỗi app: `app<TAB>điểm<TAB>lúc (giây unix)` mỗi dòng.
+pub const LAUNCHES: &str = "/var/lib/tre/prefetch/launches";
+/// Điểm của một app giảm một nửa sau chừng này giây (7 ngày).
+const HALF_LIFE: f64 = 7.0 * 86400.0;
+/// Điểm từ chừng này trở lên thì đọc trước lúc khởi động: mở ít nhất một lần trong khoảng 7 ngày qua.
+const MIN_SCORE: f64 = 0.5;
 
 /// Dịch vụ: nhận tin, mỗi app làm trong một luồng riêng; app đang được ghi / đọc trước thì bỏ tin mới
 /// của nó.
@@ -61,7 +71,11 @@ pub fn serve() -> i32 {
         let Ok((stream, _)) = listener.accept() else { continue };
         let Some((pid, app)) = read_request(&stream) else { continue };
         drop(stream);
-        if !rotational || !busy.lock().is_ok_and(|mut b| b.insert(app.clone())) {
+        if !rotational {
+            continue;
+        }
+        note_launch(&app);
+        if !busy.lock().is_ok_and(|mut b| b.insert(app.clone())) {
             continue;
         }
         let busy = Arc::clone(&busy);
@@ -192,6 +206,88 @@ pub fn packs() -> Vec<(String, Vec<Entry>, Duration)> {
     out
 }
 
+/// Điểm của một app: cộng 1 mỗi lần mở, giảm một nửa sau mỗi `HALF_LIFE`; `value` tính ở lúc `at`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Score {
+    value: f64,
+    at: u64,
+}
+
+impl Score {
+    /// Điểm lúc `now` (giây unix).
+    fn at(self, now: u64) -> f64 {
+        self.value * 0.5f64.powf(now.saturating_sub(self.at) as f64 / HALF_LIFE)
+    }
+}
+
+fn parse_launches(text: &str) -> HashMap<String, Score> {
+    text.lines()
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            let app = f.next().filter(|a| valid_app(a))?;
+            let value = f.next()?.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0)?;
+            let at = f.next()?.parse().ok()?;
+            Some((app.to_string(), Score { value, at }))
+        })
+        .collect()
+}
+
+fn launches_text(launches: &HashMap<String, Score>) -> String {
+    let mut lines: Vec<String> = launches.iter().map(|(app, s)| format!("{app}\t{:.4}\t{}\n", s.value, s.at)).collect();
+    lines.sort();
+    lines.concat()
+}
+
+/// Thêm một lần mở `app` lúc `now`.
+fn bump(launches: &mut HashMap<String, Score>, app: &str, now: u64) {
+    let value = launches.get(app).map_or(0.0, |s| s.at(now)) + 1.0;
+    launches.insert(app.to_string(), Score { value, at: now });
+}
+
+fn load_launches() -> HashMap<String, Score> {
+    std::fs::read_to_string(LAUNCHES).map(|t| parse_launches(&t)).unwrap_or_default()
+}
+
+/// Ghi vào sổ một lần mở `app`.
+fn note_launch(app: &str) {
+    let mut launches = load_launches();
+    bump(&mut launches, app, crate::unix_now());
+    if let Err(e) = crate::write_private(Path::new(crate::STATE_DIR), Path::new(LAUNCHES), &launches_text(&launches)) {
+        println!("Không ghi được {LAUNCHES}: {e}");
+    }
+}
+
+/// Xếp các app có gói (tên, lúc ghi gói) theo điểm lúc `now`, cao trước, bỏ app dưới `MIN_SCORE`. App
+/// chưa có trong sổ (gói ghi trước khi có sổ) thì coi như được mở một lần lúc ghi gói.
+fn rank(packs: &[(String, u64)], launches: &HashMap<String, Score>, now: u64) -> Vec<(String, f64)> {
+    let mut out: Vec<(String, f64)> = packs
+        .iter()
+        .map(|(app, recorded)| {
+            let score = launches.get(app).copied().unwrap_or(Score { value: 1.0, at: *recorded });
+            (app.clone(), score.at(now))
+        })
+        .filter(|(_, score)| *score >= MIN_SCORE)
+        .collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    out
+}
+
+/// Các app nên đọc trước lúc khởi động, hay mở nhất trước: tên, gói (còn mới), điểm.
+pub fn favorites(now: u64) -> Vec<(String, Vec<Entry>, f64)> {
+    let mut by_name: HashMap<String, Vec<Entry>> = HashMap::new();
+    let mut recorded = Vec::new();
+    for (name, entries, age) in packs() {
+        if age < crate::MAX_AGE {
+            recorded.push((name.clone(), now.saturating_sub(age.as_secs())));
+            by_name.insert(name, entries);
+        }
+    }
+    rank(&recorded, &load_launches(), now)
+        .into_iter()
+        .filter_map(|(app, score)| Some((app.clone(), by_name.remove(&app)?, score)))
+        .collect()
+}
+
 /// Dòng tin: `launch PID APP`.
 pub fn request(pid: u32, app: &str) -> Option<String> {
     valid_app(app).then(|| format!("launch {pid} {app}\n"))
@@ -225,6 +321,36 @@ mod tests {
         for bad in ["", ".brave.tmp", "../pack", "a/b", "có dấu", "a b", &"x".repeat(129)] {
             assert!(!valid_app(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn launch_scores_halve_every_week_and_rank_favorites() {
+        let day = 86_400;
+        let t0 = 1_796_900_000;
+        let mut launches = HashMap::new();
+        bump(&mut launches, "brave-browser", t0);
+        bump(&mut launches, "brave-browser", t0 + day);
+        bump(&mut launches, "dev.zed.Zed", t0 + day);
+        bump(&mut launches, "old-app", t0 - 30 * day);
+        let now = t0 + 8 * day;
+        let brave = launches["brave-browser"].at(now);
+        assert!((brave - (0.5f64.powf(1.0 / 7.0) + 1.0) * 0.5).abs() < 1e-9, "{brave}");
+        // sổ ghi ra chữ rồi đọc lại vẫn vậy (làm tròn 4 chữ số)
+        let back = parse_launches(&launches_text(&launches));
+        assert_eq!(back.len(), 3);
+        assert!((back["brave-browser"].at(now) - brave).abs() < 1e-3);
+        assert_eq!(parse_launches("a b\t1\t2\n../x\t1\t2\nok\tnan\t2\nok\t1\n"), HashMap::new());
+        // gói: brave, zed, old-app; tre-perf có gói ghi 2 ngày trước mà chưa có trong sổ; gói ghi 10
+        // ngày trước thì đã dưới ngưỡng.
+        let packs = [
+            ("brave-browser".to_string(), t0),
+            ("dev.zed.Zed".to_string(), t0),
+            ("old-app".to_string(), t0),
+            ("tre-perf".to_string(), now - 2 * day),
+            ("stale".to_string(), now - 10 * day),
+        ];
+        let names: Vec<String> = rank(&packs, &launches, now).into_iter().map(|(a, _)| a).collect();
+        assert_eq!(names, ["brave-browser", "tre-perf", "dev.zed.Zed"]);
     }
 
     #[test]

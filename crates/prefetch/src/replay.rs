@@ -42,6 +42,8 @@ pub struct Report {
     pub secs: f64,
     /// Đọc ít hơn gói, hay không đọc, vì RAM: lý do.
     pub notes: Vec<String>,
+    /// Không đọc, hay dừng giữa chừng, vì máy thiếu RAM.
+    pub short_of_memory: bool,
 }
 
 impl Report {
@@ -58,6 +60,7 @@ pub fn replay(entries: &[Entry]) -> Report {
     let memory = system::memory();
     if let Some(why) = memory.as_ref().and_then(short_of_memory) {
         report.notes.push(format!("Không đọc trước: {why}."));
+        report.short_of_memory = true;
         return report;
     }
     let n = memory.map_or(entries.len(), |m| pack::fitting(entries, budget(&m)));
@@ -103,6 +106,7 @@ pub fn replay(entries: &[Entry]) -> Report {
         for batch in batches(&reads) {
             if let Some(why) = system::memory().as_ref().and_then(short_of_memory) {
                 report.notes.push(format!("Dừng giữa chừng: {why}."));
+                report.short_of_memory = true;
                 break 'phases;
             }
             for &(_, i, off, len) in batch {

@@ -8,7 +8,8 @@
 //!
 //! ```sh
 //! tre-prefetch boot      # dịch vụ tre-prefetch.service chạy lúc màn đăng nhập lên: có gói thì đọc trước,
-//!                        # chưa có (hay gói đã cũ) thì ghi; ổ không quay (SSD) thì không làm gì
+//!                        # chưa có (hay gói đã cũ) thì ghi; sau đó đọc trước gói của các app hay mở;
+//!                        # ổ không quay (SSD) thì không làm gì
 //! tre-prefetch record [--now] [--window GIÂY]   # ghi tới GIÂY (90) giây sau khi vào phiên
 //! tre-prefetch replay    # đọc trước theo gói
 //! tre-prefetch apps      # dịch vụ đọc trước theo từng app (tre-prefetch-apps.socket, xem apps.rs)
@@ -73,7 +74,7 @@ fn boot() -> i32 {
         println!("Ổ chứa / không phải ổ quay: không cần đọc trước.");
         return 0;
     }
-    match load_pack() {
+    let code = match load_pack() {
         Some((entries, age)) if age < MAX_AGE => {
             let report = run_replay(&entries);
             if report.stale + report.missing > (entries.len() as f64 * MAX_STALE) as usize {
@@ -87,6 +88,39 @@ fn boot() -> i32 {
             run_record(false, WINDOW)
         }
         None => run_record(false, WINDOW),
+    };
+    preload_favorites();
+    code
+}
+
+/// Sau gói lúc vào phiên: đọc trước gói của các app hay mở (`apps::favorites`), app hay mở nhất trước,
+/// vẫn ở mức ưu tiên đọc đĩa thấp nhất. Gói lúc vào phiên chỉ có những gì được đọc trong 90 giây đầu
+/// của lần ghi; app mở muộn hơn ở lần đó (Brave mở ở giây 330) thì lần mở sau khi khởi động vẫn đọc
+/// nguội cả gói của nó, đúng lúc người dùng chờ. Tổng cộng với gói lúc vào phiên không quá
+/// `max_bytes()`; thôi khi RAM không đủ (`replay`).
+#[cfg(target_os = "linux")]
+fn preload_favorites() {
+    let boot: u64 = load_pack().map_or(0, |(entries, _)| entries.iter().map(pack::Entry::bytes).sum());
+    let mut budget = max_bytes().saturating_sub(boot);
+    for (app, entries, score) in apps::favorites(unix_now()) {
+        let n = pack::fitting(&entries, budget);
+        if n == 0 {
+            println!("{app}: gói lớn hơn phần còn lại ({:.0} MB): không đọc trước lúc khởi động.", mb(budget));
+            continue;
+        }
+        set_io_priority(true);
+        let r = replay::replay(&entries[..n]);
+        budget = budget.saturating_sub(r.bytes);
+        println!(
+            "{app} (hay mở, điểm {score:.1}): đọc trước {} file, {:.1} MB trong {:.1} giây.{}",
+            r.files,
+            mb(r.bytes),
+            r.secs,
+            r.notes_text()
+        );
+        if r.short_of_memory {
+            break;
+        }
     }
 }
 
@@ -245,6 +279,11 @@ fn status() -> i32 {
             let bytes: u64 = entries.iter().map(|e| e.bytes()).sum();
             println!("  {name}: {} file, {:.1} MB, ghi {} trước", entries.len(), mb(bytes), ago(age));
         }
+        let favorites: Vec<String> =
+            apps::favorites(unix_now()).into_iter().map(|(name, _, score)| format!("{name} (điểm {score:.1})")).collect();
+        if !favorites.is_empty() {
+            println!("Đọc trước lúc khởi động, sau gói lúc vào phiên (app hay mở): {}", favorites.join(", "));
+        }
     }
     if let Ok(line) = std::fs::read_to_string(LAST_REPLAY) {
         let f: Vec<&str> = line.trim().split('\t').collect();
@@ -315,6 +354,13 @@ fn load_pack_at(path: &std::path::Path) -> Option<(Vec<pack::Entry>, Duration)> 
 /// Ghi gói vào `path` trong thư mục `dir` (ghi ra file tạm `.TÊN.tmp` rồi đổi tên), chỉ root đọc được.
 #[cfg(target_os = "linux")]
 fn save_pack_at(dir: &std::path::Path, path: &std::path::Path, entries: &[pack::Entry]) -> std::io::Result<()> {
+    let note = format!("ghi lúc {} (giây unix)", unix_now());
+    write_private(dir, path, &pack::to_text(entries, &note))
+}
+
+/// Ghi `text` vào `path` trong thư mục `dir` (ghi ra file tạm `.TÊN.tmp` rồi đổi tên), chỉ root đọc được.
+#[cfg(target_os = "linux")]
+fn write_private(dir: &std::path::Path, path: &std::path::Path, text: &str) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     // /var/lib/tre mở như mọi thư mục của systemd, chỉ thư mục của gói là riêng của root.
     if let Some(parent) = std::path::Path::new(STATE_DIR).parent() {
@@ -324,9 +370,8 @@ fn save_pack_at(dir: &std::path::Path, path: &std::path::Path, entries: &[pack::
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = dir.join(format!(".{name}.tmp"));
-    let note = format!("ghi lúc {} (giây unix)", unix_now());
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-    std::io::Write::write_all(&mut f, pack::to_text(entries, &note).as_bytes())?;
+    std::io::Write::write_all(&mut f, text.as_bytes())?;
     std::fs::rename(&tmp, path)
 }
 

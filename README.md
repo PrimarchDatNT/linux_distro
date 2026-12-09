@@ -412,7 +412,15 @@ giây đầu (fanotify, cộng file chúng ánh xạ, xem mỗi giây); có gói
 đang khởi động, theo thứ tự trên đĩa, ở mức ưu tiên đọc đĩa bình thường. Gói ở
 `/var/lib/tre/prefetch/apps/APP`, lớn nhất một phần tám RAM (tối đa 768 MB); app được cập nhật (quá một
 phần tư file đổi) hay gói cũ hơn 30 ngày thì lần mở sau ghi lại. Dịch vụ chỉ nhận tin về tiến trình của
-chính người gửi. `sudo tre-prefetch status` liệt kê cả gói của từng app, `sudo tre-prefetch forget APP`
+chính người gửi. Từ 0.41.0 dịch vụ còn đếm số lần mở mỗi app (`/var/lib/tre/prefetch/launches`, điểm giảm một nửa sau
+mỗi 7 ngày; gói ghi trước khi có sổ thì tính như một lần mở lúc ghi): lúc khởi động, đọc xong gói lúc
+vào phiên thì `tre-prefetch.service` đọc tiếp gói của các app hay mở (điểm từ 0,5, tức mở trong khoảng
+7 ngày qua), app hay mở nhất trước, cùng mức ưu tiên thấp nhất, tổng cộng với gói lúc vào phiên không
+quá giới hạn của gói lúc vào phiên. Gói lúc vào phiên chỉ có những gì được đọc trong 90 giây đầu của
+lần ghi: lần ghi trên lapHP Brave mở ở giây 330 nên không vào gói, lần khởi động sau mở Brave ở giây
+133 thì phải đọc nguội gói 519 MB của nó (28 giây) đúng lúc chờ, trong khi gói cũ (có Brave) đã đọc
+xong từ trước. `sudo tre-prefetch status` liệt kê cả gói của từng app và các app sẽ được đọc trước
+lúc khởi động, `sudo tre-prefetch forget APP`
 (hay `--apps`) để ghi lại; launcher khác báo được bằng `tre-prefetch launch PID APP`. Trên lapHP, đĩa
 nguội (file của app đẩy khỏi bộ nhớ đệm trước mỗi lần): Brave headless đọc xong lúc 10,2–11,3 giây, có
 đọc trước thì 7,3–8,7 giây (Brave tự đọc 112–118 MB thay vì 362 MB); `code --list-extensions` 5,0 giây
