@@ -306,6 +306,8 @@ pub fn submenu<'a>(menu: &'a [MenuItem], path: &[i32]) -> &'a [MenuItem] {
 pub struct Drawn {
     pub canvas: Canvas,
     pub regions: Vec<PRegion>,
+    /// Chỗ các thành phần vẽ lại riêng được ([`redraw_component`]).
+    pub components: Vec<Slot>,
     /// Bề rộng, chiều cao bảng, pixel logic.
     pub width: f32,
     pub height: f32,
@@ -315,7 +317,57 @@ pub struct Drawn {
 pub(super) struct PanelPainter<'a> {
     p: Painter<'a>,
     regions: Vec<PRegion>,
+    components: Vec<Slot>,
     hover: Option<PanelHit>,
+}
+
+/// Thành phần của bảng có state riêng (như một composable): khi chỉ state của nó đổi, bố cục giữ
+/// nguyên, thì vẽ lại riêng vùng của nó ([`redraw_component`]) thay vì cả bảng. Vẽ cả bảng mất
+/// ~34 ms trên i5-2450M, quá lâu để vẽ theo mỗi lần rê chuột khi kéo thanh trượt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Component {
+    /// Thanh âm lượng: đọc `sys.audio`.
+    Volume,
+    /// Thanh độ sáng: đọc `sys.brightness`.
+    Brightness,
+    /// Thanh nhiệt độ màu Night Light: đọc `night.temperature`, `night.enabled`.
+    NightTemp,
+    /// Dòng trạng thái ở trang Night Light ("On · 4500K"): cũng đọc `night.temperature`, nên đổi nhiệt
+    /// độ thì vẽ lại cả nó lẫn thanh trượt.
+    NightStatus,
+}
+
+/// Chỗ của một thành phần trên bảng vừa vẽ: mép trên hàng của nó, pixel logic.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Slot {
+    pub component: Component,
+    pub y: f32,
+}
+
+/// Một vùng chữ nhật, pixel của ảnh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PixelRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl Slot {
+    /// Vùng thành phần vẽ lên, không chạm hàng trên dưới. Thanh trượt: icon, rãnh, núm (to nhất 18 px
+    /// khi rê, tâm ở `y + 16`) và chữ giá trị, trong `y + 4 .. y + 28` (chữ Warm / Cool của trang Night
+    /// Light nằm ngay dưới). Dòng trạng thái: chữ 12 px giữa `y + 8`; đầu trang kết thúc ở `y − 10`.
+    fn rect(self, scale: f32, canvas: &Canvas) -> PixelRect {
+        let (top, bottom) = match self.component {
+            Component::Volume | Component::Brightness | Component::NightTemp => (4.0, 28.0),
+            Component::NightStatus => (-4.0, 20.0),
+        };
+        let x0 = ((PAD - 6.0) * scale).floor().max(0.0);
+        let x1 = ((WIDTH - PAD + 6.0) * scale).ceil().min(canvas.width as f32);
+        let y0 = ((self.y + top) * scale).floor().max(0.0);
+        let y1 = ((self.y + bottom) * scale).ceil().min(canvas.height as f32);
+        PixelRect { x: x0 as i32, y: y0 as i32, w: (x1 - x0).max(0.0) as u32, h: (y1 - y0).max(0.0) as u32 }
+    }
 }
 
 impl<'a> Deref for PanelPainter<'a> {
@@ -335,6 +387,11 @@ impl DerefMut for PanelPainter<'_> {
 impl PanelPainter<'_> {
     pub(super) fn region(&mut self, x: f32, y: f32, w: f32, h: f32, hit: PanelHit) {
         self.regions.push(Region::rect(x, y, w, h, hit));
+    }
+
+    /// Ghi chỗ của thành phần vừa vẽ ở hàng `y`.
+    pub(super) fn component(&mut self, component: Component, y: f32) {
+        self.components.push(Slot { component, y });
     }
 
     pub(super) fn hovered(&self, hit: PanelHit) -> bool {
@@ -369,7 +426,7 @@ pub fn draw(
     // Vẽ lên một ảnh đủ cao rồi cắt theo chiều cao thật.
     let width = ui.page.width();
     let mut canvas = Canvas::new((width * k).round() as u32, (1100.0 * k).round() as u32, SURFACE);
-    let mut p = PanelPainter { p: Painter::new(&mut canvas, k), regions: Vec::new(), hover: ui.hover };
+    let mut p = PanelPainter { p: Painter::new(&mut canvas, k), regions: Vec::new(), components: Vec::new(), hover: ui.hover };
     let Fonts { regular, bold } = fonts;
     let y = match ui.page {
         Page::Main => main_page::main_page(&mut p, regular, bold, sys, tray, player, extra, ui, today),
@@ -385,9 +442,35 @@ pub fn draw(
     };
     let height = y.ceil();
     let regions = std::mem::take(&mut p.regions);
+    let components = std::mem::take(&mut p.components);
     let h_px = ((height * k).round() as u32).max(1);
     let canvas = canvas.crop(0, 0, canvas.width, h_px);
-    Drawn { canvas, regions, width, height }
+    Drawn { canvas, regions, components, width, height }
+}
+
+/// Vẽ lại riêng thành phần ở `slot` lên ảnh `canvas` của lần vẽ trước (cùng tỉ lệ, cùng bố cục):
+/// xoá vùng của nó về màu nền rồi vẽ bằng đúng hàm đã vẽ nó trong cả bảng. Trả về vùng đã đổi.
+#[allow(clippy::too_many_arguments)]
+pub fn redraw_component(fonts: &mut Fonts, canvas: &mut Canvas, slot: Slot, sys: &System, extra: &Extra, ui: &Ui, scale: f32) -> PixelRect {
+    let rect = slot.rect(scale, canvas);
+    canvas.fill_rect(rect.x, rect.y, rect.w, rect.h, SURFACE);
+    let mut p = PanelPainter { p: Painter::new(canvas, scale), regions: Vec::new(), components: Vec::new(), hover: ui.hover };
+    let r = &mut fonts.regular;
+    match slot.component {
+        Component::Volume => {
+            if let Some(a) = sys.audio {
+                main_page::volume_slider(&mut p, r, slot.y, a);
+            }
+        }
+        Component::Brightness => {
+            if let Some(level) = sys.brightness {
+                main_page::brightness_slider(&mut p, r, slot.y, level);
+            }
+        }
+        Component::NightTemp => pages::night_slider(&mut p, r, slot.y, extra.night),
+        Component::NightStatus => pages::night_status_line(&mut p, r, slot.y, extra.night),
+    }
+    rect
 }
 
 
@@ -432,6 +515,62 @@ pub(super) fn status_line(p: &mut PanelPainter, r: &mut Renderer, sys: &System, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Vẽ lại riêng một thành phần lên ảnh của lần vẽ trước phải ra đúng từng điểm ảnh như vẽ lại cả
+    /// bảng: vùng của nó đủ rộng cho mọi thứ nó vẽ, và không đụng phần khác. Cả ảnh BGRA (bo góc)
+    /// tính lại theo hàng cũng phải khớp.
+    #[test]
+    fn redrawn_component_matches_full_draw() {
+        let Some(mut fonts) = Fonts::load() else { return };
+        let clip = crate::model::clipboard::sample();
+        let outputs = crate::model::display::sample();
+        let state = crate::ui::bar::sample_state();
+        let names = crate::model::apps::name_map(&crate::model::apps::sample_apps());
+        let icons = std::collections::HashMap::new();
+        let tray = crate::model::tray::sample_items();
+        let player = crate::model::player::sample_player();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        let night = |temperature, enabled| ipc::NightLight { available: true, enabled, active: enabled, temperature, schedule: None, sun: false };
+        let audio = |volume, muted| Some(crate::model::system::Audio { volume, muted });
+        type Case = (Component, Page, Option<PanelHit>, Option<crate::model::system::Audio>, Option<f32>, ipc::NightLight);
+        let cases: [(Case, Case); 7] = [
+            ((Component::Volume, Page::Main, None, audio(0.0, false), Some(0.5), night(4500, true)), (Component::Volume, Page::Main, None, audio(1.0, false), Some(0.5), night(4500, true))),
+            ((Component::Volume, Page::Main, Some(PanelHit::Volume), audio(0.73, false), Some(0.5), night(4500, true)), (Component::Volume, Page::Main, Some(PanelHit::Volume), audio(0.05, true), Some(0.5), night(4500, true))),
+            ((Component::Volume, Page::Main, Some(PanelHit::Mute), audio(1.0, true), Some(0.5), night(4500, true)), (Component::Volume, Page::Main, Some(PanelHit::Mute), audio(0.0, false), Some(0.5), night(4500, true))),
+            ((Component::Brightness, Page::Main, None, audio(0.4, false), Some(0.02), night(4500, true)), (Component::Brightness, Page::Main, None, audio(0.4, false), Some(1.0), night(4500, true))),
+            ((Component::Brightness, Page::Main, Some(PanelHit::Brightness), audio(0.4, false), Some(1.0), night(4500, true)), (Component::Brightness, Page::Main, Some(PanelHit::Brightness), audio(0.4, false), Some(0.3), night(4500, true))),
+            // Bật / tắt Night Light đổi cả công tắc ở đầu trang (vẽ lại cả bảng); thanh chỉ đổi nhiệt độ.
+            ((Component::NightTemp, Page::NightLight, Some(PanelHit::NightTemp), audio(0.4, false), Some(0.5), night(NIGHT_MIN, true)), (Component::NightTemp, Page::NightLight, Some(PanelHit::NightTemp), audio(0.4, false), Some(0.5), night(NIGHT_MAX, true))),
+            ((Component::NightTemp, Page::NightLight, None, audio(0.4, false), Some(0.5), night(NIGHT_MAX, false)), (Component::NightTemp, Page::NightLight, None, audio(0.4, false), Some(0.5), night(NIGHT_MIN, false))),
+        ];
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for (before, after) in &cases {
+                let draw_case = |fonts: &mut Fonts, c: &Case| {
+                    let mut sys = crate::model::system::sample();
+                    sys.audio = c.3;
+                    sys.brightness = c.4;
+                    let ui = Ui { page: c.1, hover: c.2, ..Ui::default() };
+                    let extra = Extra { clip: &clip, clip_available: true, night: &c.5, outputs: &outputs, state: &state, names: &names, icons: &icons };
+                    let drawn = draw(fonts, &sys, &tray, None, Some(&player), &extra, &ui, today, scale);
+                    (drawn, sys, ui)
+                };
+                let (old, _, _) = draw_case(&mut fonts, before);
+                let (new, sys, ui) = draw_case(&mut fonts, after);
+                assert_eq!(old.components, new.components, "bố cục giữ nguyên");
+                let mut canvas = old.canvas.clone();
+                let mut argb = crate::ui::popup_argb(&canvas, scale, RADIUS);
+                let extra = Extra { clip: &clip, clip_available: true, night: &after.5, outputs: &outputs, state: &state, names: &names, icons: &icons };
+                let wanted: &[Component] = if after.0 == Component::NightTemp { &[Component::NightTemp, Component::NightStatus] } else { &[after.0] };
+                for component in wanted {
+                    let slot = *old.components.iter().find(|s| s.component == *component).expect("thành phần có trên bảng");
+                    let rect = redraw_component(&mut fonts, &mut canvas, slot, &sys, &extra, &ui, scale);
+                    crate::ui::popup_argb_rows(&canvas, scale, RADIUS, rect.y as u32..rect.y as u32 + rect.h, &mut argb);
+                }
+                assert!(canvas.pixels == new.canvas.pixels, "{:?} ở tỉ lệ {scale}: ảnh khác vẽ cả bảng", after.0);
+                assert!(argb == crate::ui::popup_argb(&new.canvas, scale, RADIUS), "{:?} ở tỉ lệ {scale}: BGRA khác", after.0);
+            }
+        }
+    }
 
     #[test]
     fn regions_prefer_small_buttons() {

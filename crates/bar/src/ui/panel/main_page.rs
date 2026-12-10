@@ -7,7 +7,7 @@ use textrender::Renderer;
 use ui_kit::palette::{accent, CONTROL, DIM, FG, HOVER, MUTED, on_accent, RED, TILE, TRACK};
 
 use crate::model::player::{Playback, Player};
-use crate::model::system::System;
+use crate::model::system::{Audio, System};
 use crate::model::tray::{Status, TrayItem};
 use crate::ui::glyphs::{
     I_BT, I_CLIP, I_MUSIC, I_NEXT, I_NIGHT, I_PAUSE, I_PLAY, I_PREV, I_SUN, I_WIFI, battery_icon, volume_icon,
@@ -75,11 +75,11 @@ pub(super) fn main_page(
 
     // Thanh trượt.
     if let Some(a) = sys.audio {
-        slider(p, r, y, volume_icon(a.volume, a.muted), a.volume.min(1.0), a.muted, Some(PanelHit::Mute), PanelHit::Volume);
+        volume_slider(p, r, y, a);
         y += 34.0;
     }
     if let Some(level) = sys.brightness {
-        slider(p, r, y, I_SUN, level, false, None, PanelHit::Brightness);
+        brightness_slider(p, r, y, level);
         y += 34.0;
     }
     if let Some(bat) = sys.battery {
@@ -267,6 +267,18 @@ pub(super) fn media_card(p: &mut PanelPainter, r: &mut Renderer, b: &mut Rendere
         let base = p.mid(r, 12.0, cy + 10.0);
         p.text(r, &sub, 12.0, tx, base, MUTED);
     }
+}
+
+/// Thanh âm lượng ở hàng `y`; vẽ lại riêng được ([`Component::Volume`]).
+pub(super) fn volume_slider(p: &mut PanelPainter, r: &mut Renderer, y: f32, a: Audio) {
+    slider(p, r, y, volume_icon(a.volume, a.muted), a.volume.min(1.0), a.muted, Some(PanelHit::Mute), PanelHit::Volume);
+    p.component(Component::Volume, y);
+}
+
+/// Thanh độ sáng ở hàng `y`; vẽ lại riêng được ([`Component::Brightness`]).
+pub(super) fn brightness_slider(p: &mut PanelPainter, r: &mut Renderer, y: f32, level: f32) {
+    slider(p, r, y, I_SUN, level, false, None, PanelHit::Brightness);
+    p.component(Component::Brightness, y);
 }
 
 pub(super) fn slider(p: &mut PanelPainter, r: &mut Renderer, y: f32, icon: &str, value: f32, muted: bool, icon_hit: Option<PanelHit>, hit: PanelHit) {

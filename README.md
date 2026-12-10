@@ -470,7 +470,10 @@ không hiện; quá một phút cũng tắt.
   hoặc gõ mã màu vào ô Custom color (gõ chữ số là bắt đầu gõ, Ctrl+V dán mã vừa chép, Enter áp dụng,
   Esc thôi). Đổi là thấy ngay ở mọi phần, TRE nhớ vào file cấu hình (`accent = …`). Chữ, biểu tượng
   trên nền màu nhấn tự chọn tối hay sáng cho dễ đọc;
-- thanh trượt âm lượng (bấm biểu tượng loa để tắt tiếng) và độ sáng màn hình; tình trạng pin;
+- thanh trượt âm lượng (bấm biểu tượng loa để tắt tiếng) và độ sáng màn hình; tình trạng pin.
+  Kéo thanh trượt chỉ vẽ lại đúng thanh đó (mỗi thanh là một thành phần có state riêng, như
+  composable của Compose), một lần mỗi loạt sự kiện chuột, không vẽ lại cả bảng: trên máy yếu
+  (i5-2450M) một thanh mất 1,6 ms, cả bảng ~35 ms. Mức đọc lại từ máy giữa lúc kéo không kéo thanh lùi;
 - ô "đang phát" khi có trình phát nhạc mở: ảnh bìa, tên bài, ca sĩ · app, nút bài trước / phát-dừng /
   bài sau (trình phát nào thì xem mục Phím phát nhạc bên dưới);
 - lịch tháng (‹ › để xem tháng khác, bấm tên tháng để về tháng này);

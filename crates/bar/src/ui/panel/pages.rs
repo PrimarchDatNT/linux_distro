@@ -240,19 +240,31 @@ pub(super) fn bt_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, 
 }
 
 /// Trang Night Light: công tắc, trạng thái lúc này, thanh trượt nhiệt độ màu ban đêm, lịch.
+/// Dòng trạng thái của trang Night Light ở hàng `y`; vẽ lại riêng được ([`Component::NightStatus`]).
+pub(super) fn night_status_line(p: &mut PanelPainter, r: &mut Renderer, y: f32, night: &ipc::NightLight) {
+    let status = night_status(night);
+    p.text_mid(r, &status, 12.0, PAD + 2.0, y + 8.0, if night.active { accent() } else { MUTED });
+    p.component(Component::NightStatus, y);
+}
+
+/// Thanh nhiệt độ màu Night Light ở hàng `y`; vẽ lại riêng được ([`Component::NightTemp`]).
+pub(super) fn night_slider(p: &mut PanelPainter, r: &mut Renderer, y: f32, night: &ipc::NightLight) {
+    let span = (NIGHT_MAX - NIGHT_MIN) as f32;
+    let value = (night.temperature.clamp(NIGHT_MIN, NIGHT_MAX) - NIGHT_MIN) as f32 / span;
+    let label = format!("{}K", night.temperature);
+    super::main_page::slider_labeled(p, r, y, I_NIGHT, value, !night.enabled, None, PanelHit::NightTemp, &label);
+    p.component(Component::NightTemp, y);
+}
+
 pub(super) fn night_page(p: &mut PanelPainter, r: &mut Renderer, b: &mut Renderer, night: &ipc::NightLight) -> f32 {
     let mut y = header(p, r, b, "Night Light", night.enabled && night.available, None);
     if !night.available {
         p.centered(r, "Only available in a real session (not nested)", 12.0, WIDTH / 2.0, y + 20.0, MUTED);
         return y + 44.0 + PAD;
     }
-    let status = night_status(night);
-    p.text_mid(r, &status, 12.0, PAD + 2.0, y + 8.0, if night.active { accent() } else { MUTED });
+    night_status_line(p, r, y, night);
     y += 24.0;
-    let span = (NIGHT_MAX - NIGHT_MIN) as f32;
-    let value = (night.temperature.clamp(NIGHT_MIN, NIGHT_MAX) - NIGHT_MIN) as f32 / span;
-    let label = format!("{}K", night.temperature);
-    super::main_page::slider_labeled(p, r, y, I_NIGHT, value, !night.enabled, None, PanelHit::NightTemp, &label);
+    night_slider(p, r, y, night);
     y += 32.0;
     p.text_mid(r, "Warm", 10.0, PAD + 34.0, y + 4.0, DIM);
     p.right(r, "Cool", 10.0, WIDTH - PAD - 46.0, y + 4.0, DIM);

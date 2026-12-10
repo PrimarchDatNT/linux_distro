@@ -136,6 +136,28 @@ struct PanelView {
     catcher_viewport: Option<WpViewport>,
     /// Thanh trượt đang kéo.
     slider: Option<PRegion>,
+    /// Lần vẽ gần nhất: vẽ lại riêng một thành phần thì sửa thẳng trên đó.
+    frame: Option<PanelFrame>,
+}
+
+/// Ảnh đang hiện của trung tâm điều khiển: ảnh RGB, ảnh BGRA đã bo góc gửi compositor, chỗ các
+/// thành phần vẽ lại riêng được, và tỉ lệ đã vẽ.
+struct PanelFrame {
+    canvas: textrender::Canvas,
+    argb: Vec<u8>,
+    components: Vec<panel::Slot>,
+    scale: f32,
+}
+
+/// Phần nào của trung tâm điều khiển cần vẽ lại ở `flush_panel`, sau loạt sự kiện đang chờ (kéo
+/// thanh trượt sinh ra nhiều sự kiện rê chuột mỗi khung, chỉ cần vẽ trạng thái cuối).
+#[derive(Debug, Default, PartialEq)]
+enum PanelDirty {
+    #[default]
+    Clean,
+    /// Chỉ state của các thành phần này đổi (như recomposition): vẽ lại riêng chúng.
+    Components(Vec<panel::Component>),
+    Full,
 }
 
 struct Bar {
@@ -187,6 +209,11 @@ struct Bar {
     osd_timer: bool,
     /// Vừa bấm phím âm lượng / độ sáng: tới lúc này vẫn giữ mức đã đặt, không lấy mức đọc từ máy.
     media_hold: Option<Instant>,
+    /// Phần của trung tâm điều khiển chờ vẽ lại.
+    panel_dirty: PanelDirty,
+    /// Vừa kéo thanh nhiệt độ Night Light: tới lúc này giữ mức đang kéo, không lấy mức compositor báo
+    /// lại (là mức của lần đặt trước).
+    night_hold: Option<Instant>,
 
     mpris: Mpris,
     /// Trình phát nhạc đang chọn (luồng MPRIS báo về).
@@ -337,6 +364,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         osd: None,
         osd_timer: false,
         media_hold: None,
+        panel_dirty: PanelDirty::Clean,
+        night_hold: None,
         mpris,
         player: None,
         player_follow: None,
@@ -382,7 +411,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         event_loop
             .handle()
             .insert_source(channel, |event, _, bar| match event {
-                channel::Event::Msg(FromCompositor::State(state)) => {
+                channel::Event::Msg(FromCompositor::State(mut state)) => {
+                    if bar.night_hold.is_some_and(|t| Instant::now() < t) {
+                        state.night_light.temperature = bar.state.night_light.temperature;
+                    }
+                    // Chỉ Night Light đổi (kéo thanh nhiệt độ): thanh bar không hiện nó, khỏi vẽ lại.
+                    let only_night = {
+                        let mut s = state.clone();
+                        s.night_light = bar.state.night_light.clone();
+                        s == bar.state
+                    };
                     if state.focused != bar.state.focused || state.desk != bar.state.desk {
                         bar.reveal_focused = true;
                     }
@@ -395,7 +433,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     bar.state = state;
                     if accent_changed {
                         bar.redraw_all();
-                    } else {
+                    } else if !only_night {
                         bar.draw();
                     }
                     // Trang Windows đang mở: danh sách cửa sổ đổi theo (đóng, mở cửa sổ).
@@ -496,6 +534,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     while !bar.exit {
         event_loop.dispatch(None, &mut bar)?;
+        bar.flush_panel();
     }
     Ok(())
 }
