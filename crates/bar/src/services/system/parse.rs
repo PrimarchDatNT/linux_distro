@@ -50,6 +50,34 @@ pub fn parse_nmcli_wifi(text: &str, saved: &[String]) -> Vec<Network> {
 }
 
 /// `nmcli -t -f NAME,TYPE connection show`: tên các kết nối Wi-Fi đã lưu.
+/// Card mạng theo `nmcli -t -f TYPE,STATE device`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NetDevices {
+    /// Có card Wi-Fi.
+    pub wifi: bool,
+    /// Có card mạng dây; `Some(true)` khi có card đang kết nối (kể cả do công cụ khác ngoài
+    /// NetworkManager cấu hình, "connected (externally)"). Card NetworkManager không quản (veth của
+    /// Docker…) không tính.
+    pub wired: Option<bool>,
+}
+
+pub fn parse_nmcli_devices(text: &str) -> NetDevices {
+    let mut d = NetDevices::default();
+    for line in text.lines() {
+        let f = split_terse(line);
+        let (kind, state) = (f.first().map_or("", |s| s.trim()), f.get(1).map_or("", |s| s.trim()));
+        match kind {
+            "wifi" => d.wifi = true,
+            "ethernet" if state != "unmanaged" => {
+                let up = state == "connected" || state.starts_with("connected (");
+                d.wired = Some(d.wired.unwrap_or(false) || up);
+            }
+            _ => {}
+        }
+    }
+    d
+}
+
 pub fn parse_nmcli_saved(text: &str) -> Vec<String> {
     text.lines()
         .map(split_terse)
@@ -95,6 +123,21 @@ mod tests {
     fn terse_split_handles_escapes() {
         assert_eq!(split_terse(r"*:Cafe\: Free:40:WPA2"), vec!["*", "Cafe: Free", "40", "WPA2"]);
         assert_eq!(split_terse(r":a\\b::"), vec!["", r"a\b", "", ""]);
+    }
+
+    #[test]
+    fn nmcli_devices() {
+        // Desktop cắm dây, có cả USB Wi-Fi đang kết nối.
+        let desktop = "ethernet:connected\nwifi:connected\ntun:connected (externally)\nloopback:connected (externally)\n";
+        assert_eq!(parse_nmcli_devices(desktop), NetDevices { wifi: true, wired: Some(true) });
+        // Laptop chưa cắm dây.
+        let laptop = "ethernet:unavailable\nwifi:connected\ntun:connected (externally)\n";
+        assert_eq!(parse_nmcli_devices(laptop), NetDevices { wifi: true, wired: Some(false) });
+        // veth của Docker (không quản) không phải card mạng dây; mạng dây do systemd-networkd cấu hình thì có.
+        assert_eq!(parse_nmcli_devices("ethernet:unmanaged\n"), NetDevices { wifi: false, wired: None });
+        assert_eq!(parse_nmcli_devices("ethernet:connected (externally)\n").wired, Some(true));
+        assert_eq!(parse_nmcli_devices("ethernet:connecting (getting IP configuration)\n").wired, Some(false));
+        assert_eq!(parse_nmcli_devices(""), NetDevices::default());
     }
 
     #[test]

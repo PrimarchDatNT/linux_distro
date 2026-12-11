@@ -464,7 +464,9 @@ thanh bar còn đọc các phần của nó lúc mở: trạng thái máy (mạn
 tượng của menu ứng dụng, lịch sử clipboard. Xong hết thì tắt; đọc xong trong 0,3 giây (đĩa đã nóng) thì
 không hiện; quá một phút cũng tắt.
 
-**Trung tâm điều khiển.** Bấm nhóm biểu tượng trạng thái hoặc đồng hồ ở góc phải thanh bar:
+**Trung tâm điều khiển.** Bấm nhóm biểu tượng trạng thái hoặc đồng hồ ở góc phải thanh bar. Nhóm này
+có một biểu tượng mạng: đang cắm dây mạng thì là biểu tượng mạng dây (kể cả khi Wi-Fi cũng đang kết
+nối), không thì là Wi-Fi và vạch sóng.
 
 - ô Wi-Fi và Bluetooth: bấm vòng tròn để bật/tắt, bấm phần còn lại để mở danh sách. Trang Wi-Fi:
   bấm mạng để kết nối (mạng có khoá thì gõ mật khẩu ngay dưới, Enter), bấm mạng đang dùng để ngắt.

@@ -8,6 +8,9 @@
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct System {
     pub wifi: Option<Wifi>,
+    /// Mạng dây: `None` nếu máy không có card mạng dây (hoặc không có NetworkManager), `Some(true)`
+    /// khi đang kết nối.
+    pub wired: Option<bool>,
     pub bluetooth: Option<Bluetooth>,
     pub audio: Option<Audio>,
     /// Micro mặc định đang tắt tiếng; `None` nếu không có micro.
@@ -120,6 +123,8 @@ pub fn sample() -> System {
         connected,
     };
     System {
+        // Laptop chưa cắm dây: thanh bar hiện Wi-Fi.
+        wired: Some(false),
         wifi: Some(Wifi {
             enabled: true,
             networks: vec![

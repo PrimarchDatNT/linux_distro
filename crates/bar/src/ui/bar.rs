@@ -10,7 +10,7 @@ use ui_kit::{Icon, Painter};
 use crate::model::startup::DOTS;
 use crate::model::system::System;
 use crate::model::tray::{Status, TrayItem};
-use crate::ui::glyphs::{I_BT, I_CLIP, I_LOCK, I_WIFI, I_WIFI_OFF, battery_icon, volume_icon, wifi_icon, wifi_partial};
+use crate::ui::glyphs::{I_BT, I_CLIP, I_LOCK, I_WIFI, I_WIFI_OFF, I_WIRED, battery_icon, volume_icon, wifi_icon, wifi_partial};
 use ui_kit::lucide;
 
 /// Chiều cao thanh bar, kể cả đường kẻ 1 px bên dưới. Cũng là vùng bar giữ riêng trên màn hình.
@@ -255,15 +255,22 @@ fn desk_buttons(p: &mut Painter, regular: &mut Renderer, f: &Frame, regions: &mu
     x + 7.0
 }
 
-/// Biểu tượng trạng thái trong nhóm bên phải: Wi-Fi, Bluetooth, âm lượng, pin (kèm phần trăm).
+/// Biểu tượng trạng thái trong nhóm bên phải: mạng (dây hoặc Wi-Fi), Bluetooth, âm lượng, pin (kèm
+/// phần trăm).
 fn status_icons(sys: &System) -> Vec<(&'static str, Rgb, Option<String>)> {
     let mut icons = Vec::new();
-    if let Some(w) = &sys.wifi {
-        match (w.enabled, w.active()) {
+    // Một biểu tượng mạng, như GNOME, KDE: đang cắm dây thì là mạng dây (NetworkManager ưu tiên nó
+    // làm đường ra mạng: metric 100, Wi-Fi 600), kể cả khi Wi-Fi cũng đang kết nối hay đang tắt.
+    match (sys.wired, &sys.wifi) {
+        (Some(true), _) => icons.push((I_WIRED, FG, None)),
+        (_, Some(w)) => match (w.enabled, w.active()) {
             (false, _) => icons.push((I_WIFI_OFF, DIM, None)),
             (true, Some(n)) => icons.push((wifi_icon(n.signal), FG, None)),
             (true, None) => icons.push((wifi_icon(0), DIM, None)),
-        }
+        },
+        // Máy chỉ có mạng dây, chưa cắm.
+        (Some(false), None) => icons.push((I_WIRED, DIM, None)),
+        (None, None) => {}
     }
     if let Some(bt) = &sys.bluetooth {
         if bt.powered {
@@ -596,6 +603,30 @@ mod tests {
 
     fn tabs(n: usize) -> Vec<TabSize> {
         (0..n).map(|i| TabSize { title: 60.0 + i as f32 * 10.0, pid: 30.0, close: 10.0 }).collect()
+    }
+
+    #[test]
+    fn one_network_icon_and_wired_wins() {
+        let net = |sys: &System| status_icons(sys).first().map(|(icon, color, _)| (*icon, *color));
+        let mut sys = crate::model::system::sample();
+        sys.bluetooth = None;
+        sys.audio = None;
+        sys.battery = None;
+        let wifi = sys.wifi.as_ref().and_then(|w| w.active()).map(|n| wifi_icon(n.signal)).unwrap();
+        assert_eq!(net(&sys), Some((wifi, FG)), "chưa cắm dây: Wi-Fi");
+        // Desktop cắm dây, USB Wi-Fi cũng đang kết nối: chỉ biểu tượng mạng dây.
+        sys.wired = Some(true);
+        assert_eq!(status_icons(&sys).len(), 1);
+        assert_eq!(net(&sys), Some((I_WIRED, FG)));
+        sys.wifi.as_mut().unwrap().enabled = false;
+        assert_eq!(net(&sys), Some((I_WIRED, FG)), "Wi-Fi tắt cũng không hiện Wi-Fi tắt");
+        // Máy không có Wi-Fi: cắm dây sáng, rút dây mờ; không có card mạng nào thì không hiện gì.
+        sys.wifi = None;
+        assert_eq!(net(&sys), Some((I_WIRED, FG)));
+        sys.wired = Some(false);
+        assert_eq!(net(&sys), Some((I_WIRED, DIM)));
+        sys.wired = None;
+        assert_eq!(net(&sys), None);
     }
 
     #[test]

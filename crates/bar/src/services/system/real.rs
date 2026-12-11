@@ -83,8 +83,11 @@ impl SystemBackend for Real {
                 self.bt_scan = None;
             }
         }
+        let net = parse::parse_nmcli_devices(&output("nmcli", &["-t", "-f", "TYPE,STATE", "device"]).unwrap_or_default());
         System {
-            wifi: read_wifi(),
+            // Không có card Wi-Fi (hoặc không có NetworkManager) thì không hiện gì.
+            wifi: if net.wifi { read_wifi() } else { None },
+            wired: net.wired,
             bluetooth: self.read_bluetooth(),
             audio: read_audio(),
             mic_muted: read_mic_muted(),
@@ -229,11 +232,6 @@ fn read_brightness() -> Option<f32> {
 }
 
 fn read_wifi() -> Option<Wifi> {
-    // Không có card Wi-Fi (hoặc không có NetworkManager) thì không hiện gì.
-    let devices = output("nmcli", &["-t", "-f", "TYPE", "device"])?;
-    if !devices.lines().any(|l| l.trim() == "wifi") {
-        return None;
-    }
     let enabled = output("nmcli", &["-t", "-f", "WIFI", "general"])?.trim() == "enabled";
     let mut networks = Vec::new();
     if enabled {
