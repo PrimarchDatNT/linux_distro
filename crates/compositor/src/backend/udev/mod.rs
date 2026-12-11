@@ -9,6 +9,7 @@
 mod capture;
 mod connectors;
 mod frames;
+mod upload;
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -74,6 +75,9 @@ pub struct Udev {
     whitepoint: [f64; 3],
     /// Đã báo lỗi đặt bảng gamma (chỉ báo một lần).
     gamma_error: bool,
+    /// Bề mặt gốc có ảnh mới chưa chép lên GPU (`upload`), chép đầu lần vẽ tới; app đang ẩn thì giữ lại
+    /// tới khi hiện.
+    imports: Vec<WlSurface>,
 }
 
 /// Backend đang chạy là backend phần cứng: lấy lại kiểu cụ thể (trong các callback backend này tự
@@ -106,13 +110,10 @@ impl Backend for Udev {
         ok
     }
 
-    /// Smithay giữ ảnh đã nhập tới lần commit sau, nên lúc dựng cảnh không phải nhập lại.
-    fn import_surface(&mut self, surface: &WlSurface) {
-        if !self.session.is_active() {
-            return;
+    fn queue_import(&mut self, surface: &WlSurface) {
+        if !self.imports.contains(surface) {
+            self.imports.push(surface.clone());
         }
-        // Lỗi (ảnh hỏng) thì Smithay tự ghi log; lúc dựng cảnh sẽ thử nhập lại như trước.
-        let _ = smithay::backend::renderer::utils::import_surface_tree(&mut self.renderer, surface);
     }
 
     fn change_vt(&mut self, vt: i32) {
@@ -379,6 +380,7 @@ pub fn init_udev(event_loop: &mut EventLoop<'static, LoopData>, data: &mut LoopD
         render_node,
         whitepoint: [1.0; 3],
         gamma_error: false,
+        imports: Vec::new(),
     });
     connectors::scan_connectors(&mut data.state);
     if data.state.space.outputs().next().is_none() {

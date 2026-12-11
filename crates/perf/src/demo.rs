@@ -69,12 +69,17 @@ pub fn timeline() -> Timeline {
         let interval = continuous.then(|| (i - last_vblank.unwrap()) as f64 * REFRESH * 1000.0 + (rng.next() - 0.5) * 0.2);
         let missed = interval.map_or(0, |iv| if iv > REFRESH * 1500.0 { (iv / (REFRESH * 1000.0)).round() as u32 - 1 } else { 0 });
         let spike = rng.next() < 0.004;
+        // Lần vẽ lâu: app vẽ bằng CPU gửi cả cửa sổ, compositor chép ~8 MB lên GPU.
+        let import_ms = if spike { 4.0 + rng.next() as f32 * 2.0 } else { 0.05 * rng.next() as f32 };
         frames.push(TraceFrame {
             seq,
             output: 0,
             t: start,
             refresh_ms: (REFRESH * 1000.0) as f32,
-            render_ms: if spike { 6.0 + rng.next() as f32 * 3.0 } else { 0.25 + rng.next() as f32 * 0.8 },
+            render_ms: import_ms + if spike { 1.0 + rng.next() as f32 * 1.0 } else { 0.25 + rng.next() as f32 * 0.8 },
+            import_ms,
+            upload_kb: if spike { 8100 } else { (rng.next() * 40.0) as u32 },
+            gpu_ms: Some(if spike { 1.2 + rng.next() as f32 } else { 0.2 + rng.next() as f32 * 0.4 }),
             queued: true,
             direct: false,
             cursor_plane: !idle_move || rng.next() < 0.5,

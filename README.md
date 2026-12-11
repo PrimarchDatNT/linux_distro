@@ -185,8 +185,9 @@ thường bật sẵn; kiểm tra bằng `cat /sys/module/nvidia_drm/parameters/
 khung tốn ~90 ns, không ghi file) và đếm số lần mỗi app vẽ; chỉ tính khi hỏi:
 
 ```sh
-tre --stats              # 10 giây gần nhất: khung/giây, lỡ nhịp, thời gian dựng cảnh, độ trễ,
-                         # direct scanout, con trỏ phần cứng, app vẽ nhiều nhất, các lần giật
+tre --stats              # 10 giây gần nhất: khung/giây, lỡ nhịp, thời gian dựng cảnh (phần chép ảnh
+                         # của app lên GPU, MB/giây), GPU xong sau CPU bao lâu, độ trễ, direct
+                         # scanout, con trỏ phần cứng, app vẽ nhiều nhất, các lần giật
 tre --stats --watch      # cập nhật mỗi giây (số liệu của giây vừa qua)
 tre --stats --frames 50  # kèm 50 khung gần nhất
 tre --stats --json       # dữ liệu thô
@@ -199,10 +200,14 @@ không khung nào kịp, không tính.
 
 **Nhịp vẽ.** Còn thay đổi chưa vẽ lúc màn hình vừa làm mới thì compositor đợi một lúc rồi mới vẽ
 khung kế tiếp (để app kịp gửi khung mới), nhưng luôn chừa ít nhất 6 ms trước lần làm mới sau, nhiều
-hơn nếu gần đây có lần dựng cảnh lâu (lần dựng lâu nhất cộng 3 ms, giảm một nửa mỗi giây): 60 Hz đợi
-10 ms như trước, 100 Hz đợi 4 ms, 144 Hz gần như vẽ ngay. App vẽ bằng CPU (Konsole và app Qt Widgets,
-app GTK3) gửi ảnh trong bộ nhớ thường: compositor chép ảnh lên GPU ngay lúc app gửi (nếu cửa sổ
-đang hiện), không phải lúc dựng cảnh sát giờ làm mới. Cảnh y hệt khung đang hiện (app chỉ gửi tin không đổi gì trên
+hơn nếu gần đây có lần dựng cảnh lâu hay GPU vẽ lâu (lần dựng lâu nhất cộng lần GPU lâu nhất sau khi
+CPU xong cộng 1 ms, giảm một nửa mỗi giây; GPU đo bằng fence của khung, GPU không xuất được fence thì
+chừa 3 ms): 60 Hz đợi 10 ms như trước, 100 Hz đợi 4 ms, 144 Hz gần như vẽ ngay. App vẽ bằng CPU
+(Telegram, Konsole và app Qt Widgets, app GTK3) gửi ảnh trong bộ nhớ thường: compositor chép phần đã
+đổi lên GPU đầu lần vẽ, một lần cho mọi lần app gửi từ lần vẽ trước (Telegram mở chat có emoji động
+gửi ~90 lần/giây, không theo nhịp màn hình; trước đây lần nào cũng chép, có lần chép không bao giờ
+được hiện), và thời gian chép tính vào thời gian dựng cảnh. Cửa sổ ở desktop khác không chép tới khi
+hiện. Cảnh y hệt khung đang hiện (app chỉ gửi tin không đổi gì trên
 màn hình, như trả lời frame callback) thì không vẽ lại: trước đây mỗi khung video bị đưa lên hai lần
 (video 24 khung/giây thành 48 lần/giây). Compositor báo cho từng app định dạng ảnh nào màn hình hiện
 thẳng được (linux-dmabuf feedback, khi phần tử của app được hoặc suýt được đưa thẳng lên màn hình):
@@ -217,16 +222,20 @@ khác vẫn đúng nhịp.
   khoảng cách đó; xanh là đúng nhịp, đỏ là lỡ nhịp (khối đỏ rộng, cao gấp đôi), vạch xám thấp là khung
   vẽ sau lúc rảnh hoặc thay đổi tới quá muộn (máy chỉ vẽ khi có thay đổi, không tính là giật). Vạch
   ngang ở 1 và 2 chu kỳ màn hình.
-- *Render and present*: CPU dựng cảnh (cột xanh dương) và từ lúc đưa khung lên tới lúc màn hình hiện
-  (chấm vàng). *Frames per second*: số khung mỗi giây.
+- *Render and present*: CPU dựng cảnh (cột xanh dương; phần chép ảnh của app lên GPU màu cam ở chân
+  cột), GPU vẽ xong sau đó bao lâu (nối trên cột, xanh sẫm) và từ lúc đưa khung lên tới lúc màn hình
+  hiện (chấm vàng). *Frames per second*: số khung mỗi giây.
 - *Apps drawing*: mỗi app (cửa sổ) một dòng, mỗi lần app vẽ (commit) một vạch, thẳng hàng với biểu đồ
   phía trên: nhìn là biết lần giật nào trùng với lúc app nào vẽ. Bên phải là số lần vẽ mỗi giây.
 - Rê chuột lên biểu đồ: dòng dưới cùng hiện chi tiết khung gần nhất (lúc nào, cách khung trước, lỡ mấy
-  nhịp, CPU, lúc hiện, số phần tử, con trỏ phần cứng / direct scanout, app nào vẽ ngay trước nó).
+  nhịp, CPU, chép bao nhiêu ảnh trong bao lâu, GPU, lúc hiện, số phần tử, con trỏ phần cứng / direct scanout, app nào vẽ ngay trước nó).
 - Chọn màn hình (nút tên màn hình), khoảng 10 / 30 giây (hoặc phím `1` / `3`), `Space` tạm dừng để soi
   một lần giật, `Ctrl+S` / Save lưu 60 giây gần nhất ra `~/.local/state/tre/perf/trace-<giờ>.json`.
 - `tre-perf --record giat.png` (hoặc `.json`): không mở cửa sổ, lấy ~30 giây gần nhất của phiên đang
   chạy rồi vẽ ra ảnh / lưu tệp, tiện gửi kèm khi báo lỗi.
+- Tải giả của một app vẽ bằng CPU, để đo mà không cần màn hình lớn:
+  `cargo run --release -p perf --example shm_load -- --scale 2 --rate 90 --damage full|row|emoji`
+  (`--scale 2` trên màn 1080p cho ảnh cỡ 4K).
 
 Cửa sổ chỉ vẽ lại khi có dữ liệu mới (4 lần mỗi giây) hay khi rê chuột, và chờ compositor hiện xong ảnh
 trước mới vẽ tiếp (bị che, ở desktop khác hay đang tạm dừng thì không vẽ), nên gần như không làm lệch

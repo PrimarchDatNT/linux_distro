@@ -68,7 +68,9 @@ fn print_report(s: &ipc::Stats, prev: &ipc::Stats) {
             o.presented, o.empty, o.direct, o.cursor_plane, o.presented
         );
         println!("  lỡ nhịp        {} nhịp", o.missed);
-        println!("  dựng cảnh      {}", pct(&o.render_ms));
+        println!("  dựng cảnh      {}   (CPU, gồm chép ảnh)", pct(&o.render_ms));
+        println!("  chép ảnh       {}   {:.0} MB/giây   (app vẽ bằng CPU → GPU)", pct(&o.import_ms), o.upload_mb_s);
+        println!("  GPU xong sau   {}   (sau khi CPU xong)", pct(&o.gpu_ms));
         println!("  đưa lên → hiện {}", pct(&o.latency_ms));
         println!("  nhịp khung     {}   (khi vẽ liên tục)", pct(&o.interval_ms));
     }
@@ -94,15 +96,19 @@ fn print_report(s: &ipc::Stats, prev: &ipc::Stats) {
     if !s.hitches.is_empty() {
         println!("Giật gần đây (lỡ nhịp khi đang vẽ liên tục)");
         for h in s.hitches.iter().take(8) {
+            let gpu = h.gpu_ms.map_or("-".to_string(), |g| format!("{g:.2} ms"));
             println!(
-                "  {:6.1} giây trước  {}: hai khung cách {:.1} ms (lỡ {} nhịp), dựng cảnh {:.2} ms",
-                h.ago, h.output, h.interval_ms, h.missed, h.render_ms
+                "  {:6.1} giây trước  {}: hai khung cách {:.1} ms (lỡ {} nhịp), dựng cảnh {:.2} ms (chép ảnh {:.2} ms), GPU {gpu}",
+                h.ago, h.output, h.interval_ms, h.missed, h.render_ms, h.import_ms
             );
         }
     }
     if !s.frames.is_empty() {
         println!("Khung gần nhất (mới nhất trước)");
-        println!("  {:>9}  {:>9}  {:>9}  {:>9}  {:>5}  ghi chú", "trước(ms)", "dựng(ms)", "hiện(ms)", "nhịp(ms)", "phần tử");
+        println!(
+            "  {:>9}  {:>9}  {:>9}  {:>8}  {:>8}  {:>9}  {:>9}  {:>5}  ghi chú",
+            "trước(ms)", "dựng(ms)", "chép(ms)", "chép(KB)", "GPU(ms)", "hiện(ms)", "nhịp(ms)", "phần tử"
+        );
         for f in &s.frames {
             let opt = |v: Option<f32>| v.map_or("-".to_string(), |x| format!("{x:.2}"));
             let mut note = Vec::new();
@@ -116,9 +122,12 @@ fn print_report(s: &ipc::Stats, prev: &ipc::Stats) {
                 note.push("con trỏ phần cứng");
             }
             println!(
-                "  {:>9.1}  {:>9.2}  {:>9}  {:>9}  {:>5}  {}",
+                "  {:>9.1}  {:>9.2}  {:>9.2}  {:>8}  {:>8}  {:>9}  {:>9}  {:>5}  {}",
                 f.ago_ms,
                 f.render_ms,
+                f.import_ms,
+                f.upload_kb,
+                opt(f.gpu_ms),
                 opt(f.latency_ms),
                 opt(f.interval_ms),
                 f.elements,

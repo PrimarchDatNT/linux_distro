@@ -306,8 +306,17 @@ pub struct TraceFrame {
     pub t: f64,
     /// Chu kỳ làm mới của màn hình lúc đó (ms).
     pub refresh_ms: f32,
-    /// CPU dựng cảnh và đưa khung lên (ms).
+    /// CPU dựng cảnh và đưa khung lên (ms), gồm cả chép ảnh của app lên GPU (`import_ms`).
     pub render_ms: f32,
+    /// Phần chép ảnh app vẽ bằng CPU (wl_shm) lên GPU, đầu lần vẽ (ms).
+    #[serde(default)]
+    pub import_ms: f32,
+    /// Lượng ảnh đã chép trong lần đó (KiB).
+    #[serde(default)]
+    pub upload_kb: u32,
+    /// GPU vẽ xong khung bao lâu sau khi CPU xong (ms; không có nếu không đo được hay không phải vẽ).
+    #[serde(default)]
+    pub gpu_ms: Option<f32>,
     /// Đưa lên màn hình (khung có thay đổi).
     pub queued: bool,
     #[serde(default)]
@@ -379,8 +388,17 @@ pub struct OutputStats {
     pub cursor_plane: u32,
     /// Số nhịp bị lỡ khi đang vẽ liên tục.
     pub missed: u32,
-    /// Thời gian CPU dựng cảnh và đưa khung lên (ms).
+    /// Thời gian CPU dựng cảnh và đưa khung lên (ms), gồm chép ảnh.
     pub render_ms: Percentiles,
+    /// Phần chép ảnh app vẽ bằng CPU lên GPU (ms).
+    #[serde(default)]
+    pub import_ms: Percentiles,
+    /// Ảnh đã chép lên GPU, MB mỗi giây.
+    #[serde(default)]
+    pub upload_mb_s: f32,
+    /// GPU vẽ xong khung bao lâu sau khi CPU xong (ms).
+    #[serde(default)]
+    pub gpu_ms: Percentiles,
     /// Từ lúc đưa khung lên tới lúc màn hình hiện nó (ms).
     pub latency_ms: Percentiles,
     /// Khoảng cách giữa hai khung liên tiếp khi đang vẽ liên tục (ms).
@@ -410,6 +428,10 @@ pub struct Hitch {
     pub output: String,
     pub interval_ms: f32,
     pub render_ms: f32,
+    #[serde(default)]
+    pub import_ms: f32,
+    #[serde(default)]
+    pub gpu_ms: Option<f32>,
     pub missed: u32,
 }
 
@@ -419,6 +441,12 @@ pub struct FrameRow {
     pub ago_ms: f32,
     pub output: String,
     pub render_ms: f32,
+    #[serde(default)]
+    pub import_ms: f32,
+    #[serde(default)]
+    pub upload_kb: u32,
+    #[serde(default)]
+    pub gpu_ms: Option<f32>,
     /// Đã đưa lên màn hình (khung có thay đổi).
     pub queued: bool,
     pub direct: bool,

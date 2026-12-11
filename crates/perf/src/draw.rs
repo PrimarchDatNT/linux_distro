@@ -15,6 +15,10 @@ use crate::model::{Column, Timeline};
 
 /// Màu cột thời gian dựng cảnh.
 const RENDER: Rgb = [0x6c, 0x8e, 0xbf];
+/// Phần chép ảnh của app lên GPU, ở chân cột dựng cảnh.
+const UPLOAD: Rgb = [0xc8, 0x8a, 0x4e];
+/// GPU vẽ sau khi CPU xong, nối trên cột dựng cảnh.
+const GPU: Rgb = [0x3e, 0x52, 0x70];
 /// Nền cột số khung mỗi giây.
 const FPS_FILL: Rgb = [0x2b, 0x4f, 0x3c];
 /// Khung đúng nhịp: xanh lá cố định (màu trạng thái, không theo màu nhấn người dùng chọn: màu nhấn
@@ -147,7 +151,13 @@ pub fn draw(fonts: &mut Fonts, v: &View, width: u32, height: u32, scale: f32) ->
     y += INTERVAL_H;
 
     // CPU dựng cảnh và lúc màn hình hiện.
-    title(&mut p, fonts, "Render and present", &[("render (CPU)", RENDER), ("until on screen", YELLOW)], y);
+    title(
+        &mut p,
+        fonts,
+        "Render and present",
+        &[("upload", UPLOAD), ("render (CPU)", RENDER), ("GPU", GPU), ("until on screen", YELLOW)],
+        y,
+    );
     y += TITLE_H;
     timing_chart(&mut p, fonts, &cols, plot, refresh, y, TIMING_H, x1);
     y += TIMING_H;
@@ -264,6 +274,12 @@ fn summary(p: &mut Painter, f: &mut Fonts, v: &View, plot: Plot, y: f32, w: f32)
         (s.render_p95.map_or_else(|| "–".to_string(), |x| format!("{x:.2} ms")), "render p95", FG),
         (ms(s.latency_p95), "present p95", FG),
     ];
+    if let Some(u) = s.import_p95 {
+        items.push((format!("{u:.2} ms"), "upload p95", FG));
+    }
+    if let Some(g) = s.gpu_p95 {
+        items.push((format!("{g:.2} ms"), "GPU p95", FG));
+    }
     if let Some(pct) = s.cursor_plane_pct {
         items.push((format!("{pct:.0}%"), "hw cursor", FG));
     }
@@ -348,9 +364,16 @@ fn timing_chart(p: &mut Painter, f: &mut Fonts, cols: &[Column], plot: Plot, ref
     let max = refresh;
     chart_bg(p, f, plot, y, h, x1, &[(0.5, format!("{:.1} ms", refresh / 2.0)), (1.0, format!("{refresh:.1} ms"))]);
     let k = plot.k;
+    // Chồng từ dưới lên: chép ảnh, phần còn lại của CPU, rồi GPU (vẽ cột dài trước, ngắn đè lên).
     for (c, col) in cols.iter().enumerate() {
+        if let Some(b) = col.busy {
+            bar(p, plot, c, b / max, y, h, GPU);
+        }
         if let Some(r) = col.render {
             bar(p, plot, c, r / max, y, h, RENDER);
+        }
+        if let Some(u) = col.import.filter(|&u| u * k / max * (h - 6.0) >= 0.5) {
+            bar(p, plot, c, u / max, y, h, UPLOAD);
         }
     }
     // Lúc hiện: chấm vàng (vẽ sau để không bị cột che).
@@ -451,6 +474,11 @@ fn readout(p: &mut Painter, f: &mut Fonts, v: &View, plot: Plot, hover: Option<u
     p.text_mid(&mut f.regular, &text, 12.0, PAD, cy, FG);
 }
 
+/// KiB thành chữ gọn: "640 KB", "31.6 MB".
+fn size(kb: u32) -> String {
+    if kb >= 1024 { format!("{:.1} MB", kb as f32 / 1024.0) } else { format!("{kb} KB") }
+}
+
 /// Dòng chi tiết của một khung: lúc nào, cách khung trước, lỡ nhịp, CPU, lúc hiện, app vẽ ngay trước.
 pub fn frame_details(tl: &Timeline, fr: &ipc::TraceFrame, end: f64) -> String {
     let mut s = format!("#{} · −{:.2} s", fr.seq, end - fr.t);
@@ -460,6 +488,12 @@ pub fn frame_details(tl: &Timeline, fr: &ipc::TraceFrame, end: f64) -> String {
         None => s += " · after idle or a late change (not counted)",
     }
     s += &format!(" · render {:.2} ms", fr.render_ms);
+    if fr.upload_kb > 0 {
+        s += &format!(" (upload {:.2} ms, {})", fr.import_ms, size(fr.upload_kb));
+    }
+    if let Some(g) = fr.gpu_ms {
+        s += &format!(" · GPU +{g:.2} ms");
+    }
     if let Some(l) = fr.latency_ms {
         s += &format!(" · on screen after {l:.1} ms");
     }

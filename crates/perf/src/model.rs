@@ -34,7 +34,12 @@ pub struct Column {
     pub after_idle: bool,
     pub interval: Option<f32>,
     pub missed: u32,
+    /// CPU dựng cảnh, gồm chép ảnh (ms).
     pub render: Option<f32>,
+    /// Phần chép ảnh của app lên GPU (ms; chỉ khung có chép).
+    pub import: Option<f32>,
+    /// CPU rồi tới lúc GPU vẽ xong (ms; chỉ khung đo được GPU).
+    pub busy: Option<f32>,
     pub latency: Option<f32>,
 }
 
@@ -47,6 +52,9 @@ pub struct Summary {
     pub refresh_ms: f32,
     pub interval_p95: Option<f32>,
     pub render_p95: Option<f32>,
+    /// Chép ảnh lên GPU, chỉ các khung có chép.
+    pub import_p95: Option<f32>,
+    pub gpu_p95: Option<f32>,
     pub latency_p95: Option<f32>,
     /// Phần trăm khung dùng con trỏ phần cứng.
     pub cursor_plane_pct: Option<f32>,
@@ -123,6 +131,8 @@ impl Timeline {
             let at = column_of(f.t, from, to, n);
             let c = &mut cols[at];
             c.render = max(c.render, Some(f.render_ms));
+            c.import = max(c.import, (f.upload_kb > 0).then_some(f.import_ms));
+            c.busy = max(c.busy, f.gpu_ms.map(|g| f.render_ms + g));
             if !f.queued {
                 continue;
             }
@@ -163,6 +173,8 @@ impl Timeline {
             refresh_ms: mine.iter().map(|f| f.refresh_ms).fold(0.0, f32::max),
             interval_p95: p95(queued.iter().filter_map(|f| f.interval_ms).collect()),
             render_p95: p95(mine.iter().map(|f| f.render_ms).collect()),
+            import_p95: p95(mine.iter().filter(|f| f.upload_kb > 0).map(|f| f.import_ms).collect()),
+            gpu_p95: p95(mine.iter().filter_map(|f| f.gpu_ms).collect()),
             latency_p95: p95(queued.iter().filter_map(|f| f.latency_ms).collect()),
             cursor_plane_pct: (!queued.is_empty()).then(|| queued.iter().filter(|f| f.cursor_plane).count() as f32 * 100.0 / queued.len() as f32),
             direct: queued.iter().filter(|f| f.direct).count() as u32,
@@ -301,6 +313,22 @@ mod tests {
         assert!(cols[0].after_idle, "khung đầu tiên sau lúc rảnh");
         assert_eq!(cols.iter().map(|c| c.presented).sum::<u32>(), 121);
         assert!(tl.columns(1, 0.0, 2.2, 10).iter().all(|c| c.presented == 0), "màn hình khác");
+    }
+
+    #[test]
+    fn uploads_and_gpu_time_in_columns_and_summary() {
+        let mut tl = sample();
+        assert_eq!((tl.columns(0, 0.0, 2.0, 4)[0].import, tl.columns(0, 0.0, 2.0, 4)[0].busy), (None, None), "khung cũ không có số này");
+        let mut big = frame(121, 2.05, Some(16.7), 0);
+        (big.render_ms, big.import_ms, big.upload_kb, big.gpu_ms) = (6.0, 4.5, 32_400, Some(1.5));
+        let mut small = frame(122, 2.07, Some(16.7), 0);
+        (small.import_ms, small.gpu_ms) = (0.01, Some(0.4));
+        tl.apply(Trace { now: 2.1, frames: vec![big, small], ..Default::default() });
+        let cols = tl.columns(0, 2.0, 2.1, 1);
+        assert_eq!((cols[0].render, cols[0].import, cols[0].busy), (Some(6.0), Some(4.5), Some(7.5)));
+        let s = tl.summary(0, 2.0, 2.1);
+        assert_eq!(s.import_p95, Some(4.5), "khung không chép không tính");
+        assert_eq!(s.gpu_p95, Some(1.5));
     }
 
     #[test]

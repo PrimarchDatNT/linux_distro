@@ -1,6 +1,7 @@
 //! Số liệu hiệu năng của compositor: luôn ghi, gần như không tốn gì; chỉ tính khi có người hỏi.
 //!
-//! Mỗi lần vẽ một màn hình chỉ ghi vài mốc thời gian (`Instant::now()` đọc qua vDSO, không có
+//! Mỗi lần vẽ một màn hình chỉ ghi vài mốc thời gian (gồm phần chép ảnh của app lên GPU, lượng đã chép,
+//! và lúc GPU vẽ xong khung theo fence của nó) (`Instant::now()` đọc qua vDSO, không có
 //! lời gọi hệ thống) vào một bộ đệm vòng cấp sẵn ~20 giây (`CAPACITY` khung): không cấp phát,
 //! không ghi file. Mỗi lần app commit tăng một bộ đếm và ghi mốc thời gian vào một bộ đệm vòng
 //! khác. Khi hỏi (`tre --stats`, lệnh IPC `stats`) compositor mới tính phân vị, số nhịp lỡ, app nào
@@ -43,6 +44,10 @@ struct Frame {
     output: u8,
     at: Instant,
     render: Duration,
+    import: Duration,
+    /// KiB đã chép lên GPU.
+    uploaded: u32,
+    gpu: Option<Duration>,
     refresh: Duration,
     queued: bool,
     direct: bool,
@@ -65,6 +70,8 @@ struct HitchRec {
     output: u8,
     interval: Duration,
     render: Duration,
+    import: Duration,
+    gpu: Option<Duration>,
     missed: u32,
 }
 
@@ -83,6 +90,9 @@ pub struct Rendered {
     /// Lúc bắt đầu và lúc xong (đã đưa khung lên, hoặc biết là không có gì đổi).
     pub started: Instant,
     pub done: Instant,
+    /// Phần đầu lần vẽ chép ảnh của app vẽ bằng CPU lên GPU, và số byte đã chép.
+    pub import: Duration,
+    pub uploaded: u64,
     /// Chu kỳ làm mới của màn hình.
     pub refresh: Duration,
     /// Khung có thay đổi, đã đưa lên.
@@ -151,6 +161,9 @@ impl FrameStats {
             output,
             at: r.started,
             render: r.done.saturating_duration_since(r.started),
+            import: r.import,
+            uploaded: (r.uploaded / 1024).min(u32::MAX as u64) as u32,
+            gpu: None,
             refresh: r.refresh,
             queued: r.queued,
             direct: r.direct,
@@ -182,7 +195,7 @@ impl FrameStats {
         if missed == 0 {
             return;
         }
-        let rec = HitchRec { at: frame.at, output: frame.output, interval, render: frame.render, missed };
+        let rec = HitchRec { at: frame.at, output: frame.output, interval, render: frame.render, import: frame.import, gpu: frame.gpu, missed };
         if self.hitches.len() == HITCHES {
             self.hitches.pop_front();
         }
@@ -190,12 +203,21 @@ impl FrameStats {
         if missed >= 2 && self.last_log.is_none_or(|t| now.saturating_duration_since(t) >= HITCH_LOG_EVERY) {
             self.last_log = Some(now);
             eprintln!(
-                "Giật hình {}: hai khung cách {:.1} ms (lỡ {missed} nhịp ở {:.0} Hz), dựng cảnh {:.2} ms (tre --stats để xem thêm)",
+                "Giật hình {}: hai khung cách {:.1} ms (lỡ {missed} nhịp ở {:.0} Hz), dựng cảnh {:.2} ms (chép ảnh {:.2} ms), GPU {} (tre --stats để xem thêm)",
                 self.outputs[rec.output as usize],
                 ms(interval),
                 1.0 / frame.refresh.as_secs_f64(),
                 ms(rec.render),
+                ms(rec.import),
+                rec.gpu.map_or("không đo được".to_string(), |g| format!("{:.2} ms", ms(g))),
             );
+        }
+    }
+
+    /// GPU đã vẽ xong khung `p` lúc `gpu` sau khi CPU dựng cảnh xong (theo fence của khung).
+    pub fn gpu_done(&mut self, p: Pending, gpu: Duration) {
+        if let Some(frame) = self.frames.get_mut(p.slot).filter(|f| f.seq == p.seq) {
+            frame.gpu = Some(gpu);
         }
     }
 
@@ -235,6 +257,9 @@ impl FrameStats {
                 t: secs(f.at),
                 refresh_ms: ms(f.refresh),
                 render_ms: ms(f.render),
+                import_ms: ms(f.import),
+                upload_kb: f.uploaded,
+                gpu_ms: f.gpu.map(ms),
                 queued: f.queued,
                 direct: f.direct,
                 cursor_plane: f.cursor_plane,
@@ -285,6 +310,10 @@ impl FrameStats {
                     cursor_plane: queued.iter().filter(|f| f.cursor_plane).count() as u32,
                     missed: mine.iter().filter_map(|f| f.interval.map(|iv| missed_vblanks(iv, f.refresh))).sum(),
                     render_ms: percentiles(mine.iter().map(|f| ms(f.render)).collect()),
+                    // Chỉ các lần vẽ có chép ảnh: số 0 của các lần không chép làm phân vị không nói gì.
+                    import_ms: percentiles(mine.iter().filter(|f| f.uploaded > 0).map(|f| ms(f.import)).collect()),
+                    upload_mb_s: (mine.iter().map(|f| f.uploaded as f64).sum::<f64>() / 1024.0 / window.as_secs_f64()) as f32,
+                    gpu_ms: percentiles(mine.iter().filter_map(|f| f.gpu.map(ms)).collect()),
                     latency_ms: percentiles(mine.iter().filter_map(|f| f.latency.map(ms)).collect()),
                     interval_ms: percentiles(mine.iter().filter_map(|f| f.interval.map(ms)).collect()),
                 }
@@ -305,6 +334,8 @@ impl FrameStats {
                 output: self.outputs[h.output as usize].clone(),
                 interval_ms: ms(h.interval),
                 render_ms: ms(h.render),
+                import_ms: ms(h.import),
+                gpu_ms: h.gpu.map(ms),
                 missed: h.missed,
             })
             .collect();
@@ -317,6 +348,9 @@ impl FrameStats {
                 ago_ms: ms(now.saturating_duration_since(f.at)),
                 output: self.outputs[f.output as usize].clone(),
                 render_ms: ms(f.render),
+                import_ms: ms(f.import),
+                upload_kb: f.uploaded,
+                gpu_ms: f.gpu.map(ms),
                 queued: f.queued,
                 direct: f.direct,
                 cursor_plane: f.cursor_plane,
@@ -363,6 +397,8 @@ mod tests {
         let r = Rendered {
             started,
             done: started + Duration::from_millis(render_ms),
+            import: Duration::ZERO,
+            uploaded: 0,
             refresh: HZ100,
             queued,
             direct: false,
@@ -515,7 +551,17 @@ mod tests {
         let start = Instant::now();
         for i in 0..n {
             let at = Instant::now();
-            let r = Rendered { started: at, done: Instant::now(), refresh: HZ100, queued: true, direct: false, cursor_plane: true, elements: 8 };
+            let r = Rendered {
+                started: at,
+                done: Instant::now(),
+                import: Duration::ZERO,
+                uploaded: 0,
+                refresh: HZ100,
+                queued: true,
+                direct: false,
+                cursor_plane: true,
+                elements: 8,
+            };
             if let Some(p) = st.rendered("HDMI-A-1", r, vblank) {
                 let now = Instant::now();
                 st.presented(p, now, vblank);
@@ -526,6 +572,44 @@ mod tests {
         let per = start.elapsed().as_nanos() as f64 / n as f64;
         println!("ghi một khung (kèm 3 lần đọc đồng hồ và một commit): {per:.0} ns");
         assert!(per < 2000.0, "{per} ns");
+    }
+
+    #[test]
+    fn uploads_and_gpu_time_are_reported_per_frame() {
+        let t0 = Instant::now();
+        let mut st = FrameStats::new(t0);
+        let mut vblank = None;
+        // 100 khung: một nửa có chép 8 MB mất 4 ms (trong 5 ms dựng cảnh), GPU xong sau 1 ms.
+        for i in 0..100u64 {
+            let started = t0 + Duration::from_millis(i * 10 + 3);
+            let big = i % 2 == 0;
+            let r = Rendered {
+                started,
+                done: started + Duration::from_millis(if big { 5 } else { 1 }),
+                import: Duration::from_millis(if big { 4 } else { 0 }),
+                uploaded: if big { 8 << 20 } else { 0 },
+                refresh: HZ100,
+                queued: true,
+                direct: false,
+                cursor_plane: true,
+                elements: 3,
+            };
+            let p = st.rendered("DP-1", r, vblank).unwrap();
+            st.gpu_done(p, Duration::from_millis(1));
+            let now = t0 + Duration::from_millis((i + 1) * 10);
+            st.presented(p, now, vblank);
+            vblank = Some(now);
+        }
+        let now = t0 + Duration::from_millis(1000);
+        let r = st.report(now, 1, 1, |_| None);
+        let o = &r.outputs[0];
+        assert!((o.import_ms.p50 - 4.0).abs() < 0.01, "chỉ tính các lần có chép: {:?}", o.import_ms);
+        assert!((o.upload_mb_s - 400.0).abs() < 1.0, "50 lần × 8 MB trong 1 giây: {}", o.upload_mb_s);
+        assert!((o.gpu_ms.p50 - 1.0).abs() < 0.01);
+        assert_eq!(r.frames[0].gpu_ms, Some(1.0));
+        let t = st.trace(now, 0, 0, |_| None);
+        assert_eq!((t.frames[0].upload_kb, t.frames[0].import_ms, t.frames[1].upload_kb), (8192, 4.0, 0));
+        assert_eq!(t.frames[0].gpu_ms, Some(1.0));
     }
 
     #[test]

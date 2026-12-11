@@ -11,6 +11,7 @@ use smithay::backend::session::Session;
 use smithay::backend::allocator::format::FormatSet;
 use smithay::backend::renderer::element::utils::select_dmabuf_feedback;
 use smithay::backend::renderer::element::{Element, Id, RenderElementStates, default_primary_scanout_output_compare};
+use smithay::backend::renderer::sync::SyncPoint;
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::desktop::utils::{
     OutputPresentationFeedback, surface_presentation_feedback_flags_from_states, surface_primary_scanout_output,
@@ -18,11 +19,13 @@ use smithay::desktop::utils::{
 };
 use smithay::desktop::{Space, Window, layer_map_for_output};
 use smithay::output::Output;
-use smithay::reexports::calloop::RegistrationToken;
+use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::{Interest, LoopHandle, Mode as LoopMode, PostAction, RegistrationToken};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::drm::control::{Mode as DrmMode, crtc};
 use smithay::reexports::wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
+use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Buffer as BufferCoords, Clock, Monotonic, Physical, Rectangle, Scale, Transform};
@@ -30,7 +33,8 @@ use smithay::wayland::compositor::SurfaceData;
 use smithay::wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder};
 use smithay::wayland::presentation::Refresh;
 
-use super::{Allocator, Exporter, Feedback, Udev, udev_of};
+use super::{Allocator, Exporter, Feedback, Udev, udev_of, upload};
+use crate::domain::stats::Pending;
 use crate::render::cursor::{PointerLook, cursor_elements};
 use crate::render::elements::{CLEAR, OutputElement, Scene};
 use crate::state::Comp;
@@ -293,6 +297,43 @@ pub(super) fn frame_finish(state: &mut Comp, crtc: crtc::Handle, metadata: Optio
     }
 }
 
+/// Chép lên GPU ảnh của các app đã gửi khung mới từ lần vẽ trước (`upload`), một lần cho mọi commit
+/// trong khoảng đó. Chỉ app đang hiện trên một màn hình; app đang ẩn (desk khác) giữ lại, hiện lên thì
+/// chép (lúc đó vẫn được tính vào số liệu). Trả thời gian và số byte đã chép.
+fn import_pending(state: &mut Comp) -> (Duration, u64) {
+    let Some(udev) = udev_of(&mut state.backend) else { return (Duration::ZERO, 0) };
+    if udev.imports.is_empty() {
+        return (Duration::ZERO, 0);
+    }
+    let pending = std::mem::take(&mut udev.imports);
+    let (shown, hidden): (Vec<WlSurface>, Vec<WlSurface>) =
+        pending.into_iter().filter(|s| s.is_alive()).partition(|s| state.shown_on_screen(s));
+    let Some(udev) = udev_of(&mut state.backend) else { return (Duration::ZERO, 0) };
+    udev.imports.extend(hidden);
+    let started = Instant::now();
+    let bytes = shown.iter().map(|s| upload::import_tree(&mut udev.renderer, s)).sum();
+    (started.elapsed(), bytes)
+}
+
+/// Chờ fence của khung vừa đưa lên (không chặn): xong thì ghi GPU xong sau CPU bao lâu vào số liệu và
+/// vào nhịp vẽ của màn hình. GPU không xuất được fence thì nhịp vẽ giữ khoản chừa cố định.
+fn watch_gpu(handle: &LoopHandle<'static, crate::state::LoopData>, crtc: crtc::Handle, pending: Pending, done: Instant, sync: &SyncPoint) {
+    let Some(fd) = sync.export() else { return };
+    let source = Generic::new(fd, Interest::READ, LoopMode::OneShot);
+    let res = handle.insert_source(source, move |_, fd, data| {
+        let at = upload::signaled_at(std::os::fd::AsFd::as_fd(fd.as_ref())).unwrap_or_else(Instant::now);
+        let tail = at.saturating_duration_since(done);
+        data.state.stats.gpu_done(pending, tail);
+        if let Some(screen) = udev_of(&mut data.state.backend).and_then(|u| u.screens.get_mut(&crtc)) {
+            screen.pacing.record_gpu(tail, Instant::now());
+        }
+        Ok(PostAction::Remove)
+    });
+    if let Err(e) = res {
+        eprintln!("Không theo dõi được fence của khung: {e}");
+    }
+}
+
 /// Vẽ một màn hình nếu có thay đổi chưa vẽ. Vẽ xong mà khung hình không khác gì khung đang
 /// hiện (hoặc lỗi) thì chờ một chu kỳ làm mới rồi mới vẽ tiếp, để app vẽ liên tục mà không đổi
 /// gì trên màn hình (cửa sổ bị che…) không kéo compositor chạy vòng vẽ không nghỉ.
@@ -309,12 +350,13 @@ pub(super) fn render_screen(state: &mut Comp, crtc: crtc::Handle) {
         return;
     }
     let started = Instant::now();
+    let (import, uploaded) = import_pending(state);
     let pointer_pos = state.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
     let overlay = state.overlay_elements();
     state.prepare_decorations();
     let shape = state.cursor;
     let Some(udev) = udev_of(&mut state.backend) else { return };
-    let Udev { renderer, screens, cursor, cursor_buffers, .. } = udev;
+    let Udev { renderer, screens, cursor, cursor_buffers, loop_handle, .. } = udev;
     let Some(screen) = screens.get_mut(&crtc) else { return };
     screen.dirty = false;
     let output = screen.output.clone();
@@ -342,6 +384,8 @@ pub(super) fn render_screen(state: &mut Comp, crtc: crtc::Handle) {
     let locking = state.lock.awaiting(&output);
     let mut shown_locked = false;
     let (mut queued, mut planes) = (false, (false, false));
+    // Fence của khung vừa vẽ vào bộ đệm màn hình (không có khi đưa thẳng ảnh của app lên).
+    let mut gpu_sync = None;
     let element_count = elements.len();
     // Cảnh y hệt khung đang hiện (app chỉ gửi tin không đổi gì trên màn hình, như trả lời frame
     // callback): không vẽ. Smithay thì vẫn vẽ lại vào bộ đệm còn lại của màn hình (khung trước nữa) và
@@ -358,6 +402,10 @@ pub(super) fn render_screen(state: &mut Comp, crtc: crtc::Handle) {
         match screen.drm.render_frame(renderer, &elements, CLEAR, flags) {
             Ok(result) if !result.is_empty => {
                 planes = (matches!(result.primary_element, PrimaryPlaneElement::Element(_)), result.cursor_element.is_some());
+                let sync = match &result.primary_element {
+                    PrimaryPlaneElement::Swapchain(e) => Some(e.sync.clone()),
+                    PrimaryPlaneElement::Element(_) => None,
+                };
                 if let Some(fb) = &screen.feedback {
                     send_dmabuf_feedback(&state.space, &output, &result.states, fb);
                 }
@@ -365,6 +413,7 @@ pub(super) fn render_screen(state: &mut Comp, crtc: crtc::Handle) {
                 match screen.drm.queue_frame(Some(feedback)) {
                     Ok(()) => {
                         queued = true;
+                        gpu_sync = sync;
                         screen.frame_pending = true;
                         screen.shown = Some(keys);
                         // Khung che kín chỉ tính là đã hiện khi màn hình làm mới xong (frame_finish).
@@ -398,16 +447,29 @@ pub(super) fn render_screen(state: &mut Comp, crtc: crtc::Handle) {
     let rendered = crate::domain::stats::Rendered {
         started,
         done: Instant::now(),
+        import,
+        uploaded,
         refresh: frame_time,
         queued,
         direct: planes.0,
         cursor_plane: planes.1,
         elements: element_count,
     };
+    let done = rendered.done;
     if queued {
-        screen.pacing.record(rendered.done.saturating_duration_since(started), rendered.done);
+        // Gồm cả phần chép ảnh đầu lần vẽ.
+        screen.pacing.record(done.saturating_duration_since(started), done);
     }
     screen.pending_stat = state.stats.rendered(&output.name(), rendered, screen.last_vblank);
+    if let (Some(sync), Some(pending)) = (gpu_sync, screen.pending_stat) {
+        if sync.is_reached() {
+            // GPU đã xong trước cả CPU.
+            screen.pacing.record_gpu(Duration::ZERO, done);
+            state.stats.gpu_done(pending, Duration::ZERO);
+        } else {
+            watch_gpu(loop_handle, crtc, pending, done, &sync);
+        }
+    }
 
     state.send_frames(&output);
     if shown_locked {

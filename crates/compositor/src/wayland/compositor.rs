@@ -75,9 +75,8 @@ impl CompositorHandler for Comp {
                 }
                 self.reposition(id);
             }
-            if self.shown_on_screen(&root) {
-                self.backend.import_surface(&root);
-            }
+            // Chép ảnh lên GPU đầu lần vẽ tới, gộp với các commit khác trước lần vẽ đó.
+            self.backend.queue_import(&root);
         }
         self.handle_xdg_commit(surface);
         self.handle_layer_commit(surface);
@@ -92,7 +91,7 @@ impl Comp {
     /// Bề mặt gốc `root` đang hiện trên màn hình: cửa sổ ở desktop đang xem (cửa sổ desktop khác bị
     /// gỡ khỏi `space`), thanh bar / lớp của một màn hình, hay menu bật lên. Chỉ những bề mặt này mới
     /// được nhập ảnh ngay lúc commit; app ẩn có vẽ cũng không tốn công chép ảnh.
-    fn shown_on_screen(&self, root: &WlSurface) -> bool {
+    pub(crate) fn shown_on_screen(&self, root: &WlSurface) -> bool {
         let window = self.space.elements().any(|w| w.toplevel().is_some_and(|t| t.wl_surface() == root));
         window
             || self.popups.find_popup(root).is_some()
