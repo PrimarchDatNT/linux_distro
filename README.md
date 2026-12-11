@@ -204,7 +204,8 @@ hơn nếu gần đây có lần dựng cảnh lâu hay GPU vẽ lâu (lần d�
 CPU xong cộng 1 ms, giảm một nửa mỗi giây; GPU đo bằng fence của khung, GPU không xuất được fence thì
 chừa 3 ms): 60 Hz đợi 10 ms như trước, 100 Hz đợi 4 ms, 144 Hz gần như vẽ ngay. App vẽ bằng CPU
 (Telegram, Konsole và app Qt Widgets, app GTK3) gửi ảnh trong bộ nhớ thường: compositor chép phần đã
-đổi lên GPU đầu lần vẽ, một lần cho mọi lần app gửi từ lần vẽ trước (Telegram mở chat có emoji động
+đổi lên GPU đầu lần vẽ, một lần cho mọi lần app gửi từ lần vẽ trước, phần trùng nhau chỉ chép một
+lần (Telegram mở chat có emoji động
 gửi ~90 lần/giây, không theo nhịp màn hình; trước đây lần nào cũng chép, có lần chép không bao giờ
 được hiện), và thời gian chép tính vào thời gian dựng cảnh. Cửa sổ ở desktop khác không chép tới khi
 hiện. Cảnh y hệt khung đang hiện (app chỉ gửi tin không đổi gì trên
