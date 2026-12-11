@@ -9,8 +9,8 @@ pub const WIFI_HIGH: &str = "\u{e5f7}";
 pub const WIFI_LOW: &str = "\u{e5f8}";
 pub const WIFI_ZERO: &str = "\u{e5f9}";
 pub const WIFI_OFF: &str = "\u{e1af}";
-/// Mạng dây (cổng Ethernet).
-pub const ETHERNET_PORT: &str = "\u{e620}";
+/// Mạng (sơ đồ ba máy nối nhau): mạng dây.
+pub const NETWORK: &str = "\u{e125}";
 pub const BLUETOOTH: &str = "\u{e05c}";
 
 // Âm thanh, màn hình.
@@ -87,7 +87,7 @@ pub const PALETTE: &str = "\u{e1dd}";
 
 /// Mọi biểu tượng ở trên (để kiểm tra font có đủ).
 pub const ALL: [&str; 63] = [
-    WIFI, WIFI_HIGH, WIFI_LOW, WIFI_ZERO, WIFI_OFF, ETHERNET_PORT, BLUETOOTH, VOLUME_2, VOLUME_1, VOLUME, VOLUME_X, MIC,
+    WIFI, WIFI_HIGH, WIFI_LOW, WIFI_ZERO, WIFI_OFF, NETWORK, BLUETOOTH, VOLUME_2, VOLUME_1, VOLUME, VOLUME_X, MIC,
     MIC_OFF, MUSIC, SUN, MOON_STAR, MONITOR, PLUS, BATTERY_FULL, BATTERY_MEDIUM, BATTERY_LOW, BATTERY, ZAP, PLAY, PAUSE,
     SQUARE, SKIP_BACK, SKIP_FORWARD, REWIND, FAST_FORWARD, LOCK, MONITOR_OFF, LOG_OUT, MOON, ROTATE_CW, POWER, USER,
     APP_WINDOW, COLUMNS_2, COPY, MINUS, X, HEADPHONES, KEYBOARD, MOUSE, GAMEPAD_2, SMARTPHONE, LAPTOP,

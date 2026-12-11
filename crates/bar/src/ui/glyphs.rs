@@ -7,7 +7,7 @@ pub const I_WIFI: &str = lucide::WIFI;
 /// Wi-Fi đang tắt.
 pub const I_WIFI_OFF: &str = lucide::WIFI_OFF;
 /// Mạng dây.
-pub const I_WIRED: &str = lucide::ETHERNET_PORT;
+pub const I_WIRED: &str = lucide::NETWORK;
 pub const I_BT: &str = lucide::BLUETOOTH;
 pub const I_LOCK: &str = lucide::LOCK;
 pub const I_SEARCH: &str = lucide::SEARCH;
